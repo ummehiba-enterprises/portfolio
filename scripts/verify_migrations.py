@@ -7,19 +7,19 @@ import re
 import sys
 from pathlib import Path
 
-MIGRATION_FILE = re.compile(r"^(?P<version>\\d{12,})_(?P<name>[a-z0-9_]+)\\.sql$")
+MIGRATION_FILE = re.compile(r"^(?P<version>\d{12,})_(?P<name>[a-z0-9_]+)\.sql$")
 CREATE_TABLE = re.compile(
-    r"create\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:public\\.)?(?P<table>[a-z_][a-z0-9_]*)\\s*\\((?P<body>.*?)\\)\\s*;",
+    r"create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?(?P<table>[a-z_][a-z0-9_]*)\s*\((?P<body>.*?)\)\s*;",
     re.I | re.S,
 )
 ALTER_TABLE = re.compile(
-    r"alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:public\\.)?(?P<table>[a-z_][a-z0-9_]*)\\s+(?P<actions>.*?);",
+    r"alter\s+table\s+(?:if\s+exists\s+)?(?:public\.)?(?P<table>[a-z_][a-z0-9_]*)\s+(?P<actions>.*?);",
     re.I | re.S,
 )
-COLUMN = re.compile(r"^\\s*(?P<name>[a-z_][a-z0-9_]*)\\s+(?!primary\\b|unique\\b|constraint\\b|check\\b|foreign\\b)(?P<definition>.+)$", re.I)
-ADD_COLUMN = re.compile(r"add\\s+column\\s+(?:if\\s+not\\s+exists\\s+)?(?P<name>[a-z_][a-z0-9_]*)", re.I)
-RLS = re.compile(r"alter\\s+table\\s+(?:public\\.)?(?P<table>[a-z_][a-z0-9_]*)\\s+enable\\s+row\\s+level\\s+security", re.I)
-CHECK = re.compile(r"check\\s*\\((?P<definition>[^;]+?)\\)", re.I)
+COLUMN = re.compile(r"^\s*(?P<name>[a-z_][a-z0-9_]*)\s+(?!primary\b|unique\b|constraint\b|check\b|foreign\b)(?P<definition>.+)$", re.I)
+ADD_COLUMN = re.compile(r"add\s+column\s+(?:if\s+not\s+exists\s+)?(?P<name>[a-z_][a-z0-9_]*)", re.I)
+RLS = re.compile(r"alter\s+table\s+(?:public\.)?(?P<table>[a-z_][a-z0-9_]*)\s+enable\s+row\s+level\s+security", re.I)
+CHECK = re.compile(r"check\s*\((?P<definition>[^;]+?)\)", re.I)
 
 
 def _split_definitions(body: str) -> list[str]:
@@ -51,15 +51,15 @@ def _schema_from_sql(sql: str) -> tuple[dict[str, set[str]], dict[str, set[str]]
             col = COLUMN.match(definition)
             if col:
                 tables[table].add(col.group("name").lower())
-            if re.match(r"^(?:constraint\\s+\\w+\\s+)?check\\b", definition, re.I):
-                checks[table].add(re.sub(r"\\s+", " ", definition.lower()))
+            if re.match(r"^(?:constraint\s+\w+\s+)?check\b", definition, re.I):
+                checks[table].add(re.sub(r"\s+", " ", definition.lower()))
     for match in ALTER_TABLE.finditer(sql):
         table = match.group("table").lower()
         tables.setdefault(table, set())
         checks.setdefault(table, set())
         for col in ADD_COLUMN.finditer(match.group("actions")):
             tables[table].add(col.group("name").lower())
-        checks[table].update(re.sub(r"\\s+", " ", c.group(0).lower()) for c in CHECK.finditer(match.group("actions")))
+        checks[table].update(re.sub(r"\s+", " ", c.group(0).lower()) for c in CHECK.finditer(match.group("actions")))
     return tables, checks, rls_tables
 
 
@@ -146,7 +146,7 @@ def audit(directory: Path, connection_string: str | None = None) -> dict:
                     """)
                     live_checks: dict[str, list[str]] = {}
                     for table, definition in cur.fetchall():
-                        live_checks.setdefault(table, []).append(re.sub(r"\\s+", " ", definition.lower()))
+                        live_checks.setdefault(table, []).append(re.sub(r"\s+", " ", definition.lower()))
                     queue_check = " ".join(live_checks.get("outbound_delivery_ledger", []))
                     if not all(status in queue_check for status in ("queued", "claimed", "sent", "delivered", "hard_bounced", "complained", "failed")):
                         errors.append("live outbound_delivery_ledger status constraint does not include the complete QUEUED delivery lifecycle")
