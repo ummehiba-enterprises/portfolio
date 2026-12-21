@@ -65,12 +65,12 @@ class SupabaseProbe:
                 safe = safe.replace(secret, "[REDACTED]")
         import re
         safe = re.sub(
-            r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,]+",
-            r"\\1[REDACTED]", safe,
+            r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,]+",
+            r"\1[REDACTED]", safe,
         )
         safe = re.sub(
-            r"""(?i)(apikey\\s*["']?\\s*[:=]\\s*["']?)[^"'\\s,}]+""",
-            r"\\1[REDACTED]", safe,
+            r"""(?i)(apikey\s*["']?\s*[:=]\s*["']?)[^"'\s,}]+""",
+            r"\1[REDACTED]", safe,
         )
         return safe[:2000]
 
