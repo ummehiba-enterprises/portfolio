@@ -235,7 +235,7 @@ class HunterDiscoveryEngine:
             except Exception as exc:
                 logger.debug("Catalog seed unavailable %s (%s)", seed["directory_domain"], type(exc).__name__)
                 continue
-            hrefs = re.findall(r'''href\\s*=\\s*["']([^"'#]+)["']''', page or "", re.I)
+            hrefs = re.findall(r'''href\s*=\s*["']([^"'#]+)["']''', page or "", re.I)
             seen_hosts = set()
             for href in hrefs:
                 target = urljoin(seed["url"], html.unescape(href))
