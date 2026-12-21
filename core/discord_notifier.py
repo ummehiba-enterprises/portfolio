@@ -4,10 +4,24 @@ No network client is created here. A caller must inject a transport and opt in.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+import os
 from typing import Callable, Mapping, Any
 
 ALLOWED_REPLY_EVENTS = {"HOT_LEAD", "OBJECTION_RAISED", "COUNTEROFFER_RECEIVED"}
 ROOM_BOSS = "boss"
+ROOM_DEAL = "approval"
+
+
+def resolve_webhook_url(room: str, environ: Mapping[str, str] | None = None) -> str:
+    """Resolve Discord webhook aliases for a logical room; never logs credentials."""
+    env = os.environ if environ is None else environ
+    aliases = {
+        ROOM_BOSS: ("DISCORD_BOSS_WEBHOOK_URL", "DISCORD_BOSS_WEBHOOK"),
+        ROOM_APPROVAL: ("DISCORD_DEAL_WEBHOOK_URL", "DEAL_LOCK_WEBHOOK", "DISCORD_DEAL_WEBHOOK"),
+    }
+    if room not in aliases:
+        raise ValueError("unknown Discord room")
+    return next((str(env.get(key, "")).strip() for key in aliases[room] if str(env.get(key, "")).strip()), "")
 ROOM_RESEARCH = "research"
 ROOM_APPROVAL = "approval"
 MIN_QUOTE_USD = 1000
