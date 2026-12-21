@@ -57,6 +57,12 @@ class SupabaseREST:
             raise DispatchError(f"Supabase {table} returned HTTP {exc.code}: {detail}") from exc
         except (URLError,TimeoutError) as exc: raise DispatchError(f"Supabase {table} unavailable") from exc
 
+def ledger_recipient_exists(db:Any,digest:str)->bool:
+    """Return true for any historical ledger state; recipient hashes are immutable locks."""
+    if not digest: return False
+    rows=db.request("outbound_delivery_ledger",query="select=id,recipient_hash&recipient_hash=eq."+quote(digest,safe="")+"&limit=1")
+    return bool(rows)
+
 def _now()->datetime: return datetime.now(timezone.utc)
 def _parse(value:str)->datetime:
     stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
@@ -176,6 +182,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
         if not compliant: skipped+=1; errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
         digest=email_hash(email)
+        if ledger_recipient_exists(db,digest):
+            skipped+=1; errors.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
         suppressed=db.request("suppression_list",query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
         if suppressed:
             suppression_row={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"none","status":"SUPPRESSED","source":"COLD_OUTREACH","metadata":{"reason":"SUPPRESSION_LIST_MATCH"}}
@@ -223,6 +231,9 @@ def load_candidates(db:SupabaseREST)->list[dict]:
         for row in rows:
             hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
             if not email or not hints.get("outbound_approved") or not hints.get("mx_verified") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
+            digest=email_hash(email)
+            if ledger_recipient_exists(db,digest):
+                continue
             result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":canonical_email(email),
                 "tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),
                 "subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],
