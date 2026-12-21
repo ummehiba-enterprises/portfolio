@@ -1,0 +1,13 @@
+{
+  "currency": "USD",
+  "minimum_usd": 1000,
+  "sprint_multiplier": 1.25,
+  "tiers": [
+    {"key":"starter","label":"Starter","price_usd":1000},
+    {"key":"growth","label":"Growth","price_usd":1800},
+    {"key":"professional","label":"Professional","price_usd":2500},
+    {"key":"automation","label":"Automation","price_usd":3500},
+    {"key":"enterprise","label":"Enterprise","price_usd":5000},
+    {"key":"custom","label":"Custom","price_usd":7500}
+  ]
+}
