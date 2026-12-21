@@ -50,6 +50,17 @@ def _host(url: str) -> str:
     parsed = urlparse(url if "://" in url else "https://" + url)
     return (parsed.hostname or "").lower().removeprefix("www.")
 
+
+def _safe_log_url(url: str) -> str:
+    """Return an origin/path only; never expose query tokens or fragments in logs."""
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return "[URL_REDACTED]"
+        return f"{parsed.scheme}://{parsed.netloc}{parsed.path[:160]}"
+    except Exception:
+        return "[URL_REDACTED]"
+
 def _business_domain_context(email: str, business_url: str, public_listing: bool) -> bool:
     domain = email.rsplit("@", 1)[-1].lower()
     if domain not in PERSONAL_DOMAINS:
@@ -98,7 +109,7 @@ class DomainContactCrawler:
                 page = urljoin(origin + "/", path.lstrip("/"))
                 found.update(self.extract_emails(self.http_get(page)))
             except Exception as exc:
-                logger.debug("Contact crawl failed for %s (%s)", page, type(exc).__name__)
+                logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page), type(exc).__name__)
         return sorted(found)
 
 
@@ -236,7 +247,7 @@ class HunterDiscoveryEngine:
             try:
                 page = self.http_get(seed["url"])
             except Exception as exc:
-                logger.debug("Catalog seed unavailable %s (%s)", seed["directory_domain"], type(exc).__name__)
+                logger.debug("Catalog seed unavailable %s (%s)", _safe_log_url(seed["url"]), type(exc).__name__)
                 continue
             hrefs = re.findall(r'''href\s*=\s*["']([^"'#]+)["']''', page or "", re.I)
             seen_hosts = set()
