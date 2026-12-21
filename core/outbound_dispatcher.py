@@ -77,6 +77,55 @@ def _unsubscribe(email:str,secret:str,base_url:str)->str:
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
     return f"{base_url.rstrip('/')}/api/unsubscribe?email={quote(canonical_email(email))}&token={token}"
 
+
+def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=time.sleep, now=None, budget=MAX_PER_RUN) -> dict:
+    """Send Closer responses before cold outreach; malformed/legacy rows stay queued."""
+    if budget <= 0: return {"sent": 0, "skipped": 0, "errors": []}
+    current = now or _now()
+    rows = db.request("outbound_delivery_ledger", query="select=id,recipient_email,recipient_hash,subject,text,html,metadata,created_at&status=eq.QUEUED&order=created_at.asc&limit="+str(min(budget, MAX_PER_RUN)))
+    sent = 0; skipped = 0; errors = []
+    sender = mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
+    for row in rows:
+        if sent >= budget: break
+        email = canonical_email(str(row.get("recipient_email") or ""))
+        digest = email_hash(email) if email else ""
+        if not row.get("id") or not email or not row.get("subject") or not row.get("text") or not row.get("html"):
+            skipped += 1; errors.append("QUEUED_REPLY_MISSING_REQUIRED_FIELDS"); continue
+        if row.get("recipient_hash") and row["recipient_hash"] != digest:
+            skipped += 1; errors.append("QUEUED_REPLY_HASH_MISMATCH"); continue
+        suppressed = db.request("suppression_list", query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
+        if suppressed:
+            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe=""), body={"status":"SUPPRESSED"})
+            skipped += 1; errors.append("QUEUED_REPLY_SUPPRESSED"); continue
+        recent = db.request("outbound_delivery_ledger", query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+        if len(recent) >= MAX_PER_24H:
+            errors.append("ROLLING_24H_CAP"); break
+        stamps = [_parse(item["sent_at"]) for item in recent if item.get("sent_at")]
+        if stamps and (current-max(stamps)).total_seconds() < MIN_GAP_SECONDS:
+            errors.append("MINIMUM_GAP"); break
+        metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        headers = {"List-Unsubscribe": f"<{_unsubscribe(email, env['UNSUBSCRIBE_HMAC_SECRET'], env['PUBLIC_SITE_URL'])}>", "List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
+        candidate = {"email":email,"subject":row["subject"],"text":row["text"],"html":row["html"]}
+        try:
+            message_id = sender(candidate, headers, env)
+            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe=""), body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
+            sent += 1; current = _now()
+            if sent < budget and sent < len(rows): sleep(MIN_GAP_SECONDS); current = _now()
+        except Exception as exc:
+            errors.append("QUEUED_REPLY_DISPATCH_FAILED:"+type(exc).__name__); skipped += 1
+    return {"sent":sent,"skipped":skipped,"errors":errors}
+
+def _emit_dispatch_telemetry(summary: dict, env: dict) -> None:
+    webhook = env.get("DISCORD_BOSS_WEBHOOK_URL") or env.get("DISCORD_BOSS_WEBHOOK")
+    if not webhook: return
+    payload = {"content":"Outbound dispatcher: replies_sent={replies_sent}, cold_sent={cold_sent}, skipped={skipped}, bounce_rate={bounce_rate:.2%}, status={status}".format(**summary)}
+    req = Request(webhook, data=json.dumps(payload).encode(), method="POST", headers={"Content-Type":"application/json","User-Agent":"UmmeHiba-Agency-Bot/1.0"})
+    try:
+        with urlopen(req, timeout=8) as response: response.read()
+    except Exception:
+        # Telemetry failure must not re-send already accepted mail.
+        pass
+
 def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sleep=time.sleep,mailer=None,now=None)->dict:
     env=env or os.environ; current=now or _now()
     if env.get("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"OUTREACH_DISABLED"}
@@ -85,9 +134,11 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
-    bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(days=30)).isoformat()))
+    bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
     hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
     if bounce and hard/len(bounce)>0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
+    reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)))
+    sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
     for candidate in candidates:
         if sent>=MAX_PER_RUN: skipped+=1; continue
         email=canonical_email(str(candidate.get("email","")))
@@ -131,7 +182,9 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent<MAX_PER_RUN and len(candidates)>sent:
             sleep(MIN_GAP_SECONDS)
             current=_now()
-    return {"sent":sent,"skipped":skipped,"errors":errors,"run_id":run_id}
+    summary={"sent":sent,"skipped":skipped,"errors":errors,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK"}
+    _emit_dispatch_telemetry(summary, env)
+    return summary
 
 def load_candidates(db:SupabaseREST)->list[dict]:
     # Only leads explicitly marked READY_FOR_DISPATCH with a vetted contact and authored message.
