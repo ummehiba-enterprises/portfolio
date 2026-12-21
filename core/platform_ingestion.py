@@ -62,6 +62,8 @@ def classify_scope(title: str, description: str, budget: int | None) -> dict[str
         key = "multi_agent_orchestration"
     elif "custom" in text and "enterprise" in text:
         key = "custom_enterprise_solution"
+    elif any(k in text for k in ("enterprise", "workflow automation", "erp integration", "business process automation")):
+        key = "enterprise_workflow_automation"
         key = "enterprise_workflow_automation"
     elif any(k in text for k in ("ai agent", "autonomous agent", "llm agent", "agentic")):
         key = "autonomous_ai_agent"
