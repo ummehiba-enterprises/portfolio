@@ -27,7 +27,9 @@ export async function POST(req:NextRequest):Promise<NextResponse>{
   const digest=email?createHash("sha256").update(email).digest("hex"):null;
   const claim=await fetch(`${base}/rest/v1/outbound_provider_events`,{method:"POST",headers,body:JSON.stringify({provider_event_id:id,provider_message_id:messageId,event_type:type,recipient_hash:digest}),cache:"no-store"});
   if(claim.status===409)return NextResponse.json({ok:true,duplicate:true});
-  if(!claim.ok)throw new Error("provider event idempotency write failed");\n  const claimed=await claim.json() as unknown[];\n  if(!Array.isArray(claimed)||claimed.length===0)return NextResponse.json({ok:true,duplicate:true});
+  if(!claim.ok)throw new Error("provider event idempotency write failed");
+  const claimed=await claim.json() as unknown[];
+  if(!Array.isArray(claimed)||claimed.length===0)return NextResponse.json({ok:true,duplicate:true});
   const update=await fetch(`${base}/rest/v1/outbound_delivery_ledger?provider_message_id=eq.${encodeURIComponent(messageId)}&status=in.(SENT,DELIVERED)`,{method:"PATCH",headers,body:JSON.stringify({status,updated_at:new Date().toISOString()}),cache:"no-store"});
   if(!update.ok)throw new Error("delivery ledger update failed");
   if((status==="HARD_BOUNCED"||status==="COMPLAINED")&&email){
