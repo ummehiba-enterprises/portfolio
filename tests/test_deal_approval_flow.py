@@ -32,7 +32,8 @@ def test_valid_hmac_synthetic_probe_returns_confirmation_contract():
     assert verify_approval_token(token, SECRET, now=1001)["deal_id"].startswith("STAGE4-SYNTHETIC-")
     source = Path("app/api/approve-deal/route.ts").read_text()
     assert "PILOT PROBE VERIFIED" in source
-    assert "Synthetic Mode" in source
+    assert "Synthetic Crypto Invoice Generated" in source
+    assert "https://nowpayments.io/payment/?iid=STAGE4-SYNTHETIC-INVOICE" in source
 
 
 def test_real_deal_uuid_is_persisted_with_payment_discussed_status():
@@ -52,6 +53,9 @@ def test_real_deal_uuid_is_persisted_with_payment_discussed_status():
     source = Path("app/api/approve-deal/route.ts").read_text()
     assert 'status: "PAYMENT_PENDING"' in source
     assert "approved_at: approvedAt" in source
+    assert "NOWPAYMENTS_API_KEY" in source
+    assert "https://api.nowpayments.io/v1/invoice" in source
+    assert "invoice_url: invoiceUrl" in source
 
 
 def test_tampered_hmac_signature_is_rejected_with_403_contract():
@@ -61,7 +65,7 @@ def test_tampered_hmac_signature_is_rejected_with_403_contract():
     tampered = body + "." + ("A" if signature[0] != "A" else "B") + signature[1:]
     assert verify_approval_token(tampered, SECRET, now=1001) is None
     source = Path("app/api/approve-deal/route.ts").read_text()
-    assert '}, 403)' in source
+    assert '{ status: 403 }' in source
     assert "Tampered or Expired Token" in source
 
 
