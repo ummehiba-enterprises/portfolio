@@ -82,21 +82,33 @@ class SupabaseProbe:
 
     def round_trip(self) -> dict:
         marker = "stage4-live-pilot-" + str(uuid.uuid4())
+        query = "institutional_memory?select=id,source_event&source_event=eq." + urllib.parse.quote(marker)
+        row_id = None
+        read_verified = False
         try:
             created = self._request("POST", "institutional_memory", {
                 "category": "provider_reliability",
                 "content": "Temporary Stage 4 pilot heartbeat; synthetic verification only.",
                 "source_event": marker, "confidence": 0.5,
             })
-            if not created:
-                raise RuntimeError("Supabase insert returned no row")
+            if len(created) != 1:
+                raise RuntimeError("Supabase insert must return exactly one heartbeat row")
             row_id = created[0].get("id")
-            query = "institutional_memory?select=id,source_event&source_event=eq." + urllib.parse.quote(marker)
             found = self._request("GET", query)
-            verified = bool(found and found[0].get("source_event") == marker)
-            return {"ok": verified, "write": True, "read": verified, "row_id": row_id}
+            read_verified = (
+                len(found) == 1 and found[0].get("source_event") == marker
+                and (row_id is None or found[0].get("id") == row_id)
+            )
+            if not read_verified:
+                raise RuntimeError("Supabase heartbeat read-back verification failed")
         finally:
+            # Always attempt cleanup, then independently prove the row is absent.
             self._request("DELETE", "institutional_memory?source_event=eq." + urllib.parse.quote(marker))
+            remaining = self._request("GET", query)
+            if len(remaining) != 0:
+                raise RuntimeError("Supabase heartbeat delete confirmation failed: row still exists")
+        return {"ok": True, "write": True, "read": read_verified,
+                "delete": True, "remaining_rows": 0, "row_id": row_id}
 
 
 def build_approval_url(secret: str) -> str:
@@ -173,12 +185,19 @@ def run(args=None, environ=None, *, http_sender=send_discord, supabase_factory=S
     if not db.get("ok"):
         raise RuntimeError("Supabase heartbeat read-back verification failed")
     dns = mx_probe("gmail.com", timeout=3.0)
+    if dns.get("ok") is not True:
+        raise RuntimeError("DNS MX probe failed; live pilot is fail-closed")
     webhook = resolve_alias(env, "DISCORD_BOSS_WEBHOOK_URL", "DISCORD_BOSS_WEBHOOK") or resolve_alias(
         env, "DISCORD_DEAL_WEBHOOK_URL", "DEAL_LOCK_WEBHOOK", "DISCORD_DEAL_WEBHOOK")
     if not webhook:
         raise RuntimeError("no Discord Boss or Deal webhook configured")
     status = http_sender(webhook, payload, timeout=8.0)
+    if status != 204:
+        raise RuntimeError(f"Discord webhook must return HTTP 204; received {status!r}")
     result.update({"supabase": db, "dns_mx": dns, "discord_http_status": status})
+    # Reassert the structural invariant after all live probes, not just before them.
+    if result.get("email_dispatched") != 0 or not EMAIL_TRANSPORT.blocked:
+        raise AssertionError("email kill-switch invariant violated")
     return result
 
 
