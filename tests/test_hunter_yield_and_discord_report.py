@@ -1,0 +1,101 @@
+import dns.resolver
+
+from core import hunter_discovery
+from core.discord_notifier import build_production_sales_cycle_report
+from core.outbound_dispatcher import email_hash
+from core.sales_orchestrator import verify_domain_mx
+
+
+class FakeDB:
+    def __init__(self):
+        self.leads = []
+    def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+        if table in ("suppression_list", "outbound_delivery_ledger"):
+            return []
+        if table == "platform_leads" and method == "POST":
+            row = {**body, "id": str(len(self.leads) + 1)}
+            self.leads.append(row)
+            return [row]
+        return []
+
+
+class FakeResolver:
+    def resolve(self, domain, record_type, lifetime):
+        if domain.endswith(".invalid"):
+            raise dns.resolver.NoAnswer()
+        return [type("MX", (), {"exchange": "mx.mailhost.test."})()]
+
+
+def test_mailto_parser_extracts_clean_addresses_and_removes_query():
+    html = (
+        '<a href="mailto:info%40clinic.example?subject=Inquiry">Email</a>'
+        '<a href="mailto:sales@logistics.example?subject=Quote&body=Hello">Sales</a>'
+    )
+    assert hunter_discovery.DomainContactCrawler.extract_emails(html) == [
+        "info@clinic.example", "sales@logistics.example"
+    ]
+
+
+def test_discord_report_has_thirteen_stage_structure_and_all_agent_fields():
+    report = build_production_sales_cycle_report({
+        "run_id": "test-run", "status": "PARTIAL", "discovered": 4, "rejected": 1,
+        "staged": 3, "mx_verified": 3, "cold_sent": 0, "replies_sent": 0,
+        "suppressed": 0, "duplicates_dropped": 1,
+        "agents": {name: "OK" for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer")},
+        "stages": {"stage_" + str(i): "HEALTHY" for i in range(1, 14)},
+        "payment_events": [{"status": "PAID_CONFIRMED", "amount_usd": 199, "payment_id": "tx-123"}],
+    })
+    embed = report["embeds"][0]
+    assert embed["title"] == "📊 [PRODUCTION SALES CYCLE REPORT]"
+    fields = embed["fields"]
+    assert len(fields) == 24
+    names = {field["name"] for field in fields}
+    for name in ("🏹 Hunter Discovery", "🛡️ Scraper Gate", "📊 Strategist & Pricing",
+                 "✍️ Copywriter & Dispatch", "🤝 Closer & Negotiation", "💰 Settled Revenue"):
+        assert name in names
+    for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer"):
+        assert "Agent — " + name in names
+    assert all("Stage {0:02d}".format(i) in names for i in range(1, 14))
+    revenue = next(x["value"] for x in fields if x["name"] == "💰 Settled Revenue")
+    assert "$199.00" in revenue and "tx-123" in revenue
+
+
+def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkeypatch):
+    db = FakeDB()
+    pages = {
+        "clinic.example": '<footer><a href="mailto:contact@clinic.example?subject=Booking">Contact</a></footer>',
+        "dental.example": '<a href="mailto:info@dental.example?subject=Appointments">Email</a>',
+    }
+    def http_get(url, *, timeout):
+        host = url.split("/")[2]
+        return pages.get(host, "")
+    engine = hunter_discovery.HunterDiscoveryEngine(
+        db=db, env={"ENABLE_AUTONOMOUS_OUTREACH": "true"}, http_get=http_get
+    )
+    engine.CATALOG_BUDGET_SECONDS = 45
+    monkeypatch.setattr(engine, "_sources", lambda: [
+        {"url": "https://clinic.example", "title": "Clinic Example", "country": "UK",
+         "source": "seed_catalog", "public_listing": True},
+        {"url": "https://dental.example", "title": "Dental Example", "country": "US",
+         "source": "seed_catalog", "public_listing": True},
+    ])
+    monkeypatch.setattr(engine, "_catalog_results", lambda: [])
+    def stage(candidate, *, db, env):
+        mx = verify_domain_mx(candidate["email"], resolver=FakeResolver())
+        assert mx
+        row = {
+            "canonical_email": candidate["email"],
+            "recipient_hash": email_hash(candidate["email"]),
+            "mx_verified": True,
+            "recommended_quote_usd": 2500,
+            "status": "READY_FOR_DISPATCH",
+        }
+        db.request("platform_leads", method="POST", body=row)
+        return {"lead": row, "mx_hosts": mx}
+    monkeypatch.setattr(hunter_discovery, "stage_candidate_lead", stage)
+    result = engine.discover_and_stage_candidates(target_count=2)
+    assert result["staged"] == 2
+    assert len(db.leads) == 2
+    assert all(row["mx_verified"] for row in db.leads)
+    assert all(row["recommended_quote_usd"] >= 1000 for row in db.leads)
+    assert all(row["status"] == "READY_FOR_DISPATCH" for row in db.leads)
