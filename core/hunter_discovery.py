@@ -378,12 +378,15 @@ class HunterDiscoveryEngine:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
         staged, rejected, seen = [], [], set()
+        source_counts = {}
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
             return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
 
         def process(results):
             for result in results:
+                source = str(result.get("source") or "unknown")
+                source_counts[source] = source_counts.get(source, 0) + 1
                 for candidate in self._extract(result):
                     email = canonical_email(candidate["email"])
                     digest = email_hash(email)
@@ -408,11 +411,17 @@ class HunterDiscoveryEngine:
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
+            return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                    "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
+                    "reason": "TARGET_REACHED"}
         if len(staged) < target_count and time.monotonic() < self.deadline:
             logger.info("Primary discovery yielded %s/%s staged leads; trying curated domain catalog", len(staged), target_count)
             if process(self._catalog_results()):
-                return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
+                return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                        "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
+                        "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
-        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": reason}
+        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
+                "reason": reason}
