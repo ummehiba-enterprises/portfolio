@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
   schedule:
     - cron: '0 */2 * * *'
   workflow_dispatch:
