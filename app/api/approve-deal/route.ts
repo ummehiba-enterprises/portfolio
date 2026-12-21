@@ -56,7 +56,7 @@ button{width:100%;border:0;border-radius:10px;background:#172033;color:#fff;font
 .notice{margin-top:16px;color:#637087;font-size:14px}.error{color:#a12626}
 @media(max-width:420px){body{padding:14px}dl{grid-template-columns:1fr;gap:3px}dd{margin-bottom:10px}}
 </style></head><body><main class="card">${body}</main></body></html>`;
-  return new NextResponse(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0" } });
+  return new NextResponse(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, max-age=0", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY" } });
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -112,7 +112,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const update = await fetch(`${baseUrl}/rest/v1/portfolio_inquiries?id=eq.${encodeURIComponent(deal.deal_id)}`, {
         method: "PATCH",
         headers,
-        body: JSON.stringify({ deal_status: "PAYMENT_PENDING", approved_amount_usd: deal.amount }),
+        body: JSON.stringify({ business_name: deal.company, project_tier: deal.tier, deal_status: "PAYMENT_PENDING", approved_amount_usd: deal.amount }),
         cache: "no-store",
       });
       if (!update.ok) return NextResponse.json({ ok: false, error: "Deal state update failed; no approval was recorded." }, { status: 502 });
