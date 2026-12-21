@@ -6,17 +6,34 @@ from core.pricing_engine import TIERS,quote
 from core.discord_notifier import ROOM_APPROVAL,dispatch
 from urllib.request import Request,urlopen
 
-INTENTS=("INTERESTED","TECHNICAL_OBJECTION","PRICING_NEGOTIATION","OPT_OUT")
+INTENTS=("INTERESTED","TECHNICAL_OBJECTION","PRICING_NEGOTIATION","OPT_OUT","PAYMENT_INTENT")
 TIER_LABELS={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
 
 def classify_intent(message:str)->str:
     text=message.lower()
-    if re.search(r"\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\b",text): return "OPT_OUT"
-    if re.search(r"\b(how do i pay|send invoice|payment method|crypto|bank details|ready to move forward|let's start|lets start|payment link|pay)\b",text): return "PAYMENT_INTENT_TRIGGER"
-    if re.search(r"\b(price|pricing|budget|discount|cheaper|cost|quote|afford)\b",text): return "PRICING_NEGOTIATION"
-    if re.search(r"\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\b",text): return "TECHNICAL_OBJECTION"
-    if re.search(r"\b(interested|let's talk|lets talk|book|meeting|proceed|sounds good|yes)\b",text): return "INTERESTED"
+    if re.search(r"\\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\\b",text): return "OPT_OUT"
+    payment_phrases=("send invoice","how do i pay","payment method","bank details","crypto","usdt","payment link","ready to pay","where to transfer","invoice please","let's start and pay")
+    if any(phrase in text for phrase in payment_phrases): return "PAYMENT_INTENT"
+    if re.search(r"\\b(price|pricing|budget|discount|cheaper|cost|quote|afford)\\b",text): return "PRICING_NEGOTIATION"
+    if re.search(r"\\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\\b",text): return "TECHNICAL_OBJECTION"
+    if re.search(r"\\b(interested|let's talk|lets talk|book|meeting|proceed|sounds good|yes)\\b",text): return "INTERESTED"
     return "TECHNICAL_OBJECTION"
+
+def classify_reply_intent(reply_text:str)->str:
+    return classify_intent(reply_text)
+
+def build_payment_intent_discord_alert(deal_data:Mapping[str,Any],client_email:str,approval_url:str)->dict:
+    tier=str(deal_data.get("tier") or "Custom Web Platform MVP")[:200]
+    try: locked_price=max(1000,float(deal_data.get("locked_price",1000)))
+    except (TypeError,ValueError): locked_price=1000
+    return {"content":"","embeds":[{"title":"🚨 [HIGH-PRIORITY BOSS ALERT] Client Requesting Payment / Invoice",
+      "description":"Client has engaged in payment discussions. Review deal scope and approve invoice dispatch.",
+      "color":15158332,"fields":[
+        {"name":"Client Email","value":str(client_email)[:200],"inline":True},
+        {"name":"Scope Tier","value":tier,"inline":True},
+        {"name":"Locked Price","value":f"${locked_price:,.0f}","inline":True},
+        {"name":"Approval Link (48h Expiring)","value":f"[Click to Approve Deal & Invoice]({approval_url})","inline":False}
+      ]}]}
 
 def negotiate(tier_key:str,*,sprint:bool=False,discount_percent:float=0)->dict:
     if tier_key not in TIERS: raise ValueError("unknown tier")
@@ -28,6 +45,7 @@ def negotiate(tier_key:str,*,sprint:bool=False,discount_percent:float=0)->dict:
     return {"tier_key":tier_key,"tier_label":TIER_LABELS[tier_key],"base_amount_usd":base,"sprint_amount_usd":sprint_amount,"final_amount_usd":amount,"sprint":sprint,"discount_percent":discount_percent}
 
 def create_approval_token(*,deal_id:str,company:str,tier:str,amount:float,secret:str,now:int|None=None)->tuple[str,int]:
+    if not secret: raise ValueError("Missing HMAC signing secret - fail closed")
     if len(secret.encode())<32: raise ValueError("DEAL_APPROVAL_HMAC_SECRET must be at least 32 bytes")
     expires=(now or int(time.time()))+48*3600
     payload={"deal_id":deal_id,"company":company,"tier":tier,"amount":amount,"exp":expires}
@@ -73,13 +91,14 @@ def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppressio
     if intent=="OPT_OUT":
         suppression.suppress_recipient(email)
         outcome="SUPPRESSED"
+    elif intent=="PAYMENT_INTENT": outcome="PAYMENT_DISCUSSED"
     else: outcome="ROUTED_TO_CLOSER"
     event={"provider_event_id":provider_event_id,"client_email":email.lower(),"intent":intent,"message_hash":digest,"outcome":outcome}
     if hasattr(db, "table"):
         db.table("closer_reply_events").insert(event).execute()
     else:
         db.request("closer_reply_events", method="POST", body=event)
-    return {"intent":intent,"outcome":outcome}
+    return {"intent":intent,"outcome":outcome,"deal_status":"PAYMENT_DISCUSSED" if intent=="PAYMENT_INTENT" else None}
 
 
 def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Mapping[str,Any],db:Any,suppression:Any,
@@ -95,14 +114,10 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
     proposal={"company":str(lead.get("company") or "Prospective client"),"tier":pricing["tier_label"],
               "amount_usd":pricing["final_amount_usd"],"base_amount_usd":pricing["base_amount_usd"],
               "sprint":sprint,"intent":result["intent"]}
-    if result["intent"]=="PAYMENT_INTENT_TRIGGER":
+    if result["intent"]=="PAYMENT_INTENT":
         token,expires=create_approval_token(deal_id=str(provider_event_id),company=proposal["company"],tier=proposal["tier"],amount=proposal["amount_usd"],secret=secret,now=now)
         action_url=public_url.rstrip("/")+"/api/approve-deal?token="+token
-        alert={"content":"","embeds":[{"title":"RED — CLIENT PAYMENT INTENT","color":15158332,
-          "fields":[{"name":"Client email","value":str(email)[:200]},
-          {"name":"Agreed scope price","value":"$"+format(proposal["amount_usd"],",.2f")},
-          {"name":"Scope","value":proposal["tier"]},{"name":"Action","value":action_url},
-          {"name":"Status","value":"Payment discussion only — NOT payment confirmed"}]}]}
+        alert=build_payment_intent_discord_alert({"tier":proposal["tier"],"locked_price":proposal["amount_usd"]},email,action_url)
         if discord_transport is not None:
             discord_transport(alert)
         else:
