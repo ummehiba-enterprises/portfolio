@@ -70,6 +70,20 @@ def audit(directory: Path, connection_string: str | None = None) -> dict:
     if not files:
         errors.append(f"no numbered migration files found in {directory}")
 
+    # The agency migration series uses YYYYMMDDNNNN; fail closed on gaps in each series.
+    series: dict[str, list[int]] = {}
+    for path in files:
+        match = MIGRATION_FILE.match(path.name)
+        assert match
+        version = match.group("version")
+        if len(version) == 12:
+            series.setdefault(version[:8], []).append(int(version[8:]))
+    for prefix, numbers in series.items():
+        expected = list(range(1, max(numbers) + 1))
+        if sorted(numbers) != expected:
+            missing = sorted(set(expected) - set(numbers))
+            errors.append(f"migration sequence {prefix} has missing sequence numbers: {missing}")
+
     migrations = []
     expected_columns: dict[str, set[str]] = {}
     expected_checks: dict[str, set[str]] = {}
