@@ -21,6 +21,13 @@ REQUIRED = {
     "DEAL_LOCK_WEBHOOK": (24, True),
     "BUSINESS_POSTAL_ADDRESS": (12, False),
 }
+def _alias_value(env: Mapping[str, str], *names: str) -> str:
+    for name in names:
+        value = str(env.get(name, "")).strip()
+        if value:
+            return value
+    return ""
+
 SENDER_EMAIL = "ummehiba290@gmail.com"
 SENDER_DOMAIN = "contact@ummehiba.agency"
 
@@ -48,6 +55,11 @@ def run_preflight_audit(
 ) -> dict[str, Any]:
     """Audit configuration and health. Degraded + enabled outreach creates a DLQ abort."""
     env = dict(os.environ if environ is None else environ)
+    aliases = {"GMAIL_USER": ("SENDER_EMAIL", "GMAIL_USER"), "DISCORD_BOSS_WEBHOOK": ("DISCORD_BOSS_WEBHOOK_URL", "DISCORD_BOSS_WEBHOOK"), "DEAL_LOCK_WEBHOOK": ("DISCORD_DEAL_WEBHOOK_URL", "DEAL_LOCK_WEBHOOK", "DISCORD_DEAL_WEBHOOK")}
+    for canonical, names in aliases.items():
+        resolved = _alias_value(env, *names)
+        if resolved:
+            env[canonical] = resolved
     missing: list[str] = []
     failures: list[str] = []
     secret_checks: dict[str, str] = {}
