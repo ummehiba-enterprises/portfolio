@@ -138,8 +138,25 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
     if (!deal.ok) throw new Error("deal persistence failed");
 
+    const responseSubject = "Your Ummehiba project scope proposal";
+    const responseText = [
+      "Hello " + company + ",",
+      "",
+      "Thank you for your reply. Based on our conversation, the proposed scope is " + tier.label + ".",
+      "Investment: $" + amount.toFixed(2) + (sprint ? " (accelerated sprint)." : "."),
+      approvalUrl ? "Review the secure proposal: " + approvalUrl : "",
+      "",
+      "Reply to this email if you would like to clarify scope or next steps.",
+      "Ummehiba Enterprises",
+      "71-75 Shelton Street, Covent Garden, London, WC2H 9JQ, United Kingdom",
+      "This is an advertisement from Ummehiba Enterprises",
+      "Reply STOP to opt out",
+    ].filter(Boolean).join("\\n");
+    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[char] ?? char);
+    const responseHtml = "<p>" + responseText.split("\\n\\n").map((part) => escapeHtml(part).replace(/\\n/g, "<br>")).join("</p><p>") + "</p>";
     const queued = await supabase("outbound_delivery_ledger", "POST", {
-      recipient_hash: emailHash, status: "QUEUED", provider: "RESEND", source: "CLOSER_AUTO_REPLY",
+      recipient_email: email, recipient_hash: emailHash, subject: responseSubject,
+      text: responseText, html: responseHtml, status: "QUEUED", provider: "RESEND", source: "CLOSER_AUTO_REPLY",
       provider_message_id: null, created_at: new Date().toISOString(),
       metadata: { provider_event_id: eventId, intent, company, tier: tier.label, base_amount_usd: baseAmount, sprint_amount_usd: sprintAmount, final_amount_usd: amount, approval_url: approvalUrl },
     });
