@@ -201,15 +201,9 @@ class HunterDiscoveryEngine:
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
         if result.get("source")=="overpass" and result.get("email"):
-            emails=[result["email"]]
+            emails = [result["email"]]
         else:
-            emails=[]
-            pages=[(url,"")]+[(urljoin(url.rstrip("/")+"/",p.lstrip("/")),p) for p in CONTACT_PATHS]
-            for page_url,page_kind in pages:
-                try: body=html.unescape(self.http_get(page_url))
-                except Exception: continue
-                emails.extend(EMAIL_RE.findall(body))
-                emails.extend(re.findall(r"(?i)mailto:([^?\"' >]+)",body))
+            emails = DomainContactCrawler(self.http_get).crawl(url) if url else []
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
