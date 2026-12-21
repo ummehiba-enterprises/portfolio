@@ -63,12 +63,13 @@ def _install_stager(monkeypatch):
     monkeypatch.setattr(hunter_discovery, "stage_candidate_lead", stage)
 
 
-def test_global_catalog_covers_all_requested_countries_and_hubs(monkeypatch):
-    monkeypatch.setattr(hunter_discovery.GlobalCommercialSeedCatalog, "entries", classmethod(lambda cls: _seed_rows()))
-    rows = hunter_discovery.GlobalCommercialSeedCatalog.entries()
-    assert {row["country"] for row in rows} >= {"UK", "US", "AE", "CA", "AU"}
-    assert {row["city"] for row in rows} >= {"London", "Manchester", "New York", "San Francisco", "Austin", "Miami", "Dubai", "Abu Dhabi", "Toronto", "Vancouver", "Sydney", "Melbourne"}
+def test_global_catalog_covers_all_requested_countries_and_hubs():
+    catalog = hunter_discovery.GlobalCommercialSeedCatalog
+    assert {country for _city, country in catalog.CITIES} >= {"UK", "US", "AE", "CA", "AU"}
+    assert {city for city, _country in catalog.CITIES} >= {"London", "Manchester", "New York", "San Francisco", "Austin", "Miami", "Dubai", "Abu Dhabi", "Toronto", "Vancouver", "Sydney", "Melbourne"}
+    rows = catalog.entries()
     assert all(row["directory_domain"] and row["url"].startswith("https://") for row in rows)
+    assert set(catalog.DIRECTORY_DOMAINS) >= {"medical_dental", "property_real_estate", "logistics_supply_chain", "b2b_saas", "ecommerce", "local_services"}
 
 
 def test_catalog_fallback_stages_four_when_external_search_is_blocked(monkeypatch):
