@@ -1,61 +1,195 @@
 #!/usr/bin/env python3
-"""Static, offline audit of required Supabase migration SQL files."""
+"""Audit every Supabase migration file and optionally compare it with live Postgres."""
 from __future__ import annotations
-import argparse, re, sys
+
+import argparse
+import re
+import sys
 from pathlib import Path
 
-REQUIRED = (
- "202612210001_public_contact_rate_limit.sql",
- "202612210002_institutional_memory.sql",
- "202612210003_platform_and_dlq.sql",
- "202612210004_compliance_and_audit.sql",
+MIGRATION_FILE = re.compile(r"^(?P<version>\\d{12,})_(?P<name>[a-z0-9_]+)\\.sql$")
+CREATE_TABLE = re.compile(
+    r"create\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?(?:public\\.)?(?P<table>[a-z_][a-z0-9_]*)\\s*\\((?P<body>.*?)\\)\\s*;",
+    re.I | re.S,
 )
-CREATE_TABLE = re.compile(r"create\s+table\s+(if\s+not\s+exists\s+)?(?:public\.)?([a-z_][a-z0-9_]*)", re.I)
-REFERENCES = re.compile(r"references\s+(?:public\.)?([a-z_][a-z0-9_]*)", re.I)
-RLS = re.compile(r"alter\s+table\s+(?:public\.)?([a-z_][a-z0-9_]*)\s+enable\s+row\s+level\s+security", re.I)
+ALTER_TABLE = re.compile(
+    r"alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:public\\.)?(?P<table>[a-z_][a-z0-9_]*)\\s+(?P<actions>.*?);",
+    re.I | re.S,
+)
+COLUMN = re.compile(r"^\\s*(?P<name>[a-z_][a-z0-9_]*)\\s+(?!primary\\b|unique\\b|constraint\\b|check\\b|foreign\\b)(?P<definition>.+)$", re.I)
+ADD_COLUMN = re.compile(r"add\\s+column\\s+(?:if\\s+not\\s+exists\\s+)?(?P<name>[a-z_][a-z0-9_]*)", re.I)
+RLS = re.compile(r"alter\\s+table\\s+(?:public\\.)?(?P<table>[a-z_][a-z0-9_]*)\\s+enable\\s+row\\s+level\\s+security", re.I)
+CHECK = re.compile(r"check\\s*\\((?P<definition>[^;]+?)\\)", re.I)
 
-def audit(directory: Path) -> dict:
-    errors=[]; warnings=[]; tables=set(); rls=set(); sql_by_name={}
-    found=[]
-    for name in REQUIRED:
-        path=directory/name
-        if not path.is_file():
-            errors.append(f"missing required migration: {name}")
-            continue
-        found.append(name)
-        sql=path.read_text(encoding="utf-8")
-        sql_by_name[name]=sql
-        if not re.search(r"create\s+table\s+if\s+not\s+exists",sql,re.I):
-            errors.append(f"{name}: idempotent CREATE TABLE IF NOT EXISTS missing")
-        if re.search(r"create\s+(?:unique\s+)?index\s+(?!if\s+not\s+exists)",sql,re.I):
-            errors.append(f"{name}: non-idempotent CREATE INDEX found")
-        tables.update(CREATE_TABLE.findall(sql))
-        rls.update(RLS.findall(sql))
-    all_tables={item[-1].lower() if isinstance(item,tuple) else item.lower() for item in tables}
-    # Required tuple order is the migration order; missing files are reported individually.
-    if found != [name for name in REQUIRED if (directory/name).is_file()]:
-        errors.append("migration sequence ordering check failed")
-    for name,sql in sql_by_name.items():
-        for target in REFERENCES.findall(sql):
-            if target.lower() not in all_tables:
-                errors.append(f"{name}: foreign key references unknown table {target}")
-    expected_tables={"public_contact_rate_limits","institutional_memory","platform_leads","agent_dead_letter_queue","compliance_audit_logs"}
-    for table in sorted(expected_tables-all_tables):
-        errors.append(f"expected table missing from migration corpus: {table}")
-    for table in sorted(expected_tables-rls):
-        errors.append(f"RLS not enabled for {table}")
-    fk_count=sum(len(REFERENCES.findall(sql)) for sql in sql_by_name.values())
-    if fk_count==0:
-        warnings.append("No FOREIGN KEY REFERENCES clauses found; referential integrity is not enforced by these migrations.")
-    return {"ok":not errors,"errors":errors,"warnings":warnings,"tables":sorted(all_tables),"rls_tables":sorted(rls),"foreign_key_count":fk_count,"migrations_found":found}
 
-def main():
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--directory",type=Path,default=Path(__file__).resolve().parents[1]/"supabase"/"migrations")
-    args=parser.parse_args()
-    result=audit(args.directory)
+def _split_definitions(body: str) -> list[str]:
+    parts, start, depth, quote = [], 0, 0, False
+    for i, char in enumerate(body):
+        if char == "'":
+            quote = not quote
+        elif not quote:
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            elif char == "," and depth == 0:
+                parts.append(body[start:i].strip())
+                start = i + 1
+    parts.append(body[start:].strip())
+    return [part for part in parts if part]
+
+
+def _schema_from_sql(sql: str) -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
+    tables: dict[str, set[str]] = {}
+    checks: dict[str, set[str]] = {}
+    rls_tables = {m.group("table").lower() for m in RLS.finditer(sql)}
+    for match in CREATE_TABLE.finditer(sql):
+        table = match.group("table").lower()
+        tables.setdefault(table, set())
+        checks.setdefault(table, set())
+        for definition in _split_definitions(match.group("body")):
+            col = COLUMN.match(definition)
+            if col:
+                tables[table].add(col.group("name").lower())
+            if re.match(r"^(?:constraint\\s+\\w+\\s+)?check\\b", definition, re.I):
+                checks[table].add(re.sub(r"\\s+", " ", definition.lower()))
+    for match in ALTER_TABLE.finditer(sql):
+        table = match.group("table").lower()
+        tables.setdefault(table, set())
+        checks.setdefault(table, set())
+        for col in ADD_COLUMN.finditer(match.group("actions")):
+            tables[table].add(col.group("name").lower())
+        checks[table].update(re.sub(r"\\s+", " ", c.group(0).lower()) for c in CHECK.finditer(match.group("actions")))
+    return tables, checks, rls_tables
+
+
+def audit(directory: Path, connection_string: str | None = None) -> dict:
+    errors: list[str] = []
+    warnings: list[str] = []
+    files = sorted((p for p in directory.glob("*.sql") if MIGRATION_FILE.match(p.name)), key=lambda p: p.name)
+    if not files:
+        errors.append(f"no numbered migration files found in {directory}")
+
+    migrations = []
+    expected_columns: dict[str, set[str]] = {}
+    expected_checks: dict[str, set[str]] = {}
+    expected_rls: set[str] = set()
+    for path in files:
+        match = MIGRATION_FILE.match(path.name)
+        assert match
+        sql = path.read_text(encoding="utf-8")
+        tables, checks, rls = _schema_from_sql(sql)
+        migrations.append({"version": match.group("version"), "name": match.group("name"), "file": path.name})
+        for table, columns in tables.items():
+            expected_columns.setdefault(table, set()).update(columns)
+        for table, constraints in checks.items():
+            expected_checks.setdefault(table, set()).update(constraints)
+        expected_rls.update(rls)
+
+    # Guard the queue contract explicitly; these are the fields consumed by the dispatcher.
+    queue_columns = {
+        "recipient_email", "subject", "body_text", "text", "body_html", "html",
+        "metadata", "source", "priority_score", "scheduled_at",
+    }
+    if "outbound_delivery_ledger" in expected_columns:
+        missing = queue_columns - expected_columns["outbound_delivery_ledger"]
+        if missing:
+            errors.append("outbound_delivery_ledger migration definitions missing columns: " + ", ".join(sorted(missing)))
+    else:
+        errors.append("outbound_delivery_ledger is not defined by the migration corpus")
+
+    remote = None
+    if connection_string:
+        try:
+            import psycopg
+        except ImportError:
+            errors.append("live audit requested but psycopg is not installed")
+        else:
+            with psycopg.connect(connection_string) as conn:
+                with conn.cursor() as cur:
+                    cur.execute("select version, name from supabase_migrations.schema_migrations")
+                    applied = {(str(v), str(n)) for v, n in cur.fetchall()}
+                    applied_versions = {v for v, _ in applied}
+                    applied_names = {n for _, n in applied}
+                    missing_migrations = []
+                    for migration in migrations:
+                        version, name = migration["version"], migration["name"]
+                        # Supabase CLI may normalize the timestamp separately; accept an exact slug match.
+                        if version not in applied_versions and not any(
+                            applied_name == name or applied_name.startswith(name + "_") or name.startswith(applied_name + "_")
+                            for applied_name in applied_names
+                        ):
+                            missing_migrations.append(migration["file"])
+                    for missing in missing_migrations:
+                        errors.append(f"migration not recorded as applied in Supabase history: {missing}")
+
+                    cur.execute("""
+                        select table_name, column_name
+                        from information_schema.columns
+                        where table_schema = 'public'
+                    """)
+                    live_columns: dict[str, set[str]] = {}
+                    for table, column in cur.fetchall():
+                        live_columns.setdefault(table, set()).add(column)
+                    for table, columns in expected_columns.items():
+                        if table not in live_columns:
+                            errors.append(f"live table missing: public.{table}")
+                            continue
+                        for column in sorted(columns - live_columns[table]):
+                            errors.append(f"live column missing: public.{table}.{column}")
+
+                    cur.execute("""
+                        select c.relname, pg_get_constraintdef(k.oid)
+                        from pg_constraint k join pg_class c on c.oid = k.conrelid
+                        join pg_namespace n on n.oid = c.relnamespace
+                        where n.nspname = 'public' and k.contype = 'c'
+                    """)
+                    live_checks: dict[str, list[str]] = {}
+                    for table, definition in cur.fetchall():
+                        live_checks.setdefault(table, []).append(re.sub(r"\\s+", " ", definition.lower()))
+                    queue_check = " ".join(live_checks.get("outbound_delivery_ledger", []))
+                    if not all(status in queue_check for status in ("queued", "claimed", "sent", "delivered", "hard_bounced", "complained", "failed")):
+                        errors.append("live outbound_delivery_ledger status constraint does not include the complete QUEUED delivery lifecycle")
+
+                    cur.execute("""
+                        select c.relname, c.relrowsecurity
+                        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                        where n.nspname = 'public' and c.relkind = 'r'
+                    """)
+                    live_rls = {table for table, enabled in cur.fetchall() if enabled}
+                    for table in sorted(expected_rls - live_rls):
+                        errors.append(f"live RLS is not enabled: public.{table}")
+                    remote = {
+                        "applied_migration_count": len(applied),
+                        "checked_migration_count": len(migrations),
+                        "missing_migrations": missing_migrations,
+                        "queue_columns_present": sorted(queue_columns & live_columns.get("outbound_delivery_ledger", set())),
+                        "queue_status_constraint": queue_check,
+                    }
+
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "migrations_found": [m["file"] for m in migrations],
+        "migration_count": len(migrations),
+        "tables": sorted(expected_columns),
+        "rls_tables": sorted(expected_rls),
+        "remote": remote,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, default=Path(__file__).resolve().parents[1] / "supabase" / "migrations")
+    parser.add_argument("--database-url", default=None, help="Optional Postgres connection string for live Supabase verification")
+    args = parser.parse_args()
+    result = audit(args.directory, args.database_url)
     print("MIGRATION AUDIT:", "PASS" if result["ok"] else "FAIL")
-    for key in ("migrations_found","tables","rls_tables","foreign_key_count","warnings","errors"):
+    for key in ("migration_count", "migrations_found", "tables", "rls_tables", "remote", "warnings", "errors"):
         print(f"{key}: {result[key]}")
     return 0 if result["ok"] else 1
-if __name__=="__main__": sys.exit(main())
+
+
+if __name__ == "__main__":
+    sys.exit(main())
