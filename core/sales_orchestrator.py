@@ -25,7 +25,7 @@ def _unsubscribe_url(email:str,secret:str)->str:
     if len(secret.encode())<32: raise LeadStagingError("UNSUBSCRIBE_HMAC_SECRET_TOO_SHORT")
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
     return f"{UNSUBSCRIBE_BASE}?email={quote(canonical_email(email))}&token={token}"
-def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9)->dict:
+def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None)->dict:
     canonical=canonical_email(email); unsubscribe=_unsubscribe_url(canonical,secret)
     subject=f"A practical platform improvement idea for {company}"
     compliance={"email":canonical,"client_country":country,"lia_basis":lia_basis,"business_relevance_score":relevance,
@@ -37,11 +37,16 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
       f"Where applicable, this targeted B2B outreach is assessed under a documented legitimate-interest basis: {lia_basis}. "
       "This is not a claim that consent is implied.\n\n"
       f"Ummehiba Enterprises\nRegistered UK Office: {REGISTERED_UK_OFFICE}\nUnsubscribe: {unsubscribe}")
+    if pitch_variant=="custom_web_platform_mvp":
+        subject=f"A high-converting booking platform idea for {company}"
+        text=(f"Hello {company} team,\\n\\nYour business could benefit from a high-converting web platform that improves Google search visibility, ranks for relevant local services, and lets customers book automatically without manual back-and-forth. Ummehiba can scope a Custom Web Platform MVP in the $1,000–$1,500 range, including conversion-focused pages, Google-ready technical foundations, and automated booking workflows.\\n\\n"+f"Ummehiba Enterprises\\nRegistered UK Office: {REGISTERED_UK_OFFICE}\\nUnsubscribe: {unsubscribe}")
     html_body=(f"<p>Hello {company} team,</p><p>We help businesses scope and deliver reliable web platforms and workflow automation. "
       "I noticed a potentially relevant opportunity to improve your digital operations; if useful, I can share a short, no-obligation scope outline.</p>"
       f"<p>Where applicable, this targeted B2B outreach is assessed under a documented legitimate-interest basis: {lia_basis}. "
       "This is not a claim that consent is implied.</p>"
       f"<p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p><a href=\"{unsubscribe}\">Unsubscribe</a></p>")
+    if pitch_variant=="custom_web_platform_mvp":
+        html_body=(f"<p>Hello {company} team,</p><p>A high-converting web platform can improve Google ranking, attract qualified search traffic, and automate customer bookings. Ummehiba can scope a Custom Web Platform MVP in the $1,000–$1,500 range, with conversion-focused pages, Google-ready technical foundations, and automated booking workflows.</p><p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p><a href=\\"{unsubscribe}\\">Unsubscribe</a></p>")
     return {"subject":subject,"body_text":text,"body_html":html_body,"compliance":compliance,"jurisdiction":jurisdiction,"unsubscribe_url":unsubscribe}
 def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     email=canonical_email(str(candidate.get("email") or "")); mx_hosts=verify_domain_mx(email,resolver=resolver); digest=email_hash(email)
@@ -53,7 +58,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     if base<1000: raise LeadStagingError("PRICING_BELOW_HARD_FLOOR")
     pitch=build_compliant_pitch(email=email,company=str(candidate.get("company") or "your team"),
       country=str(candidate.get("country") or "GLOBAL"),secret=env.get("UNSUBSCRIBE_HMAC_SECRET",""),
-      lia_basis=str(candidate.get("lia_basis") or ""),relevance=float(candidate.get("business_relevance_score",0.9)))
+      lia_basis=str(candidate.get("lia_basis") or ""),relevance=float(candidate.get("business_relevance_score",0.9)),pitch_variant=candidate.get("pitch_variant"))
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":True,"public_founder_context":bool(candidate.get("public_founder_context")),
