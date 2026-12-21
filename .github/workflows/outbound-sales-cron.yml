@@ -19,6 +19,16 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       OUTBOUND_DISPATCHER_READY: ${{ vars.OUTBOUND_DISPATCHER_READY || 'false' }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      SMTP_FROM_EMAIL: ${{ secrets.SMTP_FROM_EMAIL }}
+      UNSUBSCRIBE_HMAC_SECRET: ${{ secrets.UNSUBSCRIBE_HMAC_SECRET }}
+      PUBLIC_SITE_URL: https://ummehiba-agency-hq.vercel.app
+      BUSINESS_POSTAL_ADDRESS: ${{ secrets.BUSINESS_POSTAL_ADDRESS }}
       MAX_NEW_EMAILS_PER_RUN: '2'
       MAX_EMAILS_24H: '24'
       MIN_DISPATCH_INTERVAL_SECONDS: '120'
@@ -31,7 +41,7 @@ jobs:
       - name: Validate outbound interlocks
         run: |
           python -m compileall -q core
-          python -m pytest -q tests/test_suppression_and_cron.py
+          python -m pytest -q tests/test_suppression_and_cron.py tests/test_outbound_dispatcher.py tests/test_closer_engine.py
           python -m core.outbound_scheduler
       - name: Record schedule outcome
         if: always()
@@ -39,4 +49,4 @@ jobs:
           echo "scheduled_at=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
           echo "Schedule: every 2 hours (12 invocations/day)." >> "$GITHUB_STEP_SUMMARY"
           echo "Limits: max 2/run, max 24/rolling 24h, >=120s between dispatches." >> "$GITHUB_STEP_SUMMARY"
-          echo "This workflow is fail-closed; it does not send until a verified dispatcher and durable provider event ledger exist." >> "$GITHUB_STEP_SUMMARY"
+          echo "Dispatch is fail-closed unless outreach and dispatcher readiness variables are explicitly enabled." >> "$GITHUB_STEP_SUMMARY"

@@ -85,7 +85,7 @@ def build_message(room: str, event: Mapping[str, Any]) -> dict:
         if quote < MIN_QUOTE_USD:
             raise ValueError("deal lock requires a quote >= $1,000")
         # Deal lock is an ordinary operational alert, never a payment confirmation.
-        return {"content": "", "embeds": [{"title": "Deal locked — payment pending", "color": 3447003, "fields": [{"name": "Lead", "value": _safe(event.get("lead", "Not provided"))}, {"name": "Scope", "value": _safe(event.get("scope", "Not provided"))}, {"name": "Agreed quote", "value": f"${quote:,.2f}"}, {"name": "Status", "value": "Awaiting verified payment"}]}]}
+        return {"content": "", "embeds": [{"title": "Deal locked — payment pending", "color": 3447003, "fields": [{"name": "Lead", "value": _safe(event.get("lead", "Not provided"))}, {"name": "Scope", "value": _safe(event.get("scope", "Not provided"))}, {"name": "Agreed quote", "value": f"${quote:,.2f}"}, {"name": "Status", "value": "Awaiting verified payment"}, {"name": "Approval link", "value": _safe(event.get("approval_url", "Not available"), 900)}]}]}
     raise ValueError("unknown Discord room")
 
 

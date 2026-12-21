@@ -1,0 +1,92 @@
+from datetime import datetime, timedelta, timezone
+import hashlib
+import pytest
+from core.outbound_dispatcher import dispatch_batch, DispatchError, email_hash
+
+class FakeDB:
+    def __init__(self, suppression=None, limits=None, recent=None, bounce=None):
+        self.suppression=suppression or []; self.limits=limits or []; self.recent=recent or []; self.bounce=bounce or []; self.rows=[]
+    def request(self,table,*,method="GET",query="",body=None,prefer="return=representation"):
+        if table=="suppression_list": return self.suppression
+        if table=="public_contact_rate_limits": return self.limits
+        if table=="outbound_delivery_ledger":
+            if method=="POST": self.rows.append(body); return [body]
+            if method=="PATCH": self.rows.append(body); return [body]
+            if "status=in.(DELIVERED,HARD_BOUNCED)" in query: return self.bounce
+            return self.recent + [r for r in self.rows if r.get("status") in {"SENT","DELIVERED","HARD_BOUNCED","COMPLAINED"}]
+        raise AssertionError(table)
+
+def candidate(email="buyer@example.com"):
+    return {"lead_id":"lead-1","campaign_key":"lead-1","email":email,"tier_label":"Custom Web Platform MVP",
+      "subject":"Website platform proposal","text":"A relevant business proposal.","html":"<p>A relevant business proposal.</p>",
+      "mx_verified":True,"outbound_approved":True,
+      "compliance":{"client_country":"US","business_relevance_score":0.9,"subject_is_truthful":True}}
+
+def env(**overrides):
+    value={"ENABLE_AUTONOMOUS_OUTREACH":"true","OUTBOUND_DISPATCHER_READY":"true",
+      "PUBLIC_SITE_URL":"https://example.com","UNSUBSCRIBE_HMAC_SECRET":"u"*40,
+      "BUSINESS_POSTAL_ADDRESS":"71-75 Shelton Street, London, WC2H 9JQ",
+      "RESEND_API_KEY":"re_test","RESEND_FROM_EMAIL":"sales@example.com"}
+    value.update(overrides); return value
+
+def test_disabled_by_default_never_calls_mailer():
+    calls=[]
+    result=dispatch_batch([candidate()],db=FakeDB(),env=env(ENABLE_AUTONOMOUS_OUTREACH="false"),mailer=lambda *a:calls.append(a))
+    assert result["sent"]==0 and result["reason"]=="OUTREACH_DISABLED" and not calls
+
+def test_suppression_by_email_hash_prevents_send():
+    db=FakeDB(suppression=[{"email_hash":email_hash("buyer@example.com")}]); calls=[]
+    result=dispatch_batch([candidate()],db=db,env=env(),mailer=lambda *a:calls.append(a))
+    assert result["sent"]==0 and "SUPPRESSED" in result["errors"] and not calls
+
+def test_public_contact_rate_limit_prevents_send():
+    result=dispatch_batch([candidate()],db=FakeDB(limits=[{"id":"x"}]),env=env(),mailer=lambda *a:"id")
+    assert result["sent"]==0 and "RATE_LIMITED" in result["errors"]
+
+def test_only_verified_and_approved_candidates_dispatch():
+    lead=candidate();lead["mx_verified"]=False
+    result=dispatch_batch([lead],db=FakeDB(),env=env(),mailer=lambda *a:"id")
+    assert result["sent"]==0 and "CONTACT_NOT_VERIFIED_OR_APPROVED" in result["errors"]
+
+def test_compliance_failure_prevents_send():
+    lead=candidate();lead["compliance"]={"client_country":"UK","business_relevance_score":0.1}
+    result=dispatch_batch([lead],db=FakeDB(),env=env(),mailer=lambda *a:"id")
+    assert result["sent"]==0 and any(x.startswith("COMPLIANCE_BLOCK") for x in result["errors"])
+
+def test_success_records_provider_message_id_and_hash():
+    db=FakeDB(); captured=[]
+    def mailer(lead,headers,environment):
+        captured.append(headers);return "resend_msg_123"
+    result=dispatch_batch([candidate()],db=db,env=env(),mailer=mailer,sleep=lambda _:None)
+    assert result["sent"]==1
+    assert any(x.get("provider_message_id")=="resend_msg_123" for x in db.rows)
+    assert any(x.get("recipient_hash")==email_hash("buyer@example.com") for x in db.rows)
+    assert captured[0]["List-Unsubscribe-Post"]=="List-Unsubscribe=One-Click"
+
+def test_hard_bounce_rate_over_two_percent_opens_circuit():
+    db=FakeDB(bounce=[{"status":"HARD_BOUNCED"}]+[{"status":"DELIVERED"} for _ in range(48)])
+    result=dispatch_batch([candidate()],db=db,env=env(),mailer=lambda *a:"id")
+    assert result["sent"]==0 and result["reason"]=="HARD_BOUNCE_CIRCUIT_OPEN"
+
+def test_two_per_run_limit_and_gap(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    state={"now":datetime.now(timezone.utc)}
+    monkeypatch.setattr(dispatcher,"_now",lambda:state["now"])
+    def fake_sleep(seconds): state["now"] += timedelta(seconds=seconds)
+    db=FakeDB()
+    result=dispatch_batch([candidate("a@example.com"),candidate("b@example.com"),candidate("c@example.com")],
+      db=db,env=env(),mailer=lambda lead,headers,environment:"msg-"+lead["email"],sleep=fake_sleep)
+    assert result["sent"]==2 and result["skipped"]==1
+
+def test_claim_failure_never_sends():
+    class Failing(FakeDB):
+        def request(self,table,*,method="GET",query="",body=None,prefer="return=representation"):
+            if table=="outbound_delivery_ledger" and method=="POST": raise DispatchError("duplicate claim")
+            return super().request(table,method=method,query=query,body=body,prefer=prefer)
+    calls=[]
+    result=dispatch_batch([candidate()],db=Failing(),env=env(),mailer=lambda *a:calls.append(a))
+    assert result["sent"]==0 and "CLAIM_FAILED" in result["errors"] and not calls
+
+def test_invalid_unsubscribe_secret_fails_closed():
+    with pytest.raises(DispatchError):
+        dispatch_batch([candidate()],db=FakeDB(),env=env(UNSUBSCRIBE_HMAC_SECRET="short"),mailer=lambda *a:"id")

@@ -61,22 +61,20 @@ def eligible_to_dispatch(
 
 
 def main() -> int:
-    enabled = os.getenv("ENABLE_AUTONOMOUS_OUTREACH", "false").lower() == "true"
-    if not enabled:
+    from core.outbound_dispatcher import SupabaseREST, load_candidates, dispatch_batch, DispatchError
+    if os.getenv("ENABLE_AUTONOMOUS_OUTREACH", "false").lower() != "true":
         print("SAFE_SKIP: ENABLE_AUTONOMOUS_OUTREACH is false; no outbound mail attempted.")
         return 0
-    required = ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OUTBOUND_DISPATCHER_READY")
-    missing = [key for key in required if not os.getenv(key)]
-    if missing:
-        print("SAFE_SKIP: missing required runtime integration(s): " + ", ".join(missing))
+    try:
+        db = SupabaseREST(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
+        leads = load_candidates(db)
+        result = dispatch_batch(leads, db=db)
+        import json
+        print(json.dumps(result, sort_keys=True))
         return 0
-    if os.getenv("OUTBOUND_DISPATCHER_READY", "").lower() != "true":
-        print("SAFE_SKIP: no verified outbound provider dispatcher; no mail attempted.")
-        return 0
-    # Intentional hard stop: a real provider adapter + durable delivery ledger must
-    # be implemented and independently tested before this entry point can send.
-    print("SAFE_SKIP: provider dispatch adapter is not implemented in this repository.")
-    return 0
+    except DispatchError as exc:
+        print(f"SAFE_ABORT: {exc}")
+        return 1
 
 
 if __name__ == "__main__":
