@@ -104,7 +104,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         # Any active public contact rate-limit record for the recipient hash blocks.
         limits=db.request("public_contact_rate_limits",query="select=id&contact_hash=eq."+digest+"&limit=1")
         if limits: skipped+=1; errors.append("RATE_LIMITED"); continue
-        recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&sent_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+        recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
         if len(recent)>=MAX_PER_24H: skipped+=1; errors.append("ROLLING_24H_CAP"); break
         stamps=[_parse(row["sent_at"]) for row in recent if row.get("sent_at")]
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
@@ -116,15 +116,21 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
         compliance_headers.pop("From", None)
         headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
+        sender=mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
+        provider_accepted=False
         try:
-            sender=mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
             message_id=sender(candidate,headers,env)
+            provider_accepted=True
             db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
-            sent+=1; current=_now()
-            if sent<MAX_PER_RUN and len(candidates)>sent: sleep(MIN_GAP_SECONDS)
         except Exception as exc:
-            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"FAILED"})
-            errors.append(type(exc).__name__); skipped+=1
+            if not provider_accepted:
+                db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"FAILED"})
+            errors.append("LEDGER_FINALIZATION_FAILED" if provider_accepted else type(exc).__name__); skipped+=1
+            continue
+        sent+=1; current=_now()
+        if sent<MAX_PER_RUN and len(candidates)>sent:
+            sleep(MIN_GAP_SECONDS)
+            current=_now()
     return {"sent":sent,"skipped":skipped,"errors":errors,"run_id":run_id}
 
 def load_candidates(db:SupabaseREST)->list[dict]:
