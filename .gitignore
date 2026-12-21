@@ -1,0 +1,31 @@
+# Environment & Secrets (NEVER COMMIT)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.cert
+*.pfx
+*credentials*.json
+service_account*.json
+
+# Database Dumps & Sensitive Data
+*.sql
+*.dump
+*.tar
+*.gz
+*.bak
+# Allow structural migrations
+!supabase/migrations/*.sql
+
+# Python & Next.js
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+.next/
+out/
+dist/
+build/
+*.log
+.vercel

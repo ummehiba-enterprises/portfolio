@@ -50,6 +50,17 @@ def _host(url: str) -> str:
     parsed = urlparse(url if "://" in url else "https://" + url)
     return (parsed.hostname or "").lower().removeprefix("www.")
 
+
+def _safe_log_url(url: str) -> str:
+    """Return an origin/path only; never expose query tokens or fragments in logs."""
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return "[URL_REDACTED]"
+        return f"{parsed.scheme}://{parsed.netloc}{parsed.path[:160]}"
+    except Exception:
+        return "[URL_REDACTED]"
+
 def _business_domain_context(email: str, business_url: str, public_listing: bool) -> bool:
     domain = email.rsplit("@", 1)[-1].lower()
     if domain not in PERSONAL_DOMAINS:
@@ -98,8 +109,59 @@ class DomainContactCrawler:
                 page = urljoin(origin + "/", path.lstrip("/"))
                 found.update(self.extract_emails(self.http_get(page)))
             except Exception as exc:
-                logger.debug("Contact crawl failed for %s (%s)", page, type(exc).__name__)
+                logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page), type(exc).__name__)
         return sorted(found)
+
+
+
+class GlobalCommercialSeedCatalog:
+    """Curated, public commercial directories used as discovery entry points.
+
+    These are seed sources, not a promise that a directory contains live leads.
+    Each page is fetched normally; no CAPTCHA, paywall, login, or rate-limit bypass.
+    """
+    CITIES = (
+        ("London", "UK"), ("Manchester", "UK"),
+        ("New York", "US"), ("San Francisco", "US"), ("Austin", "US"), ("Miami", "US"),
+        ("Dubai", "AE"), ("Abu Dhabi", "AE"),
+        ("Toronto", "CA"), ("Vancouver", "CA"),
+        ("Sydney", "AU"), ("Melbourne", "AU"),
+    )
+    DIRECTORY_DOMAINS = {
+        "medical_dental": ("doctify.com", "healthgrades.com", "zocdoc.com", "hotdoc.com.au", "ratemds.com", "doctoruna.com"),
+        "property_real_estate": ("rightmove.co.uk", "zoopla.co.uk", "propertyfinder.ae", "bayut.com", "realtor.ca", "realtor.com", "realestate.com.au"),
+        "logistics_supply_chain": ("clutch.co", "goodfirms.co", "yellowpages.com", "yellowpages.ca", "yellowpages.com.au"),
+        "b2b_saas": ("g2.com", "capterra.com", "clutch.co", "goodfirms.co"),
+        "ecommerce": ("shopify.com", "clutch.co", "sortlist.com", "goodfirms.co"),
+        "local_services": ("yelp.com", "yelp.co.uk", "yellowpages.com", "yellowpages.ca", "yellowpages.com.au"),
+    }
+    EXCLUDED_HOSTS = {"facebook.com", "instagram.com", "linkedin.com", "youtube.com", "tiktok.com", "x.com"}
+
+    @classmethod
+    def entries(cls):
+        """Return deterministic city/niche directory search URLs."""
+        from urllib.parse import quote_plus
+        rows = []
+        terms = {
+            "medical_dental": "private dental clinic medical clinic",
+            "property_real_estate": "commercial estate agent property management",
+            "logistics_supply_chain": "logistics freight supply chain company",
+            "b2b_saas": "B2B SaaS software company",
+            "ecommerce": "ecommerce online store",
+            "local_services": "local professional services business",
+        }
+        for city, country in cls.CITIES:
+            for niche, domains in cls.DIRECTORY_DOMAINS.items():
+                for domain in domains[:2]:
+                    if domain == "yelp.com":
+                        url = f"https://www.yelp.com/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"
+                    elif domain == "yelp.co.uk":
+                        url = f"https://www.yelp.co.uk/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"
+                    else:
+                        url = f"https://{domain}/"
+                    rows.append({"city": city, "country": country, "niche": niche,
+                                 "directory_domain": domain, "url": url})
+        return rows
 
 
 class HunterDiscoveryEngine:
@@ -174,6 +236,43 @@ class HunterDiscoveryEngine:
         except Exception:
             return []
 
+
+    def _catalog_results(self) -> list[dict]:
+        """Fetch curated directory seeds and extract outbound business-domain links."""
+        results = []
+        seeds = GlobalCommercialSeedCatalog.entries()
+        offset = int(self.clock() // 7200) % len(seeds)
+        seeds = (seeds[offset:] + seeds[:offset])[:48]
+        for seed in seeds:
+            try:
+                page = self.http_get(seed["url"])
+            except Exception as exc:
+                logger.debug("Catalog seed unavailable %s (%s)", _safe_log_url(seed["url"]), type(exc).__name__)
+                continue
+            hrefs = re.findall(r'''href\s*=\s*["']([^"'#]+)["']''', page or "", re.I)
+            seen_hosts = set()
+            for href in hrefs:
+                target = urljoin(seed["url"], html.unescape(href))
+                parsed = urlparse(target)
+                host = (parsed.hostname or "").lower().removeprefix("www.")
+                if parsed.scheme not in {"http", "https"} or not host:
+                    continue
+                if host == seed["directory_domain"] or host.endswith("." + seed["directory_domain"]):
+                    continue
+                if host in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS or any(host.endswith("." + x) for x in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS):
+                    continue
+                if host in seen_hosts or host.endswith((".gov", ".edu", ".invalid")):
+                    continue
+                seen_hosts.add(host)
+                results.append({"url": f"{parsed.scheme}://{parsed.netloc}", "title": host,
+                                "source": "seed_catalog", "public_listing": True,
+                                "country": seed["country"], "region": seed["city"],
+                                "niche": seed["niche"]})
+                if len(results) >= 120:
+                    return results
+        return results
+
+
     def _sources(self) -> list[dict]:
         results = []
         locations = ("New York", "London", "Berlin", "Dubai", "Toronto", "Sydney")
@@ -208,7 +307,7 @@ class HunterDiscoveryEngine:
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
             if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}: continue
-            public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass"})
+            public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog"})
             no_website=bool(result.get("commercial_without_website"))
             if no_website:
                 if result.get("source")!="overpass" or not result.get("public_listing"): continue
@@ -228,28 +327,39 @@ class HunterDiscoveryEngine:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
         staged, rejected, seen = [], [], set()
-        # Never stage or dispatch when the global outreach interlock is off.
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
             return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
-        for result in self._sources():
-            for candidate in self._extract(result):
-                email = canonical_email(candidate["email"])
-                digest = email_hash(email)
-                if digest in seen:
-                    continue
-                seen.add(digest)
-                try:
-                    if self.db.request("suppression_list", query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"):
-                        rejected.append("SUPPRESSED_RECIPIENT"); continue
-                    if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
-                        rejected.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
-                    stage_candidate_lead(candidate, db=self.db, env=self.env)
-                    staged.append(digest)
-                    if len(staged) >= target_count:
-                        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
-                except LeadStagingError as exc:
-                    rejected.append(str(exc))
-                except Exception:
-                    rejected.append("STAGING_ERROR")
+
+        def process(results):
+            for result in results:
+                for candidate in self._extract(result):
+                    email = canonical_email(candidate["email"])
+                    digest = email_hash(email)
+                    if digest in seen:
+                        continue
+                    seen.add(digest)
+                    try:
+                        if self.db.request("suppression_list", query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"):
+                            rejected.append("SUPPRESSED_RECIPIENT"); continue
+                        if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
+                            rejected.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
+                        stage_candidate_lead(candidate, db=self.db, env=self.env)
+                        staged.append(digest)
+                        if len(staged) >= target_count:
+                            return True
+                    except LeadStagingError as exc:
+                        rejected.append(str(exc))
+                    except Exception:
+                        rejected.append("STAGING_ERROR")
+            return False
+
+        # Primary live discovery first; catalog fallback runs if primary sources
+        # are blocked, empty, or yield too few MX/compliance-qualified contacts.
+        if process(self._sources()):
+            return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
+        if len(staged) < target_count:
+            logger.info("Primary discovery yielded %s/%s staged leads; trying curated domain catalog", len(staged), target_count)
+            if process(self._catalog_results()):
+                return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
         logger.warning("Hunter target not met: staged=%s target=%s; no synthetic leads created", len(staged), target_count)
         return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "SOURCES_EXHAUSTED"}
