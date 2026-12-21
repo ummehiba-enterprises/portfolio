@@ -1,9 +1,11 @@
-"""Rolling hard-bounce breaker; persistent production aggregation is still required."""
+"""Rolling hard-bounce breaker; rates at or above the threshold fail closed."""
 from collections import deque
 from time import time
 
+DEFAULT_BOUNCE_THRESHOLD = 0.02  # 2.00%; inclusive trip boundary
+
 class BounceCircuitBreaker:
-    def __init__(self,threshold:float=.02,window_seconds:int=86400):
+    def __init__(self,threshold:float=DEFAULT_BOUNCE_THRESHOLD,window_seconds:int=86400):
         if not 0 < threshold <= 1: raise ValueError("threshold must be in (0,1]")
         self.threshold=threshold; self.window_seconds=window_seconds; self.events=deque()
     def record(self,hard_bounce:bool,at:float|None=None):
