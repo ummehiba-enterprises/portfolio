@@ -108,3 +108,25 @@ def test_audit_log_uses_injected_store_only():
                            lia_basis="Missing LIA", headers={"From": "sender"})
     assert client.target.record["compliance_status"] == "REJECTED"
     assert client.target.record["lia_basis"] == "Missing LIA"
+
+
+def test_preflight_accepts_sender_and_discord_environment_aliases():
+    env = complete_environment()
+    env.pop("GMAIL_USER")
+    env["SENDER_EMAIL"] = "ummehiba290@gmail.com"
+    env["DISCORD_BOSS_WEBHOOK_URL"] = env.pop("DISCORD_BOSS_WEBHOOK")
+    env["DISCORD_DEAL_WEBHOOK_URL"] = env.pop("DEAL_LOCK_WEBHOOK")
+    result = run_preflight_audit(environ=env,
+        circuit_breaker={"state": "CLOSED", "bounce_rate_24h": 0.001},
+        pacing={"MAX_EMAILS_24H": 24, "MAX_NEW_EMAILS_PER_RUN": 2,
+                "MIN_DISPATCH_INTERVAL_SECONDS": 120, "EMAILS_SENT_24H": 0,
+                "NEW_EMAILS_THIS_RUN": 0, "SECONDS_SINCE_LAST_DISPATCH": 180})
+    assert result["passed"]
+
+
+def test_resend_api_key_is_not_accepted_as_webhook_signing_secret():
+    env = complete_environment()
+    env.pop("RESEND_WEBHOOK_SECRET")
+    result = run_preflight_audit(environ=env,
+        circuit_breaker={"state": "CLOSED", "bounce_rate_24h": 0.001})
+    assert "RESEND_WEBHOOK_SECRET" in result["missing"]
