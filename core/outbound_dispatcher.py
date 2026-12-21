@@ -144,6 +144,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if bounce and hard/len(bounce)>0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
     reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)))
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
+    # The queued-reply phase may have slept; refresh the clock before cold outreach.
+    current = _now()
     for candidate in candidates:
         if sent>=MAX_PER_RUN: skipped+=1; continue
         email=canonical_email(str(candidate.get("email","")))
