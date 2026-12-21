@@ -27,6 +27,7 @@ def eligible_to_dispatch(
     recent_dispatches: list[Mapping[str, Any]],
     rate_limit_rows: list[Mapping[str, Any]],
     now: datetime | None = None,
+    run_dispatch_count: int = 0,
 ) -> tuple[bool, str]:
     address = canonical_email(email)
     if not address or "@" not in address:
@@ -36,6 +37,10 @@ def eligible_to_dispatch(
         return False, "suppressed"
     if rate_limit_rows:
         return False, "public_contact_rate_limited"
+    if run_dispatch_count >= MAX_PER_RUN:
+        return False, "per_run_cap"
+    if run_dispatch_count < 0:
+        return False, "invalid_run_dispatch_count"
     current = now or datetime.now(timezone.utc)
     sent = []
     for row in recent_dispatches:
@@ -43,7 +48,7 @@ def eligible_to_dispatch(
         try:
             stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
         except (TypeError, ValueError):
-            continue
+            return False, "invalid_dispatch_ledger_timestamp"
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=timezone.utc)
         if (current - stamp).total_seconds() < 86400:
