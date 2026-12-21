@@ -20,10 +20,11 @@ def classify_intent(message:str)->str:
 def negotiate(tier_key:str,*,sprint:bool=False,discount_percent:float=0)->dict:
     if tier_key not in TIERS: raise ValueError("unknown tier")
     if not 0<=discount_percent<=10: raise ValueError("discount exceeds 10% cap")
-    base=quote(tier_key,sprint=sprint)
-    amount=round(base*(1-discount_percent/100),2)
+    base=quote(tier_key,sprint=False)
+    sprint_amount=quote(tier_key,sprint=True) if sprint else base
+    amount=round(sprint_amount*(1-discount_percent/100),2)
     if amount<1000: raise ValueError("negotiated amount cannot fall below $1,000")
-    return {"tier_key":tier_key,"tier_label":TIER_LABELS[tier_key],"base_amount_usd":base,"final_amount_usd":amount,"sprint":sprint,"discount_percent":discount_percent}
+    return {"tier_key":tier_key,"tier_label":TIER_LABELS[tier_key],"base_amount_usd":base,"sprint_amount_usd":sprint_amount,"final_amount_usd":amount,"sprint":sprint,"discount_percent":discount_percent}
 
 def create_approval_token(*,deal_id:str,company:str,tier:str,amount:float,secret:str,now:int|None=None)->tuple[str,int]:
     if len(secret.encode())<32: raise ValueError("DEAL_APPROVAL_HMAC_SECRET must be at least 32 bytes")
