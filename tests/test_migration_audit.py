@@ -56,3 +56,10 @@ def test_migration_audit_rejects_non_idempotent_index(tmp_path):
     result=audit(tmp_path)
     assert not result["ok"]
     assert any("non-idempotent" in error for error in result["errors"])
+
+
+def test_repository_migration_chain_passes_static_audit():
+    migration_dir=Path(__file__).resolve().parents[1]/"supabase"/"migrations"
+    result=audit(migration_dir)
+    assert result["ok"], result["errors"]
+    assert result["migrations_found"]==list(REQUIRED)
