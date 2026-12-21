@@ -5,11 +5,17 @@ from scripts.verify_migrations import REQUIRED, audit
 def _write_fixture(root: Path, *, include_fk=True):
     for name in REQUIRED:
         table = {
-            REQUIRED[0]:"public_contact_rate_limit",
+            REQUIRED[0]:"public_contact_rate_limits",
             REQUIRED[1]:"institutional_memory",
             REQUIRED[2]:"platform_leads",
             REQUIRED[3]:"compliance_audit_logs",
         }[name]
+        extra = ""
+        if table=="platform_leads":
+            extra += """
+            create table if not exists public.agent_dead_letter_queue (id uuid primary key);
+            alter table public.agent_dead_letter_queue enable row level security;
+            """
         fk = "foreign_id uuid references public.institutional_memory(id)," if include_fk and table=="platform_leads" else ""
         sql=f"""
         create table if not exists public.{table} (
@@ -19,6 +25,7 @@ def _write_fixture(root: Path, *, include_fk=True):
         );
         create index if not exists {table}_status_idx on public.{table}(status);
         alter table public.{table} enable row level security;
+        {extra}
         """
         (root/name).write_text(sql,encoding="utf-8")
 
@@ -29,7 +36,8 @@ def test_migration_audit_accepts_idempotent_rls_and_valid_foreign_key(tmp_path):
     assert result["ok"]
     assert result["foreign_key_count"]==1
     assert set(result["rls_tables"])=={
-        "public_contact_rate_limit","institutional_memory","platform_leads","compliance_audit_logs"
+        "public_contact_rate_limits","institutional_memory","platform_leads",
+        "agent_dead_letter_queue","compliance_audit_logs"
     }
 
 
