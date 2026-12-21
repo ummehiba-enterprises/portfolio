@@ -30,6 +30,7 @@ PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com",
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
 CONTACT_PATHS = ("/contact", "/contact-us", "/about", "/about-us", "/team")
+GLOBAL_COMMERCIAL_HUBS = (("New York",40.7128,-74.0060,"US"),("San Francisco",37.7749,-122.4194,"US"),("Austin",30.2672,-97.7431,"US"),("Miami",25.7617,-80.1918,"US"),("London",51.5072,-0.1276,"UK"),("Manchester",53.4808,-2.2426,"UK"),("Berlin",52.5200,13.4050,"DE"),("Amsterdam",52.3676,4.9041,"NL"),("Dubai",25.2048,55.2708,"AE"),("Abu Dhabi",24.4539,54.3773,"AE"),("Riyadh",24.7136,46.6753,"SA"),("Toronto",43.6532,-79.3832,"CA"),("Sydney",-33.8688,151.2093,"AU"),("Singapore",1.3521,103.8198,"SG"))
 
 def _http(url: str, *, timeout: int = 10, max_bytes: int = 1_000_000) -> str:
     req = Request(url, headers={"User-Agent": "UmmehibaB2BResearch/1.0 (+https://ummehiba-agency-hq.vercel.app)"})
@@ -81,20 +82,26 @@ class HunterDiscoveryEngine:
             return []
 
     def _overpass(self, query: str) -> list[dict]:
-        # Overpass is a discovery source for public commercial POIs, not an email database.
-        terms = ["shop", "office", "healthcare", "commercial"]
-        overpass = '[out:json][timeout:20];(node[office~"company|it|estate_agent"](around:20000,51.5072,-0.1276);way[office~"company|it|estate_agent"](around:20000,51.5072,-0.1276);node[healthcare](around:20000,51.5072,-0.1276););out center tags 40;'
+        """Rotate one commercial hub every two hours; retain only public contact emails."""
+        region,lat,lon,country=GLOBAL_COMMERCIAL_HUBS[int(self.clock()//7200)%len(GLOBAL_COMMERCIAL_HUBS)]
+        radius=12000
+        ql=(f'[out:json][timeout:25];(node(around:{radius},{lat},{lon})[office];'
+            f'way(around:{radius},{lat},{lon})[office];node(around:{radius},{lat},{lon})[shop];'
+            f'way(around:{radius},{lat},{lon})[shop];node(around:{radius},{lat},{lon})[healthcare];'
+            f'way(around:{radius},{lat},{lon})[healthcare];);out center tags 80;')
         try:
-            req = Request("https://overpass-api.de/api/interpreter", data=overpass.encode(),
-                          headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "UmmehibaB2BResearch/1.0"}, method="POST")
-            with urlopen(req, timeout=20) as response:
-                data = json.loads(response.read(2_000_000))
-            out = []
-            for item in data.get("elements", []):
-                tags = item.get("tags", {})
-                website = tags.get("website") or tags.get("contact:website")
-                if website:
-                    out.append({"url": website, "title": tags.get("name", ""), "snippet": "Public OSM commercial listing", "source": "overpass", "public_listing": True})
+            req=Request("https://overpass-api.de/api/interpreter",data=ql.encode(),
+                headers={"Content-Type":"application/x-www-form-urlencoded","User-Agent":"UmmehibaB2BResearch/1.0"},method="POST")
+            with urlopen(req,timeout=30) as response: data=json.loads(response.read(3000000))
+            out=[]
+            for item in data.get("elements",[]):
+                tags=item.get("tags",{})
+                email=tags.get("contact:email") or tags.get("email")
+                website=tags.get("contact:website") or tags.get("website") or ""
+                if email:
+                    out.append({"url":website,"email":email,"title":tags.get("name") or tags.get("brand") or "Local commercial business",
+                        "snippet":f"Public OSM listing in {region}","source":"overpass","public_listing":True,
+                        "country":country,"region":region,"commercial_without_website":not bool(website)})
             return out
         except Exception:
             return []
@@ -114,35 +121,38 @@ class HunterDiscoveryEngine:
         return list(unique.values())
 
     def _extract(self, result: dict) -> list[dict]:
-        url = result["url"]
-        host = _host(url)
-        pages = [(url, "")]
-        for path in CONTACT_PATHS:
-            pages.append((urljoin(url.rstrip("/") + "/", path.lstrip("/")), path))
-        found = []
-        for page_url, page_kind in pages:
-            try:
-                body = self.http_get(page_url)
-            except Exception:
-                continue
-            body = html.unescape(body)
-            emails = {value for value in EMAIL_RE.findall(body) if __import__('os').path.splitext(value.lower())[1] not in STATIC_ASSET_EXTENSIONS}
-            emails.update(re.findall(r"(?i)mailto:([^?\"' >]+)", body))
-            title = result.get("title") or host
-            for raw in emails:
-                email = canonical_email(raw)
-                domain = email.rsplit("@", 1)[-1]
-                public_listing = bool(result.get("public_listing") or page_kind or result.get("source") in {"serpapi", "duckduckgo"})
-                if not _business_domain_context(email, url, public_listing):
-                    continue
-                # Do not treat generic privacy/abuse addresses as sales prospects.
-                if email.startswith(("privacy@", "abuse@", "postmaster@", "security@")):
-                    continue
-                found.append({"email": email, "company": title[:160], "website": url, "country": "UK" if host.endswith(".uk") else "US",
-                              "tier_key": "professional", "business_relevance_score": 0.8,
-                              "lia_basis": "Publicly published business contact; documented relevance to the prospect's commercial website and service offering.",
-                              "public_founder_context": domain in PERSONAL_DOMAINS,
-                              "public_business_context": True, "source": result.get("source")})
+        url=result.get("url") or ""
+        host=_host(url) if url else ""
+        title=result.get("title") or host or "Local commercial business"
+        if result.get("source")=="overpass" and result.get("email"):
+            emails=[result["email"]]
+        else:
+            emails=[]
+            pages=[(url,"")]+[(urljoin(url.rstrip("/")+"/",p.lstrip("/")),p) for p in CONTACT_PATHS]
+            for page_url,page_kind in pages:
+                try: body=html.unescape(self.http_get(page_url))
+                except Exception: continue
+                emails.extend(EMAIL_RE.findall(body))
+                emails.extend(re.findall(r"(?i)mailto:([^?\"' >]+)",body))
+        found=[]
+        for raw in set(emails):
+            email=canonical_email(raw)
+            domain=email.rsplit("@",1)[-1]
+            if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}: continue
+            public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass"})
+            no_website=bool(result.get("commercial_without_website"))
+            if no_website:
+                if result.get("source")!="overpass" or not result.get("public_listing"): continue
+            elif not _business_domain_context(email,url,public_listing): continue
+            if email.startswith(("privacy@","abuse@","postmaster@","security@")): continue
+            found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
+                "tier_key":"starter" if no_website else "professional",
+                "pitch_variant":"custom_web_platform_mvp" if no_website else None,
+                "scope_label":"Custom Web Platform MVP" if no_website else None,
+                "price_range_usd":[1000,1500] if no_website else None,
+                "business_relevance_score":0.8,
+                "lia_basis":"Publicly published commercial contact email on an OpenStreetMap business listing." if no_website else "Publicly published business contact; documented relevance to the prospect's commercial website and service offering.",
+                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,"source":result.get("source")})
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
