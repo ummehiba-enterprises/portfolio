@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
 import re
 import time
@@ -27,6 +28,8 @@ QUERIES = (
     "B2B SaaS agency founder custom software",
 )
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
+logger = logging.getLogger(__name__)
+
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
 CONTACT_PATHS = ("/contact", "/contact-us", "/about", "/about-us", "/team")
@@ -59,15 +62,29 @@ class HunterDiscoveryEngine:
         self.clock = clock
 
     def _serp(self, query: str) -> list[dict]:
-        key = self.env.get("SERPAPI_API_KEY", "")
-        if not key:
+        key = str(self.env.get("SERPAPI_API_KEY", "")).strip()
+        if not key or not re.fullmatch(r"[A-Za-z0-9_-]{20,}", key):
+            logger.warning("SerpApi unavailable or invalid; using free discovery sources")
             return []
         url = "https://serpapi.com/search.json?engine=google&q=" + quote(query) + "&api_key=" + quote(key)
         try:
-            data = json.loads(self.http_get(url))
+            raw = self.http_get(url)
+            data = json.loads(raw)
+            message = str(data.get("error", "")).lower()
+            if "searches are exhausted" in message or "quota" in message or "429" in message:
+                logger.warning("SerpApi quota exhausted; falling back to DuckDuckGo and Overpass")
+                return []
             return [{"url": x.get("link"), "title": x.get("title", ""), "snippet": x.get("snippet", ""), "source": "serpapi"}
                     for x in data.get("organic_results", []) if x.get("link")]
-        except Exception:
+        except HTTPError as exc:
+            try:
+                detail = exc.read(2000).decode("utf-8", "replace").lower()
+            except Exception:
+                detail = ""
+            logger.warning("SerpApi unavailable/quota limited (HTTP %s); using free sources", exc.code)
+            return []
+        except Exception as exc:
+            logger.warning("SerpApi unavailable (%s); using free sources", type(exc).__name__)
             return []
 
     def _ddg(self, query: str) -> list[dict]:
@@ -84,11 +101,14 @@ class HunterDiscoveryEngine:
     def _overpass(self, query: str) -> list[dict]:
         """Rotate one commercial hub every two hours; retain only public contact emails."""
         region,lat,lon,country=GLOBAL_COMMERCIAL_HUBS[int(self.clock()//7200)%len(GLOBAL_COMMERCIAL_HUBS)]
-        radius=12000
-        ql=(f'[out:json][timeout:25];(node(around:{radius},{lat},{lon})[office];'
-            f'way(around:{radius},{lat},{lon})[office];node(around:{radius},{lat},{lon})[shop];'
-            f'way(around:{radius},{lat},{lon})[shop];node(around:{radius},{lat},{lon})[healthcare];'
-            f'way(around:{radius},{lat},{lon})[healthcare];);out center tags 80;')
+        radius=25000
+        ql=(f'[out:json][timeout:25];('
+            f'node(around:{radius},{lat},{lon})[amenity~"^(dentist|clinic|doctors|restaurant)$"];'
+            f'way(around:{radius},{lat},{lon})[amenity~"^(dentist|clinic|doctors|restaurant)$"];'
+            f'node(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics)$"];'
+            f'way(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics)$"];'
+            f'node(around:{radius},{lat},{lon})[shop=retail];'
+            f'way(around:{radius},{lat},{lon})[shop=retail];);out center tags 120;')
         try:
             req=Request("https://overpass-api.de/api/interpreter",data=ql.encode(),
                 headers={"Content-Type":"application/x-www-form-urlencoded","User-Agent":"UmmehibaB2BResearch/1.0"},method="POST")
@@ -108,7 +128,13 @@ class HunterDiscoveryEngine:
 
     def _sources(self) -> list[dict]:
         results = []
-        for query in QUERIES:
+        locations = ("New York", "London", "Berlin", "Dubai", "Toronto", "Sydney")
+        commercial_queries = tuple(
+            f'"{niche}" "contact us" email "{city}"'
+            for city in locations
+            for niche in ("dental clinic", "real estate property", "shopify store custom web app")
+        )
+        for query in (*QUERIES, *commercial_queries):
             results.extend(self._serp(query))
             results.extend(self._ddg(query))
         results.extend(self._overpass("commercial software prospects"))
@@ -183,4 +209,5 @@ class HunterDiscoveryEngine:
                     rejected.append(str(exc))
                 except Exception:
                     rejected.append("STAGING_ERROR")
+        logger.warning("Hunter target not met: staged=%s target=%s; no synthetic leads created", len(staged), target_count)
         return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "SOURCES_EXHAUSTED"}
