@@ -155,10 +155,13 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
     proposal={"company":str(lead.get("company") or "Prospective client"),"tier":pricing["tier_label"],
               "amount_usd":pricing["final_amount_usd"],"base_amount_usd":pricing["base_amount_usd"],
               "sprint":sprint,"intent":result["intent"]}
+    deal=None
     if result["intent"]=="PAYMENT_INTENT":
-        token,expires=create_approval_token(deal_id=str(provider_event_id),company=proposal["company"],tier=proposal["tier"],amount=proposal["amount_usd"],secret=secret,now=now)
-        action_url=public_url.rstrip("/")+"/api/approve-deal?token="+token
-        alert=build_payment_intent_discord_alert({"tier":proposal["tier"],"locked_price":proposal["amount_usd"]},email,action_url)
+        deal=generate_deal_approval_token(db=db,lead={**dict(lead),"email":email},
+            tier_key=tier_key,secret=secret,public_url=public_url,sprint=sprint,now=now)
+        alert=build_payment_intent_discord_alert(
+            {"tier":pricing["tier_label"],"locked_price":deal["pricing"]["final_amount_usd"]},
+            email,deal["approval_url"])
         if discord_transport is not None:
             discord_transport(alert)
         else:
@@ -171,8 +174,7 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
         queue_response({"to":email,"subject":"Your Ummehiba project scope proposal",
                         "proposal":proposal,"reply_to_event_id":provider_event_id})
         queued=True
-    deal=None
-    if bool(lead.get("deal_lock")):
+    if deal is None and bool(lead.get("deal_lock")):
         deal=persist_deal(db,lead={**dict(lead),"email":email},tier_key=tier_key,sprint=sprint,
                           secret=secret,public_url=public_url,discord_transport=discord_transport,
                           send_discord=send_discord,now=now)
