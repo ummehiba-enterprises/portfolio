@@ -60,10 +60,10 @@ def build_message(room: str, event: Mapping[str, Any]) -> dict:
         return {"content": "@everyone", "allowed_mentions": {"parse": ["everyone"]}, "embeds": [{"title": "RED — Payment approval required", "fields": [{"name": "Lead", "value": _safe(event.get("lead", "Not provided"))}, {"name": "Scope", "value": _safe(event.get("scope", "Not provided"))}, {"name": "Final quote", "value": f"${quote:,.2f}"}, {"name": "Approval", "value": _safe(event.get("approval_url", f"/api/approve-deal?token={token}"), 2048)}, {"name": "Expiry", "value": "48 hours"}]}]}
     raise ValueError("unknown Discord room")
 
-def dispatch(room: str, event: Mapping[str, Any], *, transport: Callable[[dict], Any] | None = None, enabled: bool = False) -> DispatchResult:
-    """Dry-run by default. Live dispatch requires both explicit enablement and injected transport."""
+def dispatch(room: str, event: Mapping[str, Any], *, transport: Callable[[dict], Any] | None = None, send_live: bool = False) -> DispatchResult:
+    """Dry-run by default. Live dispatch requires explicit send_live and injected transport."""
     payload = build_message(room, event)
-    if not enabled:
+    if not send_live:
         return DispatchResult(False, "disabled: dry-run only")
     if transport is None:
         return DispatchResult(False, "no transport configured")
