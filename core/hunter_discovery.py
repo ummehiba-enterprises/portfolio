@@ -27,7 +27,8 @@ QUERIES = (
     "B2B SaaS agency founder custom software",
 )
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
-EMAIL_RE = re.compile(r"(?i)[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
+STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
 CONTACT_PATHS = ("/contact", "/contact-us", "/about", "/about-us", "/team")
 
 def _http(url: str, *, timeout: int = 10, max_bytes: int = 1_000_000) -> str:
@@ -125,7 +126,7 @@ class HunterDiscoveryEngine:
             except Exception:
                 continue
             body = html.unescape(body)
-            emails = set(EMAIL_RE.findall(body))
+            emails = {value for value in EMAIL_RE.findall(body) if __import__('os').path.splitext(value.lower())[1] not in STATIC_ASSET_EXTENSIONS}
             emails.update(re.findall(r"(?i)mailto:([^?\"' >]+)", body))
             title = result.get("title") or host
             for raw in emails:
