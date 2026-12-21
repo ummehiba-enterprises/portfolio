@@ -87,6 +87,7 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     ]
     for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer"):
         fields.append({"name": "Agent — " + name, "value": _safe(agents.get(name, "UNKNOWN")), "inline": True})
+    fields.append({"name": "🩺 5-Agent Health", "value": " | ".join(name + ": " + str(agents.get(name, "UNKNOWN")) for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer")), "inline": False})
     for i in range(1, 14):
         fields.append({"name": "Stage {0:02d}".format(i), "value": _safe(stages.get("stage_" + str(i), "UNKNOWN")), "inline": True})
     return {"content": "", "embeds": [{"title": "📊 [PRODUCTION SALES CYCLE REPORT]", "color": color,
