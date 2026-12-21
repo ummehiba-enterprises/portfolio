@@ -238,7 +238,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     _emit_dispatch_telemetry(summary, env)
     return summary
 
-def load_candidates(db:SupabaseREST)->list[dict]:
+def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
     """Load qualified leads; when queue <4, discover and stage additional prospects."""
     def convert(rows):
         labels={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
@@ -258,8 +258,12 @@ def load_candidates(db:SupabaseREST)->list[dict]:
                 "public_business_context":hints.get("public_business_context"),"subject_is_truthful":hints.get("subject_is_truthful")}})
         return result
     query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&limit=50"
-    # Keep discovery in the scheduler so its result is captured in run telemetry.
-    return convert(db.request("platform_leads",query=query))
+    candidates=convert(db.request("platform_leads",query=query))
+    if discover and len(candidates)<4 and os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()=="true":
+        from core.hunter_discovery import HunterDiscoveryEngine
+        HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=4-len(candidates))
+        candidates=convert(db.request("platform_leads",query=query))
+    return candidates
 
 def main()->int:
     if os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true":
