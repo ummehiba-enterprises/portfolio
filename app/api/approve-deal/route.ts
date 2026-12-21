@@ -93,28 +93,48 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (supabaseUrl && serviceKey) {
-    try {
-      const response = await fetch(`${supabaseUrl.replace(/\/$/, "")}/rest/v1/deal_approval_events?on_conflict=deal_id`, {
+  if (!supabaseUrl || !serviceKey) {
+    return NextResponse.json({ ok: false, error: "Approval storage is not configured." }, { status: 503 });
+  }
+  const baseUrl = supabaseUrl.replace(/\/$/, "");
+  const headers = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    "Content-Type": "application/json",
+    Prefer: "return=representation",
+  };
+  try {
+    // Deal IDs from portfolio_inquiries are UUIDs. For synthetic/non-UUID pilot IDs,
+    // write an audit event directly without attempting a UUID cast in PostgREST.
+    const isInquiryId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(deal.deal_id);
+    let stateUpdated = false;
+    if (isInquiryId) {
+      const update = await fetch(`${baseUrl}/rest/v1/portfolio_inquiries?id=eq.${encodeURIComponent(deal.deal_id)}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ deal_status: "PAYMENT_PENDING", approved_amount_usd: deal.amount }),
+        cache: "no-store",
+      });
+      if (!update.ok) return NextResponse.json({ ok: false, error: "Deal state update failed; no approval was recorded." }, { status: 502 });
+      const rows = await update.json() as Array<{id: string}>;
+      stateUpdated = Array.isArray(rows) && rows.length === 1;
+    }
+    if (!stateUpdated) {
+      const audit = await fetch(`${baseUrl}/rest/v1/portfolio_deal_status_events`, {
         method: "POST",
-        headers: {
-          apikey: serviceKey,
-          Authorization: `Bearer ${serviceKey}`,
-          "Content-Type": "application/json",
-          Prefer: "resolution=merge-duplicates,return=minimal",
-        },
+        headers,
         body: JSON.stringify({
-          deal_id: deal.deal_id, company: deal.company, tier: deal.tier,
-          amount: deal.amount, status: "PAYMENT_PENDING",
+          inquiry_id: deal.deal_id,
+          old_status: null,
+          new_status: "PAYMENT_PENDING",
+          changed_by: "hmac_approval_link",
         }),
         cache: "no-store",
       });
-      if (!response.ok) return NextResponse.json({ ok: false, error: "Approval storage failed; no success was recorded." }, { status: 502 });
-    } catch {
-      return NextResponse.json({ ok: false, error: "Approval storage is temporarily unavailable." }, { status: 502 });
+      if (!audit.ok) return NextResponse.json({ ok: false, error: "Approval audit write failed; no success was recorded." }, { status: 502 });
     }
-  } else {
-    return NextResponse.json({ ok: false, error: "Approval storage is not configured." }, { status: 503 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Approval storage is temporarily unavailable." }, { status: 502 });
   }
   return NextResponse.json({ ok: true, status: "PAYMENT_PENDING", deal_id: deal.deal_id }, { headers: { "Cache-Control": "no-store" } });
 }
