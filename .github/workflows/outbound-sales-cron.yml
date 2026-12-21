@@ -17,13 +17,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      ENABLE_AUTONOMOUS_OUTREACH: ${{ vars.ENABLE_AUTONOMOUS_OUTREACH || 'false' }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      OUTBOUND_DISPATCHER_READY: ${{ vars.OUTBOUND_DISPATCHER_READY || 'false' }}
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-      RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
       SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+      RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+      DISCORD_BOSS_WEBHOOK_URL: ${{ secrets.DISCORD_BOSS_WEBHOOK_URL }}
+      DISCORD_DEAL_WEBHOOK_URL: ${{ secrets.DISCORD_DEAL_WEBHOOK_URL }}
+      SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+      NOWPAYMENTS_API_KEY: ${{ secrets.NOWPAYMENTS_API_KEY }}
+      NOWPAYMENTS_IPN_SECRET: ${{ secrets.NOWPAYMENTS_IPN_SECRET }}
+      DEAL_APPROVAL_HMAC_SECRET: ${{ secrets.DEAL_APPROVAL_HMAC_SECRET }}
+      ENABLE_AUTONOMOUS_OUTREACH: ${{ vars.ENABLE_AUTONOMOUS_OUTREACH || 'false' }}
+      OUTBOUND_DISPATCHER_READY: ${{ vars.OUTBOUND_DISPATCHER_READY || 'false' }}
+      MIN_GAP_SECONDS: '120'
+      MAX_PER_RUN: '2'
+      MAX_PER_24H: '24'
       GMAIL_USER: ${{ secrets.GMAIL_USER }}
       SMTP_HOST: ${{ secrets.SMTP_HOST }}
       SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -33,7 +42,6 @@ jobs:
       UNSUBSCRIBE_HMAC_SECRET: ${{ secrets.UNSUBSCRIBE_HMAC_SECRET }}
       PUBLIC_SITE_URL: https://ummehiba-agency-hq.vercel.app
       BUSINESS_POSTAL_ADDRESS: ${{ secrets.BUSINESS_POSTAL_ADDRESS }}
-      DISCORD_BOSS_WEBHOOK_URL: ${{ secrets.DISCORD_BOSS_WEBHOOK_URL }}
       MAX_NEW_EMAILS_PER_RUN: '2'
       MAX_EMAILS_24H: '24'
       MIN_DISPATCH_INTERVAL_SECONDS: '120'
@@ -43,6 +51,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install pytest
+      - name: Validate runtime secrets (read-only probes)
+        run: python scripts/validate_runtime_secrets.py
       - name: Validate outbound interlocks
         run: |
           python -m compileall -q core
