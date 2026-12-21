@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 
 import core.outbound_dispatcher as dispatcher
 from core.outbound_dispatcher import dispatch_batch, email_hash
@@ -64,7 +65,7 @@ def test_combined_dispatch_lifecycle_is_throttled_suppression_safe_and_bounded(m
                     if row.get("id") == row_id:
                         row.update(body or {})
                         return [row]
-                campaign = query.split("campaign_key=eq.", 1)[1].split("&", 1)[0] if "campaign_key=eq." in query else None
+                campaign = unquote(query.split("campaign_key=eq.", 1)[1].split("&", 1)[0]) if "campaign_key=eq." in query else None
                 for row in self.rows:
                     if row.get("campaign_key") == campaign:
                         row.update(body or {})
