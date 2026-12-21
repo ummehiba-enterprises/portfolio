@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib,hmac,json,re,time,uuid,os
 from typing import Any,Mapping
 from core.pricing_engine import TIERS,quote
-from core.discord_notifier import ROOM_APPROVAL,dispatch\nfrom urllib.request import Request,urlopen
+from core.discord_notifier import ROOM_APPROVAL,dispatch
+from urllib.request import Request,urlopen
 
 INTENTS=("INTERESTED","TECHNICAL_OBJECTION","PRICING_NEGOTIATION","OPT_OUT")
 TIER_LABELS={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
@@ -55,7 +56,13 @@ def persist_deal(db:Any,*,lead:Mapping[str,Any],tier_key:str,sprint:bool=False,d
     else:
         db.request("closer_deals", method="POST", body=record)
     link=public_url.rstrip("/")+"/api/approve-deal?token="+token
-    if discord_transport is None and send_discord:\n        webhook=os.getenv("DISCORD_DEAL_WEBHOOK_URL","")\n        if webhook:\n            def discord_transport(payload):\n                req=Request(webhook,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","User-Agent":"UmmeHiba-Agency-Bot/1.0"},method="POST")\n                with urlopen(req,timeout=10) as response: response.read()\n    dispatch_result=dispatch(ROOM_APPROVAL,{"quote_usd":pricing["final_amount_usd"],"lead":record["company"],"scope":pricing["tier_label"],"approval_url":link},transport=discord_transport,send_live=send_discord)
+    if discord_transport is None and send_discord:
+        webhook=os.getenv("DISCORD_DEAL_WEBHOOK_URL","")
+        if webhook:
+            def discord_transport(payload):
+                req=Request(webhook,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","User-Agent":"UmmeHiba-Agency-Bot/1.0"},method="POST")
+                with urlopen(req,timeout=10) as response: response.read()
+    dispatch_result=dispatch(ROOM_APPROVAL,{"quote_usd":pricing["final_amount_usd"],"lead":record["company"],"scope":pricing["tier_label"],"approval_url":link},transport=discord_transport,send_live=send_discord)
     return {"deal_id":deal_id,"approval_url":link,"expires_at":record["approval_expires_at"],"pricing":pricing,"discord":dispatch_result.reason}
 
 def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppression:Any)->dict:
