@@ -1,0 +1,1 @@
+import {DashboardPage} from "../components/site"; export const metadata={title:"Agency Operations | Ummehiba Enterprises",robots:{index:false,follow:false}}; export default function Dashboard(){return <DashboardPage/>}

@@ -1,0 +1,1 @@
+import {MeetingPage} from "../components/site"; export const metadata={title:"Architecture Call | Ummehiba Enterprises"}; export default function Meeting(){return <MeetingPage/>}
