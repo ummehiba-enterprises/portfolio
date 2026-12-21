@@ -4,7 +4,7 @@ alter table public.outbound_delivery_ledger
   drop constraint if exists outbound_delivery_ledger_status_check;
 alter table public.outbound_delivery_ledger
   add constraint outbound_delivery_ledger_status_check
-  check (status in ('QUEUED', 'CLAIMED', 'SENT', 'DELIVERED', 'HARD_BOUNCED', 'COMPLAINED', 'FAILED'));
+  check (status in ('QUEUED', 'CLAIMED', 'SENT', 'DELIVERED', 'SUPPRESSED', 'HARD_BOUNCED', 'COMPLAINED', 'FAILED'));
 
 alter table public.outbound_delivery_ledger
   add column if not exists subject text,
