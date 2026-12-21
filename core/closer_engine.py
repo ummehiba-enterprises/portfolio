@@ -20,10 +20,11 @@ def classify_intent(message:str)->str:
 def negotiate(tier_key:str,*,sprint:bool=False,discount_percent:float=0)->dict:
     if tier_key not in TIERS: raise ValueError("unknown tier")
     if not 0<=discount_percent<=10: raise ValueError("discount exceeds 10% cap")
-    base=quote(tier_key,sprint=sprint)
-    amount=round(base*(1-discount_percent/100),2)
+    base=quote(tier_key,sprint=False)
+    sprint_amount=quote(tier_key,sprint=True) if sprint else base
+    amount=round(sprint_amount*(1-discount_percent/100),2)
     if amount<1000: raise ValueError("negotiated amount cannot fall below $1,000")
-    return {"tier_key":tier_key,"tier_label":TIER_LABELS[tier_key],"base_amount_usd":base,"final_amount_usd":amount,"sprint":sprint,"discount_percent":discount_percent}
+    return {"tier_key":tier_key,"tier_label":TIER_LABELS[tier_key],"base_amount_usd":base,"sprint_amount_usd":sprint_amount,"final_amount_usd":amount,"sprint":sprint,"discount_percent":discount_percent}
 
 def create_approval_token(*,deal_id:str,company:str,tier:str,amount:float,secret:str,now:int|None=None)->tuple[str,int]:
     if len(secret.encode())<32: raise ValueError("DEAL_APPROVAL_HMAC_SECRET must be at least 32 bytes")
@@ -78,3 +79,29 @@ def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppressio
     else:
         db.request("closer_reply_events", method="POST", body=event)
     return {"intent":intent,"outcome":outcome}
+
+
+def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Mapping[str,Any],db:Any,suppression:Any,
+                          secret:str,public_url:str,queue_response=None,discord_transport=None,send_discord:bool=False,
+                          now:int|None=None)->dict:
+    """Run the deterministic closer decision after a trusted inbound adapter verifies its webhook."""
+    result=handle_reply(message,provider_event_id=provider_event_id,email=email,db=db,suppression=suppression)
+    if result["intent"]=="OPT_OUT":
+        return {**result,"proposal":None,"deal":None}
+    tier_key=str(lead.get("tier_key") or "professional")
+    sprint=bool(re.search(r"\b(sprint|accelerated|rush|fast-track)\b",message,re.I))
+    pricing=negotiate(tier_key,sprint=sprint,discount_percent=0)
+    proposal={"company":str(lead.get("company") or "Prospective client"),"tier":pricing["tier_label"],
+              "amount_usd":pricing["final_amount_usd"],"base_amount_usd":pricing["base_amount_usd"],
+              "sprint":sprint,"intent":result["intent"]}
+    queued=False
+    if queue_response is not None:
+        queue_response({"to":email,"subject":"Your Ummehiba project scope proposal",
+                        "proposal":proposal,"reply_to_event_id":provider_event_id})
+        queued=True
+    deal=None
+    if bool(lead.get("deal_lock")):
+        deal=persist_deal(db,lead={**dict(lead),"email":email},tier_key=tier_key,sprint=sprint,
+                          secret=secret,public_url=public_url,discord_transport=discord_transport,
+                          send_discord=send_discord,now=now)
+    return {**result,"proposal":proposal,"response_queued":queued,"deal":deal}
