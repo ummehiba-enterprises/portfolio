@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, createHash, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -109,7 +109,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const isInquiryId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(deal.deal_id);
     let stateUpdated = false;
     // First resolve a closer deal token against its own durable record.
-    const closerLookup = await fetch(`${baseUrl}/rest/v1/closer_deals?id=eq.${encodeURIComponent(deal.deal_id)}&approval_token_hash=eq.${createHmac("sha256", process.env.DEAL_APPROVAL_HMAC_SECRET!).update(token).digest("hex")}&status=eq.DEAL_LOCKED`, {
+    const closerLookup = await fetch(`${baseUrl}/rest/v1/closer_deals?id=eq.${encodeURIComponent(deal.deal_id)}&approval_token_hash=eq.${createHash("sha256").update(token).digest("hex")}&status=eq.DEAL_LOCKED`, {
       method: "GET", headers, cache: "no-store",
     });
     if (!closerLookup.ok) return NextResponse.json({ ok: false, error: "Deal verification failed." }, { status: 502 });
