@@ -7,6 +7,7 @@ import pytest
 
 from core import hunter_discovery
 from core.outbound_dispatcher import canonical_email, email_hash
+from core.sales_orchestrator import verify_domain_mx
 
 
 class FakeDB:
@@ -101,7 +102,7 @@ def test_auto_replenishment_stages_four_mx_verified_hash_deduped_leads(monkeypat
 
     def stage(candidate, *, db, env):
         # Exercise the same MX helper used by production staging.
-        mx = hunter_discovery.verify_domain_mx(candidate["email"], resolver=FakeResolver()) if hasattr(hunter_discovery, "verify_domain_mx") else True
+        mx = verify_domain_mx(candidate["email"], resolver=FakeResolver())
         assert mx
         digest = email_hash(candidate["email"])
         assert len(digest) == 64 and digest == hashlib.sha256(candidate["email"].encode()).hexdigest()
