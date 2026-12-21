@@ -229,7 +229,10 @@ class HunterDiscoveryEngine:
     def _catalog_results(self) -> list[dict]:
         """Fetch curated directory seeds and extract outbound business-domain links."""
         results = []
-        for seed in GlobalCommercialSeedCatalog.entries():
+        seeds = GlobalCommercialSeedCatalog.entries()
+        offset = int(self.clock() // 7200) % len(seeds)
+        seeds = (seeds[offset:] + seeds[:offset])[:48]
+        for seed in seeds:
             try:
                 page = self.http_get(seed["url"])
             except Exception as exc:
@@ -293,7 +296,7 @@ class HunterDiscoveryEngine:
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
             if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}: continue
-            public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass"})
+            public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog"})
             no_website=bool(result.get("commercial_without_website"))
             if no_website:
                 if result.get("source")!="overpass" or not result.get("public_listing"): continue
