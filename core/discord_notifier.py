@@ -4,12 +4,26 @@ No network client is created here. A caller must inject a transport and opt in.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+import inspect
 import os
 from typing import Callable, Mapping, Any
 
 ALLOWED_REPLY_EVENTS = {"HOT_LEAD", "OBJECTION_RAISED", "COUNTEROFFER_RECEIVED"}
 ROOM_BOSS = "boss"
 ROOM_DEAL = "approval"
+
+DISCORD_USER_AGENT = (
+    "UmmeHiba-Agency-Bot/1.0 "
+    "(compatible; DiscordWebhook/2.0; +https://ummehiba-agency-hq.vercel.app)"
+)
+
+
+def discord_request_headers() -> dict[str, str]:
+    """Headers required by HTTP transports posting to Discord webhooks."""
+    return {
+        "Content-Type": "application/json",
+        "User-Agent": DISCORD_USER_AGENT,
+    }
 
 
 def resolve_webhook_url(room: str, environ: Mapping[str, str] | None = None) -> str:
@@ -81,5 +95,19 @@ def dispatch(room: str, event: Mapping[str, Any], *, transport: Callable[[dict],
         return DispatchResult(False, "disabled: dry-run only")
     if transport is None:
         return DispatchResult(False, "no transport configured")
-    transport(payload)
+    # HTTP transports can accept these headers explicitly. Preserve the
+    # legacy one-argument injected transport contract for non-HTTP adapters.
+    try:
+        parameters = inspect.signature(transport).parameters.values()
+        accepts_headers = any(
+            parameter.name == "headers"
+            or parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        )
+    except (TypeError, ValueError):
+        accepts_headers = False
+    if accepts_headers:
+        transport(payload, headers=discord_request_headers())
+    else:
+        transport(payload)
     return DispatchResult(True, "transport accepted payload")
