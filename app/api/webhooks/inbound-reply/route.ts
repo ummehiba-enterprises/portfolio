@@ -102,7 +102,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
   }
   try {
-    if (!await forwardToCloser(payload, event)) return NextResponse.json({ ok: false, error: "Closer service is not configured or did not accept the event." }, { status: 503 });
+    if (!await forwardToCloser(payload, event, request.nextUrl.origin)) return NextResponse.json({ ok: false, error: "Closer service is not configured or did not accept the event." }, { status: 503 });
     return NextResponse.json({ ok: true, status: "ROUTED_TO_CLOSER" }, { status: 202 });
   } catch {
     return NextResponse.json({ ok: false, error: "Closer service temporarily unavailable." }, { status: 502 });
