@@ -1,6 +1,6 @@
 """Fail-closed Resend dispatcher with durable suppression and send ledger."""
 from __future__ import annotations
-import hashlib, hmac, json, os, smtplib, ssl, time, uuid
+import hashlib, hmac, json, logging, os, smtplib, ssl, time, uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any
@@ -15,6 +15,24 @@ MIN_GAP_SECONDS=120
 TIERS=("Custom Web Platform MVP","Full-Stack SaaS Platform","Autonomous AI Agent Suite","Enterprise Workflow Automation","Multi-Agent Autonomous Operations","Custom Enterprise Architecture")
 
 class DispatchError(RuntimeError): pass
+
+logger = logging.getLogger(__name__)
+AGENT_PHASES = (
+    ("HUNTER", "Discovery & Lead Staging"),
+    ("SCRAPER", "MX Gate, Syntax, SHA-256 Canonical Suppression Filter"),
+    ("STRATEGIST", "$1,000+ Floor Pricing & Scope Classification"),
+    ("COPYWRITER", "Compliant Cold Pitch & London Legal Footer"),
+    ("CLOSER", "Inbound Reply Negotiation & Deal Locking"),
+)
+
+def _trace_agent_phases(run_id: str) -> None:
+    # Observability for pipeline responsibilities, not proof of separate deployed agents.
+    for phase, description in AGENT_PHASES:
+        logger.info("agent_phase run_id=%s phase=%s description=%s", run_id, phase, description)
+
+def _resolve_sender(env: dict) -> str:
+    return (env.get("RESEND_FROM_EMAIL") or env.get("SENDER_EMAIL") or
+            env.get("GMAIL_USER") or "contact@ummehiba.agency").strip()
 
 def canonical_email(value:str)->str:
     return value.strip().lower()
@@ -46,7 +64,7 @@ def _parse(value:str)->datetime:
 
 def _send_resend(candidate:dict,headers:dict,env:dict)->str:
     api_key=env.get("RESEND_API_KEY","")
-    sender=env.get("RESEND_FROM_EMAIL","")
+    sender=_resolve_sender(env)
     if not api_key or not sender: raise DispatchError("Resend API key or verified sender is missing")
     if sender.split("<")[-1].split(">")[0].strip().lower() not in {"ummehiba290@gmail.com","contact@ummehiba.agency"}: raise DispatchError("Sender identity is not an approved Ummehiba address")
     payload={"from":sender,"to":[candidate["email"]],"subject":candidate["subject"],"html":candidate["html"],"text":candidate["text"],"headers":headers}
@@ -137,11 +155,12 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if env.get("OUTBOUND_DISPATCHER_READY","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"DISPATCHER_NOT_READY"}
     if not env.get("PUBLIC_SITE_URL") or not env.get("UNSUBSCRIBE_HMAC_SECRET"): raise DispatchError("public URL and unsubscribe signing secret required")
     run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]
+    _trace_agent_phases(run_id)
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
     bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
     hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
-    if bounce and hard/len(bounce)>0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
+    if bounce and hard/len(bounce)>=0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
     reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)))
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
     # The queued-reply phase may have slept; refresh the clock before cold outreach.
