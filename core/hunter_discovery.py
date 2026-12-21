@@ -366,41 +366,69 @@ class HunterDiscoveryEngine:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
         staged, rejected, seen = [], [], set()
+        rejection_breakdown = {name: 0 for name in ("NO_EMAIL_FOUND", "MX_LOOKUP_FAILED", "ALREADY_IN_LEDGER", "SUPPRESSED", "INVALID_FORMAT")}
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
-            return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
+            return {"discovered": 0, "staged": 0, "rejected": 0, "rejection_breakdown": rejection_breakdown, "reason": "OUTREACH_DISABLED"}
+
+        def reject(reason, detail=None):
+            rejection_breakdown[reason] = rejection_breakdown.get(reason, 0) + 1
+            rejected.append(reason)
+            logger.info("hunter_rejection reason=%s detail=%s", reason, detail or "-")
 
         def process(results):
             for result in results:
-                for candidate in self._extract(result):
-                    email = canonical_email(candidate["email"])
+                candidates = self._extract(result)
+                if not candidates:
+                    reject("NO_EMAIL_FOUND", _safe_log_url(result.get("url", "")))
+                    continue
+                for candidate in candidates:
+                    email = canonical_email(str(candidate.get("email") or ""))
+                    if not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+", email):
+                        reject("INVALID_FORMAT", email[:120]); continue
                     digest = email_hash(email)
                     if digest in seen:
                         continue
                     seen.add(digest)
                     try:
                         if self.db.request("suppression_list", query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"):
-                            rejected.append("SUPPRESSED_RECIPIENT"); continue
+                            reject("SUPPRESSED", email); continue
                         if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
-                            rejected.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
+                            reject("ALREADY_IN_LEDGER", email); continue
                         stage_candidate_lead(candidate, db=self.db, env=self.env)
                         staged.append(digest)
                         if len(staged) >= target_count:
                             return True
                     except LeadStagingError as exc:
-                        rejected.append(str(exc))
-                    except Exception:
+                        reason = str(exc)
+                        if "MX" in reason:
+                            reject("MX_LOOKUP_FAILED", email)
+                        elif "SUPPRESS" in reason:
+                            reject("SUPPRESSED", email)
+                        elif "INVALID" in reason:
+                            reject("INVALID_FORMAT", email)
+                        elif "LEDGER" in reason or "DISPATCHED" in reason:
+                            reject("ALREADY_IN_LEDGER", email)
+                        else:
+                            rejected.append(reason)
+                            logger.info("hunter_rejection reason=%s detail=%s", reason, email)
+                    except Exception as exc:
                         rejected.append("STAGING_ERROR")
+                        logger.info("hunter_rejection reason=STAGING_ERROR detail=%s", type(exc).__name__)
             return False
+
+        def summary(reason):
+            return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                    "rejection_breakdown": dict(rejection_breakdown), "reason": reason}
 
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
+            return summary("TARGET_REACHED")
         if len(staged) < target_count and time.monotonic() < self.deadline:
             logger.info("Primary discovery yielded %s/%s staged leads; trying curated domain catalog", len(staged), target_count)
             if process(self._catalog_results()):
                 return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
-        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": reason}
+        return summary(reason)
