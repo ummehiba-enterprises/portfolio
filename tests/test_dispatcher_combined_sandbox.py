@@ -71,6 +71,8 @@ def test_combined_dispatch_lifecycle_is_throttled_suppression_safe_and_bounded(m
                         row.update(body or {})
                         return [row]
                 return []
+            if "status=eq.QUEUED" in query:
+                return [row for row in self.rows if row.get("status") == "QUEUED"]
             if "status=in.(DELIVERED,HARD_BOUNCED)" in query:
                 return []
             active = [row for row in self.rows if row.get("status") in {
