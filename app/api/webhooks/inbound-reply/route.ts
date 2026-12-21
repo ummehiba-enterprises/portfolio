@@ -63,10 +63,10 @@ async function persistSuppression(email: string, reason: string, source: string)
   return true;
 }
 
-async function forwardToCloser(payload: Record<string, unknown>, event: ReturnType<typeof extractEmail>): Promise<boolean> {
-  const endpoint = process.env.CLOSER_ENGINE_INTERNAL_URL;
-  const secret = process.env.CLOSER_ENGINE_INTERNAL_HMAC_SECRET;
-  if (!endpoint || !secret || Buffer.byteLength(secret) < 32) return false;
+async function forwardToCloser(payload: Record<string, unknown>, event: ReturnType<typeof extractEmail>, origin: string): Promise<boolean> {
+  const endpoint = process.env.CLOSER_ENGINE_INTERNAL_URL || new URL("/api/closer", origin).toString();
+  const secret = process.env.CLOSER_ENGINE_INTERNAL_HMAC_SECRET || process.env.DEAL_APPROVAL_HMAC_SECRET;
+  if (!secret || Buffer.byteLength(secret) < 32) return false;
   const body = JSON.stringify({ provider: "resend", provider_event_id: event.eventId, from: event.from, subject: event.subject, text: event.text, received_at: new Date().toISOString(), payload });
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = createHmac("sha256", secret).update(timestamp + "." + body).digest("hex");
