@@ -155,6 +155,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[char] ?? char);
     const responseHtml = "<p>" + responseText.split("\\n\\n").map((part) => escapeHtml(part).replace(/\\n/g, "<br>")).join("</p><p>") + "</p>";
     const queued = await supabase("outbound_delivery_ledger", "POST", {
+      run_id: "closer:" + eventId, campaign_key: "closer:" + eventId,
       recipient_email: email, recipient_hash: emailHash, subject: responseSubject,
       text: responseText, html: responseHtml, status: "QUEUED", provider: "RESEND", source: "CLOSER_AUTO_REPLY",
       provider_message_id: null, created_at: new Date().toISOString(),
