@@ -55,17 +55,45 @@ class SupabaseProbe:
     url: str
     key: str
     timeout: float = 8.0
+    logger: object = print
 
-    def _request(self, method: str, path: str, payload=None):
-        body = None if payload is None else json.dumps(payload).encode()
+    def _safe_error_body(self, body: str) -> str:
+        """Redact credentials and bearer values before emitting PostgREST diagnostics."""
+        safe = str(body or "")
+        for secret in (self.key, urllib.parse.quote(self.key, safe="")):
+            if secret:
+                safe = safe.replace(secret, "[REDACTED]")
+        safe = __import__("re").sub(
+            r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,\\\"]+",
+            r"\\1[REDACTED]", safe,
+        )
+        safe = __import__("re").sub(
+            r'(?i)(apikey\\s*["\\']?\\s*[:=]\\s*["\\']?)[^"\\'\\s,}]+',
+            r"\\1[REDACTED]", safe,
+        )
+        return safe[:2000]
+
+    def _request(self, method: str, path: str, payload=None, *, operation: str = "request"):
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             self.url.rstrip("/") + "/rest/v1/" + path, data=body, method=method,
             headers={"apikey": self.key, "Authorization": "Bearer " + self.key,
                      "Content-Type": "application/json", "Prefer": "return=representation"},
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as response:
-            raw = response.read()
-            return json.loads(raw.decode() or "[]")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                raw = response.read()
+                decoded = raw.decode("utf-8")
+                return json.loads(decoded or "[]")
+        except urllib.error.HTTPError as err:
+            # HTTPError is also a file-like response: consume its body for PostgREST details.
+            error_body = err.read().decode("utf-8", errors="replace")
+            diagnostic = self._safe_error_body(error_body)
+            self.logger(
+                f"Supabase {operation} failed: HTTP {err.code}; "
+                f"PostgREST response: {diagnostic or '[empty response body]'}"
+            )
+            raise
 
     def round_trip(self) -> dict:
         marker = "stage4-live-pilot-" + str(uuid.uuid4())
@@ -77,11 +105,11 @@ class SupabaseProbe:
                 "category": "provider_reliability",
                 "content": "Temporary Stage 4 pilot heartbeat; synthetic verification only.",
                 "source_event": marker, "confidence": 0.5,
-            })
+            }, operation="write")
             if len(created) != 1:
                 raise RuntimeError("Supabase insert must return exactly one heartbeat row")
             row_id = created[0].get("id")
-            found = self._request("GET", query)
+            found = self._request("GET", query, operation="read")
             read_verified = (
                 len(found) == 1 and found[0].get("source_event") == marker
                 and (row_id is None or found[0].get("id") == row_id)
@@ -90,8 +118,11 @@ class SupabaseProbe:
                 raise RuntimeError("Supabase heartbeat read-back verification failed")
         finally:
             # Always attempt cleanup, then independently prove the row is absent.
-            self._request("DELETE", "institutional_memory?source_event=eq." + urllib.parse.quote(marker))
-            remaining = self._request("GET", query)
+            self._request(
+                "DELETE", "institutional_memory?source_event=eq." + urllib.parse.quote(marker),
+                operation="delete",
+            )
+            remaining = self._request("GET", query, operation="secondary read")
             if len(remaining) != 0:
                 raise RuntimeError("Supabase heartbeat delete confirmation failed: row still exists")
         return {"ok": True, "write": True, "read": read_verified,
