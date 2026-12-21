@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ci
+  group: safety-regression-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   safety:
