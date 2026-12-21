@@ -23,9 +23,9 @@ TIER_DEFINITIONS = {
     "multi_agent_orchestration": {"label": "Multi-Agent Orchestration", "minimum": 4000, "maximum": 7000},
     "custom_enterprise_solution": {"label": "Custom Enterprise Solution", "minimum": 5000, "maximum": None},
 }
-EMAIL_RE = re.compile(r"(?i)(?<![\\w.+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}(?![\\w.-])")
-BUDGET_RE = re.compile(r"(?i)(?:budget|fixed[- ]price|project cost|up to|between)?\\s*[$€£]?\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*(k|m)?\\s*(?:usd|dollars?)?")
-RANGE_RE = re.compile(r"(?i)[$€£]?\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*(k|m)?\\s*(?:-|to)\\s*[$€£]?\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*(k|m)?")
+EMAIL_RE = re.compile(r"(?i)(?<![\w.+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}(?![\w.-])")
+BUDGET_RE = re.compile(r"(?i)(?:budget|fixed[- ]price|project cost|up to|between)?\s*[$€£]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|m)?\s*(?:usd|dollars?)?")
+RANGE_RE = re.compile(r"(?i)[$€£]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|m)?\s*(?:-|to)\s*[$€£]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|m)?")
 
 def _amount(number: str, suffix: str | None) -> int:
     value = float(number.replace(",", ""))
