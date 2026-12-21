@@ -85,7 +85,7 @@ def persist_deal(db:Any,*,lead:Mapping[str,Any],tier_key:str,sprint:bool=False,d
     dispatch_result=dispatch(ROOM_APPROVAL,{"quote_usd":pricing["final_amount_usd"],"lead":record["company"],"scope":pricing["tier_label"],"approval_url":link},transport=discord_transport,send_live=send_discord)
     return {"deal_id":deal_id,"approval_url":link,"expires_at":record["approval_expires_at"],"pricing":pricing,"discord":dispatch_result.reason}
 
-def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppression:Any)->dict:
+def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppression:Any,lead_id:str|None=None,recipient_hash:str|None=None)->dict:
     intent=classify_intent(message)
     digest=hashlib.sha256(message.encode()).hexdigest()
     if intent=="OPT_OUT":
@@ -94,6 +94,19 @@ def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppressio
     elif intent=="PAYMENT_INTENT": outcome="PAYMENT_DISCUSSED"
     else: outcome="ROUTED_TO_CLOSER"
     event={"provider_event_id":provider_event_id,"client_email":email.lower(),"intent":intent,"message_hash":digest,"outcome":outcome}
+    if intent=="PAYMENT_INTENT":
+        from datetime import datetime,timezone
+        stamp=datetime.now(timezone.utc).isoformat()
+        patch={"status":"PAYMENT_DISCUSSED","payment_intent_detected_at":stamp,"updated_at":stamp}
+        if hasattr(db,"table"):
+            query=db.table("closer_deals").update(patch)
+            if lead_id: query=query.eq("source_lead_id",lead_id)
+            elif recipient_hash: query=query.eq("recipient_hash",recipient_hash)
+            else: query=query.eq("client_email",email.lower())
+            query.execute()
+        else:
+            filters=("source_lead_id=eq."+str(lead_id)) if lead_id else (("recipient_hash=eq."+recipient_hash) if recipient_hash else "client_email=eq."+email.lower())
+            db.request("closer_deals",method="PATCH",query=filters,body=patch)
     if hasattr(db, "table"):
         db.table("closer_reply_events").insert(event).execute()
     else:
@@ -105,7 +118,7 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
                           secret:str,public_url:str,queue_response=None,discord_transport=None,send_discord:bool=False,
                           now:int|None=None)->dict:
     """Run the deterministic closer decision after a trusted inbound adapter verifies its webhook."""
-    result=handle_reply(message,provider_event_id=provider_event_id,email=email,db=db,suppression=suppression)
+    result=handle_reply(message,provider_event_id=provider_event_id,email=email,db=db,suppression=suppression,lead_id=str(lead.get("id") or lead.get("lead_id") or "") or None,recipient_hash=lead.get("recipient_hash"))
     if result["intent"]=="OPT_OUT":
         return {**result,"proposal":None,"deal":None}
     tier_key=str(lead.get("tier_key") or "professional")
