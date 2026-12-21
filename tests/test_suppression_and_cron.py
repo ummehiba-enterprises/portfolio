@@ -57,3 +57,17 @@ def test_invalid_address_fails_closed():
     ok, reason = eligible_to_dispatch("not-an-email", suppression_rows=[],
                                       recent_dispatches=[], rate_limit_rows=[])
     assert not ok and reason == "invalid_email"
+
+
+def test_per_run_cap_blocks_third_dispatch():
+    ok, reason = eligible_to_dispatch("sales@example.com", suppression_rows=[],
+                                      recent_dispatches=[], rate_limit_rows=[],
+                                      run_dispatch_count=2)
+    assert not ok and reason == "per_run_cap"
+
+
+def test_corrupt_dispatch_ledger_fails_closed():
+    ok, reason = eligible_to_dispatch("sales@example.com", suppression_rows=[],
+                                      recent_dispatches=[{"sent_at": "not-a-timestamp"}],
+                                      rate_limit_rows=[])
+    assert not ok and reason == "invalid_dispatch_ledger_timestamp"
