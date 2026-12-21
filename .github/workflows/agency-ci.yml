@@ -30,6 +30,8 @@ jobs:
         run: python -m pytest -v tests/test_crawler_and_zero_starvation.py
       - name: Focused unblockable catalog and staging tests
         run: python -m pytest -v tests/test_unblockable_catalog_and_staging.py
+      - name: Fast crawler and guaranteed telemetry regressions
+        run: python -m pytest -v tests/test_hunter_fast_crawler_and_telemetry.py
       - name: Full repository test suite
         run: python -m pytest -v
       - uses: actions/setup-node@v4

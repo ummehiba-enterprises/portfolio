@@ -35,7 +35,7 @@ STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.c
 CONTACT_PATHS = ("/contact", "/contact-us", "/about", "/about-us", "/team")
 GLOBAL_COMMERCIAL_HUBS = (("New York",40.7128,-74.0060,"US"),("San Francisco",37.7749,-122.4194,"US"),("Austin",30.2672,-97.7431,"US"),("Miami",25.7617,-80.1918,"US"),("London",51.5072,-0.1276,"UK"),("Manchester",53.4808,-2.2426,"UK"),("Berlin",52.5200,13.4050,"DE"),("Amsterdam",52.3676,4.9041,"NL"),("Dubai",25.2048,55.2708,"AE"),("Abu Dhabi",24.4539,54.3773,"AE"),("Riyadh",24.7136,46.6753,"SA"),("Toronto",43.6532,-79.3832,"CA"),("Sydney",-33.8688,151.2093,"AU"),("Singapore",1.3521,103.8198,"SG"))
 
-def _http(url: str, *, timeout: int = 10, max_bytes: int = 1_000_000) -> str:
+def _http(url: str, *, timeout: float = 3.5, max_bytes: int = 1_000_000) -> str:
     req = Request(url, headers={
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Accept-Language": "en-US,en;q=0.9",
@@ -78,8 +78,22 @@ class DomainContactCrawler:
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     }
 
-    def __init__(self, http_get):
+    def __init__(self, http_get, *, deadline=None):
         self.http_get = http_get
+        self.deadline = deadline
+
+    def _get(self, url):
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise TimeoutError("catalog crawl budget exhausted")
+        remaining = 3.5 if self.deadline is None else min(3.5, max(0.05, self.deadline - time.monotonic()))
+        try:
+            return self.http_get(url, timeout=remaining)
+        except TypeError as exc:
+            # Compatibility for injected one-argument test doubles; production _http
+            # always accepts and enforces the explicit timeout keyword.
+            if "timeout" not in str(exc):
+                raise
+            return self.http_get(url)
 
     @staticmethod
     def extract_emails(document: str) -> list[str]:
@@ -107,7 +121,7 @@ class DomainContactCrawler:
         for path in self.PATHS:
             try:
                 page = urljoin(origin + "/", path.lstrip("/"))
-                found.update(self.extract_emails(self.http_get(page)))
+                found.update(self.extract_emails(self._get(page)))
             except Exception as exc:
                 logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page), type(exc).__name__)
         return sorted(found)
@@ -165,11 +179,26 @@ class GlobalCommercialSeedCatalog:
 
 
 class HunterDiscoveryEngine:
+    REQUEST_TIMEOUT_SECONDS = 3.5
+    CATALOG_BUDGET_SECONDS = 45.0
+
     def __init__(self, *, db, env=None, http_get=None, clock=time.time):
         self.db = db
         self.env = os.environ if env is None else env
         self.http_get = http_get or _http
         self.clock = clock
+        self.deadline = None
+
+    def _fetch(self, url):
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise TimeoutError("hunter catalog budget exhausted")
+        remaining = self.REQUEST_TIMEOUT_SECONDS if self.deadline is None else min(self.REQUEST_TIMEOUT_SECONDS, max(0.05, self.deadline - time.monotonic()))
+        try:
+            return self.http_get(url, timeout=remaining)
+        except TypeError as exc:
+            if "timeout" not in str(exc):
+                raise
+            return self.http_get(url)
 
     def _serp(self, query: str) -> list[dict]:
         key = str(self.env.get("SERPAPI_API_KEY", "")).strip()
@@ -178,7 +207,7 @@ class HunterDiscoveryEngine:
             return []
         url = "https://serpapi.com/search.json?engine=google&q=" + quote(query) + "&api_key=" + quote(key)
         try:
-            raw = self.http_get(url)
+            raw = self._fetch(url)
             data = json.loads(raw)
             message = str(data.get("error", "")).lower()
             if "searches are exhausted" in message or "quota" in message or "429" in message:
@@ -201,7 +230,7 @@ class HunterDiscoveryEngine:
         # HTML results only; no CAPTCHA bypass or automated account access.
         try:
             from urllib.parse import urlencode
-            page = self.http_get("https://lite.duckduckgo.com/lite/?" + urlencode({"q": query}))
+            page = self._fetch("https://lite.duckduckgo.com/lite/?" + urlencode({"q": query}))
             links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.I | re.S)
             return [{"url": html.unescape(u), "title": re.sub("<[^>]+>", "", html.unescape(t)), "snippet": "", "source": "duckduckgo"}
                     for u, t in links[:12] if u.startswith("http")]
@@ -210,6 +239,9 @@ class HunterDiscoveryEngine:
 
     def _overpass(self, query: str) -> list[dict]:
         """Rotate one commercial hub every two hours; retain only public contact emails."""
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            return []
+        request_timeout = 3.5 if self.deadline is None else min(3.5, max(0.05, self.deadline - time.monotonic()))
         region,lat,lon,country=GLOBAL_COMMERCIAL_HUBS[int(self.clock()//7200)%len(GLOBAL_COMMERCIAL_HUBS)]
         radius=25000
         ql=(f'[out:json][timeout:25];('
@@ -222,7 +254,7 @@ class HunterDiscoveryEngine:
         try:
             req=Request("https://overpass-api.de/api/interpreter",data=ql.encode(),
                 headers={"Content-Type":"application/x-www-form-urlencoded","User-Agent":"UmmehibaB2BResearch/1.0"},method="POST")
-            with urlopen(req,timeout=30) as response: data=json.loads(response.read(3000000))
+            with urlopen(req,timeout=request_timeout) as response: data=json.loads(response.read(3000000))
             out=[]
             for item in data.get("elements",[]):
                 tags=item.get("tags",{})
@@ -244,8 +276,10 @@ class HunterDiscoveryEngine:
         offset = int(self.clock() // 7200) % len(seeds)
         seeds = (seeds[offset:] + seeds[:offset])[:48]
         for seed in seeds:
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                break
             try:
-                page = self.http_get(seed["url"])
+                page = self._fetch(seed["url"])
             except Exception as exc:
                 logger.debug("Catalog seed unavailable %s (%s)", _safe_log_url(seed["url"]), type(exc).__name__)
                 continue
@@ -282,9 +316,14 @@ class HunterDiscoveryEngine:
             for niche in ("dental clinic", "real estate property", "shopify store custom web app")
         )
         for query in (*QUERIES, *commercial_queries):
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                break
             results.extend(self._serp(query))
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                break
             results.extend(self._ddg(query))
-        results.extend(self._overpass("commercial software prospects"))
+        if self.deadline is None or time.monotonic() < self.deadline:
+            results.extend(self._overpass("commercial software prospects"))
         unique = {}
         for row in results:
             url = row.get("url", "")
@@ -301,7 +340,7 @@ class HunterDiscoveryEngine:
         if result.get("source")=="overpass" and result.get("email"):
             emails = [result["email"]]
         else:
-            emails = DomainContactCrawler(self.http_get).crawl(url) if url else []
+            emails = DomainContactCrawler(self._fetch, deadline=self.deadline).crawl(url) if url else []
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
@@ -327,6 +366,7 @@ class HunterDiscoveryEngine:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
         staged, rejected, seen = [], [], set()
+        self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
             return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
 
@@ -357,9 +397,10 @@ class HunterDiscoveryEngine:
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
             return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
-        if len(staged) < target_count:
+        if len(staged) < target_count and time.monotonic() < self.deadline:
             logger.info("Primary discovery yielded %s/%s staged leads; trying curated domain catalog", len(staged), target_count)
             if process(self._catalog_results()):
                 return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
-        logger.warning("Hunter target not met: staged=%s target=%s; no synthetic leads created", len(staged), target_count)
-        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "SOURCES_EXHAUSTED"}
+        reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
+        logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
+        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": reason}
