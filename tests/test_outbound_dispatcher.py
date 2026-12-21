@@ -68,10 +68,14 @@ def test_hard_bounce_rate_over_two_percent_opens_circuit():
     result=dispatch_batch([candidate()],db=db,env=env(),mailer=lambda *a:"id")
     assert result["sent"]==0 and result["reason"]=="HARD_BOUNCE_CIRCUIT_OPEN"
 
-def test_two_per_run_limit_and_gap():
+def test_two_per_run_limit_and_gap(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    state={"now":datetime.now(timezone.utc)}
+    monkeypatch.setattr(dispatcher,"_now",lambda:state["now"])
+    def fake_sleep(seconds): state["now"] += timedelta(seconds=seconds)
     db=FakeDB()
     result=dispatch_batch([candidate("a@example.com"),candidate("b@example.com"),candidate("c@example.com")],
-      db=db,env=env(),mailer=lambda lead,headers,environment:"msg-"+lead["email"],sleep=lambda _:None)
+      db=db,env=env(),mailer=lambda lead,headers,environment:"msg-"+lead["email"],sleep=fake_sleep)
     assert result["sent"]==2 and result["skipped"]==1
 
 def test_claim_failure_never_sends():
