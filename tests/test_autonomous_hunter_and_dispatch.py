@@ -29,6 +29,7 @@ class FakeDB:
         self.leads = []
         self.ledger = []
         self.events = []
+        self.deal_updates = []
 
     def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
         if table == "suppression_list" or table == "public_contact_rate_limits":
@@ -40,6 +41,9 @@ class FakeDB:
                 return [row]
             return [row for row in self.leads if row.get("status") == "READY_FOR_DISPATCH"]
         if table == "outbound_delivery_ledger":
+            if "recipient_hash=eq." in query and method == "GET":
+                digest = query.split("recipient_hash=eq.",1)[1].split("&",1)[0]
+                return [row for row in self.ledger if row.get("recipient_hash") == digest]
             if method == "POST":
                 row = {**body, "id": str(len(self.ledger) + 1)}
                 self.ledger.append(row)
@@ -52,6 +56,9 @@ class FakeDB:
             if "status=eq.QUEUED" in query:
                 return [row for row in self.ledger if row.get("status") == "QUEUED"]
             return [row for row in self.ledger if row.get("status") in {"CLAIMED", "SENT", "DELIVERED", "HARD_BOUNCED", "COMPLAINED"}]
+        if table == "closer_deals" and method == "PATCH":
+            self.deal_updates.append({"query": query, "body": body})
+            return [{"id": "deal-1", **(body or {})}]
         if table == "closer_reply_events":
             if method == "POST":
                 self.events.append(body)
@@ -70,6 +77,12 @@ def test_hunter_email_regex_and_founder_address():
     assert "founder@gmail.com" in found
     assert "logo@2x.png" not in found
     assert "style@3x.jpg" not in found
+    no_site = engine._extract({"url": "", "email": "owner@gmail.com", "title": "Local Cafe",
+        "source": "overpass", "public_listing": True, "commercial_without_website": True, "country": "AE"})
+    assert no_site[0]["tier_key"] == "starter"
+    assert no_site[0]["pitch_variant"] == "custom_web_platform_mvp"
+    assert no_site[0]["price_range_usd"] == [1000, 1500]
+    assert len(hunter_discovery.GLOBAL_COMMERCIAL_HUBS) == 14
 
 
 def test_hunter_mx_validation_and_rejection():
@@ -113,7 +126,7 @@ def test_closer_payment_intent_discord_escalation():
     db, suppression, alerts = FakeDB(), FakeSuppression(), []
     result = process_inbound_reply(
         "Please send invoice and payment link", provider_event_id="evt-123",
-        email="buyer@domain.com", lead={"company": "Buyer Co", "tier_key": "starter",
+        email="buyer@domain.com", lead={"id": "lead-123", "company": "Buyer Co", "tier_key": "starter",
         "website": "https://domain.com"}, db=db, suppression=suppression,
         secret="test-hmac-secret-that-is-at-least-32-bytes-long",
         public_url="https://ummehiba-agency-hq.vercel.app",
@@ -123,6 +136,9 @@ def test_closer_payment_intent_discord_escalation():
     assert result["intent"] == "PAYMENT_INTENT"
     assert result["deal_status"] == "PAYMENT_DISCUSSED"
     assert db.events[0]["outcome"] == "PAYMENT_DISCUSSED"
+    assert db.deal_updates[0]["query"] == "lead_id=eq.lead-123"
+    assert db.deal_updates[0]["body"]["status"] == "PAYMENT_DISCUSSED"
+    assert "payment_intent_detected_at" in db.deal_updates[0]["body"]
     assert alerts[0]["embeds"][0]["title"] == "🚨 [HIGH-PRIORITY BOSS ALERT] Client Requesting Payment / Invoice"
     assert alerts[0]["embeds"][0]["color"] == 15158332
 
