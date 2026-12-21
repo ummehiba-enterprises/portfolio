@@ -66,9 +66,39 @@ def settled_revenue(events: list[Mapping[str, Any]]) -> float:
     """Only explicitly settled PAID_CONFIRMED events count as revenue."""
     return sum(float(e.get("amount_usd", 0)) for e in events if e.get("status") == "PAID_CONFIRMED")
 
+def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
+    """Build structured sales-cycle reporting; missing evidence stays UNKNOWN."""
+    status = str(event.get("status") or "PARTIAL").upper()
+    color = 0x2ECC71 if status in {"SUCCESS", "OK"} else 0x3498DB
+    payment_events = event.get("payment_events") or []
+    revenue = settled_revenue(payment_events)
+    paid = [e for e in payment_events if e.get("status") == "PAID_CONFIRMED"]
+    txids = [str(e.get("provider_payment_id") or e.get("payment_id") or e.get("txid") or "") for e in paid]
+    txids = [x for x in txids if x]
+    agents = event.get("agents") or {}
+    stages = event.get("stages") or {}
+    fields = [
+        {"name": "Pipeline health", "value": pipeline_health(stages, agents), "inline": True},
+        {"name": "Settled revenue (USD)", "value": str(revenue), "inline": True},
+        {"name": "🏹 Hunter Discovery", "value": "Discovered: {0}\nRejected: {1}\nSources: {2}".format(int(event.get("discovered", 0) or 0), int(event.get("rejected", 0) or 0), _safe(event.get("source_summary", "Not reported"))), "inline": True},
+        {"name": "🛡️ Scraper Gate", "value": "DNS MX verified: {0}\nSuppressed: {1}\nDuplicates dropped: {2}".format(int(event.get("mx_verified", event.get("staged", 0)) or 0), int(event.get("suppressed", 0) or 0), int(event.get("duplicates_dropped", 0) or 0)), "inline": True},
+        {"name": "📊 Strategist & Pricing", "value": "Staged: {0}\nAssigned tiers: {1}\nFloor: $1,000+".format(int(event.get("staged", 0) or 0), _safe(event.get("assigned_tiers", "Custom / Enterprise"))), "inline": True},
+        {"name": "✍️ Copywriter & Dispatch", "value": "Cold sent: {0}\nReplies sent: {1}\nThrottle: 120s\nStatus: {2}".format(int(event.get("cold_sent", 0) or 0), int(event.get("replies_sent", 0) or 0), _safe(status)), "inline": True},
+        {"name": "🤝 Closer & Negotiation", "value": "Inbound replies handled: {0}\nPayment intents: {1}".format(int(event.get("inbound_replies_handled", 0) or 0), int(event.get("payment_intents", 0) or 0)), "inline": True},
+        {"name": "💰 Settled Revenue", "value": "Verified paid revenue: " + "$" + format(revenue, ",.2f") + "\nVerified TxID: " + _safe(", ".join(txids) if txids else "None"), "inline": True},
+    ]
+    for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer"):
+        fields.append({"name": "Agent — " + name, "value": _safe(agents.get(name, "UNKNOWN")), "inline": True})
+    fields.append({"name": "🩺 5-Agent Health", "value": " | ".join(name + ": " + str(agents.get(name, "UNKNOWN")) for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer")), "inline": False})
+    stage_lines = ["Stage {0:02d}: {1}".format(i, _safe(stages.get("stage_" + str(i), "UNKNOWN"), 80)) for i in range(1, 14)]
+    fields.append({"name": "13-Stage Pipeline", "value": "\n".join(stage_lines), "inline": False})
+    return {"content": "", "embeds": [{"title": "📊 [PRODUCTION SALES CYCLE REPORT]", "color": color,
+        "description": "Run: {0} | Overall: {1}".format(_safe(event.get("run_id", "unknown")), _safe(status)), "fields": fields}]}
+
+
 def build_message(room: str, event: Mapping[str, Any]) -> dict:
     if room == ROOM_BOSS:
-        return {"content": "", "embeds": [{"title": "Daily pipeline telemetry", "description": _safe(event.get("summary", "Evidence unavailable")), "fields": [{"name": "Pipeline health", "value": pipeline_health(event.get("stages", {}), event.get("agents", {}))}, {"name": "Settled revenue (USD)", "value": str(settled_revenue(event.get("payment_events", [])))}]}]}
+        return build_production_sales_cycle_report(event)
     if room == ROOM_RESEARCH:
         kind = _safe(event.get("type", "Discovery batch"))
         if kind not in ALLOWED_REPLY_EVENTS and kind not in {"DISCOVERY_BATCH", "OUTBOUND_PROPOSAL"}:

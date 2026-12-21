@@ -11,8 +11,8 @@ import logging
 import os
 import re
 import time
-from urllib.parse import urljoin, urlparse, quote
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin, urlparse, quote, unquote
+from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 from urllib.error import URLError, HTTPError
 
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
@@ -41,7 +41,11 @@ def _http(url: str, *, timeout: float = 3.5, max_bytes: int = 1_000_000) -> str:
         "Accept-Language": "en-US,en;q=0.9",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     })
-    with urlopen(req, timeout=timeout) as response:
+    class ThreeHopRedirectHandler(HTTPRedirectHandler):
+        max_redirections = 3
+        max_repeats = 3
+    opener = build_opener(ThreeHopRedirectHandler())
+    with opener.open(req, timeout=timeout) as response:
         raw = response.read(max_bytes)
         charset = response.headers.get_content_charset() or "utf-8"
     return raw.decode(charset, "replace")
@@ -99,9 +103,14 @@ class DomainContactCrawler:
     def extract_emails(document: str) -> list[str]:
         text = html.unescape(document or "")
         values = set(EMAIL_RE.findall(text))
+        for href in re.findall(r"""href\s*=\s*[\'"]\s*(mailto:[^\'"]+)[\'"]""", text, re.I):
+            decoded = unquote(html.unescape(href.strip()))
+            address = decoded[7:].split("?", 1)[0].split("#", 1)[0].strip()
+            if address:
+                values.add(address)
         clean = []
         for value in values:
-            email = canonical_email(value.strip(".,;:()[]{}<>"))
+            email = canonical_email(value.strip(".,;:()[]{}<>\r\n\t"))
             if not EMAIL_RE.fullmatch(email):
                 continue
             if any(email.lower().endswith(ext) for ext in STATIC_ASSET_EXTENSIONS):
@@ -112,11 +121,14 @@ class DomainContactCrawler:
     def crawl(self, domain_or_url: str) -> list[str]:
         if not domain_or_url:
             return []
-        base = domain_or_url if "://" in domain_or_url else "https://" + domain_or_url
-        parsed = urlparse(base)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raw = str(domain_or_url).strip()
+        if "://" not in raw:
+            raw = "https://" + raw
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower().removeprefix("www.")
+        if parsed.scheme not in {"http", "https"} or not host:
             return []
-        origin = f"{parsed.scheme}://{parsed.netloc}"
+        origin = f"{parsed.scheme}://{host}"
         found = set()
         for path in self.PATHS:
             try:
@@ -366,12 +378,15 @@ class HunterDiscoveryEngine:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
         staged, rejected, seen = [], [], set()
+        source_counts = {}
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
             return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
 
         def process(results):
             for result in results:
+                source = str(result.get("source") or "unknown")
+                source_counts[source] = source_counts.get(source, 0) + 1
                 for candidate in self._extract(result):
                     email = canonical_email(candidate["email"])
                     digest = email_hash(email)
@@ -396,11 +411,17 @@ class HunterDiscoveryEngine:
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
+            return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                    "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
+                    "reason": "TARGET_REACHED"}
         if len(staged) < target_count and time.monotonic() < self.deadline:
             logger.info("Primary discovery yielded %s/%s staged leads; trying curated domain catalog", len(staged), target_count)
             if process(self._catalog_results()):
-                return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": "TARGET_REACHED"}
+                return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                        "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
+                        "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
-        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected), "reason": reason}
+        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
+                "reason": reason}
