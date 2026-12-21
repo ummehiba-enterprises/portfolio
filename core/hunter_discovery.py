@@ -116,8 +116,9 @@ class HunterDiscoveryEngine:
         for row in results:
             url = row.get("url", "")
             host = _host(url)
-            if host and host not in unique and not any(host.endswith(x) for x in (".gov", ".edu")):
-                unique[host] = row
+            key = host or ("osm:" + canonical_email(row.get("email", "")))
+            if key and key not in unique and not any(host.endswith(x) for x in (".gov", ".edu")):
+                unique[key] = row
         return list(unique.values())
 
     def _extract(self, result: dict) -> list[dict]:
@@ -173,7 +174,7 @@ class HunterDiscoveryEngine:
                     if self.db.request("suppression_list", query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"):
                         rejected.append("SUPPRESSED_RECIPIENT"); continue
                     if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
-                        rejected.append("ALREADY_IN_DELIVERY_LEDGER"); continue
+                        rejected.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
                     stage_candidate_lead(candidate, db=self.db, env=self.env)
                     staged.append(digest)
                     if len(staged) >= target_count:
