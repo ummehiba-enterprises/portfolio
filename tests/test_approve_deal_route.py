@@ -54,7 +54,8 @@ def test_route_get_and_post_contract_and_crawler_safety():
     assert "403" in get_handler and "400" in get_handler
     assert "Approve &amp; Generate Invoice" in get_handler
     assert 'method:"POST"' in get_handler
-    assert "fetch(" not in get_handler
+    assert "fetch(" in get_handler  # browser-only explicit POST action
+    assert "round_trip" not in get_handler and "deal_approval_events" not in get_handler
     assert "timingSafeEqual" in source
     assert "createHmac" in source
     assert "request.json()" in post_handler
