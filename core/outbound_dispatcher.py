@@ -110,7 +110,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
             message_id = sender(candidate, headers, env)
             db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe=""), body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
             sent += 1; current = _now()
-            if sent < budget and sent < len(rows): sleep(MIN_GAP_SECONDS); current = _now()
+            if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
             errors.append("QUEUED_REPLY_DISPATCH_FAILED:"+type(exc).__name__); skipped += 1
     return {"sent":sent,"skipped":skipped,"errors":errors}
@@ -136,7 +136,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
     bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
     hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
-    if bounce and hard/len(bounce)>0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
+    if bounce and hard/len(bounce)>=0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
     reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)))
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
     for candidate in candidates:
