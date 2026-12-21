@@ -157,7 +157,12 @@ class SupabaseProbe:
 def build_approval_url(secret: str) -> str:
     if len(secret.encode()) < 32:
         raise RuntimeError("DEAL_APPROVAL_HMAC_SECRET must be at least 32 bytes")
-    token = issue_token("STAGE4-SYNTHETIC-ACME-PILOT", secret, ttl_seconds=172800)
+    token = issue_token({
+        "deal_id": "STAGE4-SYNTHETIC-ACME-PILOT",
+        "company": "Acme Pilot Corp",
+        "tier": "Full-Stack SaaS Platform",
+        "amount": 2500,
+    }, secret, ttl_seconds=172800)
     return APPROVAL_BASE + "?" + urllib.parse.urlencode({"token": token})
 
 
