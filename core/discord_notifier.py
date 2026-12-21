@@ -79,7 +79,7 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     stages = event.get("stages") or {}
     fields = [
         {"name": "Pipeline health", "value": pipeline_health(stages, agents), "inline": True},
-        {"name": "Settled revenue (USD)", "value": "{0:.2f}".format(revenue), "inline": True},
+        {"name": "Settled revenue (USD)", "value": str(revenue), "inline": True},
         {"name": "🏹 Hunter Discovery", "value": "Discovered: {0}\nRejected: {1}\nSources: {2}".format(int(event.get("discovered", 0) or 0), int(event.get("rejected", 0) or 0), _safe(event.get("source_summary", "Not reported"))), "inline": True},
         {"name": "🛡️ Scraper Gate", "value": "DNS MX verified: {0}\nSuppressed: {1}\nDuplicates dropped: {2}".format(int(event.get("mx_verified", event.get("staged", 0)) or 0), int(event.get("suppressed", 0) or 0), int(event.get("duplicates_dropped", 0) or 0)), "inline": True},
         {"name": "📊 Strategist & Pricing", "value": "Staged: {0}\nAssigned tiers: {1}\nFloor: $1,000+".format(int(event.get("staged", 0) or 0), _safe(event.get("assigned_tiers", "Custom / Enterprise"))), "inline": True},
