@@ -47,7 +47,8 @@ def _parse(value:str)->datetime:
 def _send_resend(candidate:dict,headers:dict,env:dict)->str:
     api_key=env.get("RESEND_API_KEY","")
     sender=env.get("RESEND_FROM_EMAIL","")
-    if not api_key or not sender: raise DispatchError("Resend API key or verified sender is missing")\n    if sender.split("<")[-1].split(">")[0].strip().lower() not in {"ummehiba290@gmail.com","contact@ummehiba.agency"}: raise DispatchError("Sender identity is not an approved Ummehiba address")
+    if not api_key or not sender: raise DispatchError("Resend API key or verified sender is missing")
+    if sender.split("<")[-1].split(">")[0].strip().lower() not in {"ummehiba290@gmail.com","contact@ummehiba.agency"}: raise DispatchError("Sender identity is not an approved Ummehiba address")
     payload={"from":sender,"to":[candidate["email"]],"subject":candidate["subject"],"html":candidate["html"],"text":candidate["text"],"headers":headers}
     req=Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),method="POST",headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"})
     try:
@@ -61,7 +62,8 @@ def _send_resend(candidate:dict,headers:dict,env:dict)->str:
 def _send_smtp(candidate:dict,headers:dict,env:dict)->str:
     host=env.get("SMTP_HOST",""); user=env.get("SMTP_USER",""); password=env.get("SMTP_PASSWORD","")
     sender=env.get("SMTP_FROM_EMAIL","")
-    if not all((host,user,password,sender)): raise DispatchError("Authenticated SMTP configuration incomplete")\n    if sender.strip().lower()!=user.strip().lower() and sender.strip().lower()!="contact@ummehiba.agency": raise DispatchError("SMTP From must match authenticated account or approved agency domain")
+    if not all((host,user,password,sender)): raise DispatchError("Authenticated SMTP configuration incomplete")
+    if sender.strip().lower()!=user.strip().lower() and sender.strip().lower()!="contact@ummehiba.agency": raise DispatchError("SMTP From must match authenticated account or approved agency domain")
     message=EmailMessage(); message["From"]=sender; message["To"]=candidate["email"]; message["Subject"]=candidate["subject"]
     for key,value in headers.items(): message[key]=value
     message.set_content(candidate["text"]); message.add_alternative(candidate["html"],subtype="html")
@@ -112,7 +114,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
         except DispatchError as exc: skipped+=1; errors.append("CLAIM_FAILED"); continue
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
-        compliance_headers.pop("From", None)\n        headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
+        compliance_headers.pop("From", None)
+        headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
         try:
             sender=mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
             message_id=sender(candidate,headers,env)
