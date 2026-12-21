@@ -26,8 +26,8 @@ def _discord_telemetry(payload: dict, env: dict) -> bool:
     webhook = env.get("DISCORD_BOSS_WEBHOOK_URL") or env.get("DISCORD_BOSS_WEBHOOK")
     if not webhook:
         return False
-    body = {"content": "UMMEHIBA SALES RUN TELEMETRY\n```json\n" +
-            json.dumps(payload, sort_keys=True, default=str)[:1600] + "\n```"}
+    from core.discord_notifier import build_production_sales_cycle_report
+    body = build_production_sales_cycle_report(payload)
     request = Request(webhook, data=json.dumps(body).encode(),
                       headers={"Content-Type": "application/json",
                                "User-Agent": "Ummehiba-Sales-Telemetry/1.0"},
@@ -88,11 +88,19 @@ def _counts_from_output(output: str) -> dict:
             "staged": int(discovery.get("staged", 0) or 0),
             "cold_sent": int(dispatch.get("cold_sent", 0) or 0),
             "replies_sent": int(dispatch.get("replies_sent", 0) or 0),
+            "mx_verified": int(discovery.get("mx_verified", discovery.get("staged", 0)) or 0),
+            "suppressed": int(discovery.get("suppressed", 0) or 0),
+            "duplicates_dropped": int(discovery.get("duplicates_dropped", 0) or 0),
+            "source_summary": str(discovery.get("source_summary") or discovery.get("sources") or "Not reported"),
+            "inbound_replies_handled": int(dispatch.get("inbound_replies_handled", 0) or 0),
+            "payment_intents": int(dispatch.get("payment_intents", 0) or 0),
             "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")
                         or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }
     return {"discovered": 0, "rejected": 0, "staged": 0,
-            "cold_sent": 0, "replies_sent": 0, "partial": True}
+            "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
+            "duplicates_dropped": 0, "source_summary": "Not reported",
+            "inbound_replies_handled": 0, "payment_intents": 0, "partial": True}
 
 
 def run() -> int:
@@ -105,7 +113,9 @@ def run() -> int:
     exit_code = 1
     captured = StringIO()
     counts = {"discovered": 0, "rejected": 0, "staged": 0,
-              "cold_sent": 0, "replies_sent": 0}
+              "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
+              "duplicates_dropped": 0, "source_summary": "Not reported",
+              "inbound_replies_handled": 0, "payment_intents": 0}
     previous_handlers = {}
 
     def on_signal(signum, _frame):
