@@ -44,9 +44,17 @@ def test_dry_run_builds_signed_full_payload_and_asserts_zero_email():
     assert any("APPROVAL URL:" in line for line in logs)
 
 
-def test_dry_run_rejects_missing_or_short_hmac_secret():
+def test_dry_run_uses_deterministic_fallback_when_hmac_secret_is_missing():
+    result = run(["--dry-run"], environ={}, logger=lambda _: None)
+    assert result["mode"] == "dry-run"
+    assert result["email_dispatched"] == 0
+    token = result["approval_url"].split("token=", 1)[1]
+    assert verify_token(token, "dry_run_test_hmac_secret_32bytes_minimum_len") == "STAGE4-SYNTHETIC-ACME-PILOT"
+
+
+def test_dry_run_rejects_explicit_short_hmac_secret():
     with pytest.raises(RuntimeError, match="at least 32 bytes"):
-        run(["--dry-run"], environ={})
+        run(["--dry-run"], environ={"DEAL_APPROVAL_HMAC_SECRET": "short"})
 
 
 def test_live_mode_fails_closed_without_database_credentials():
