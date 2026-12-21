@@ -39,28 +39,15 @@ def resolve_alias(env: Mapping[str, str], *names: str) -> str:
 
 
 def mx_probe(domain: str = "gmail.com", timeout: float = 3.0) -> dict:
-    """MX lookup with a bounded optional dnspython resolver; fail closed if unavailable."""
+    """Bounded MX lookup; live mode fails closed if dnspython cannot verify MX."""
     try:
         import dns.resolver  # type: ignore
         answers = dns.resolver.resolve(domain, "MX", lifetime=timeout)
         records = sorted(str(item.exchange).rstrip(".") for item in answers)
         return {"ok": bool(records), "records": records, "method": "dnspython"}
     except Exception as exc:
-        try:
-            fallback = subprocess.run(
-                ["nslookup", "-type=MX", domain],
-                capture_output=True, text=True, timeout=timeout, check=False,
-            )
-            records = sorted(set(
-                line.split("=", 1)[-1].strip().rstrip(".")
-                for line in fallback.stdout.splitlines()
-                if "mail exchanger" in line.lower()
-            ))
-            if fallback.returncode == 0 and records:
-                return {"ok": True, "records": records, "method": "nslookup-fallback"}
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-            pass
-        return {"ok": False, "records": [], "method": "fallback-unavailable", "error": type(exc).__name__}
+        return {"ok": False, "records": [], "method": "dnspython-failed",
+                "error": type(exc).__name__}
 
 
 @dataclass
