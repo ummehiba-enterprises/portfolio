@@ -36,7 +36,7 @@ def main()->int:
         from core.outbound_dispatcher import SupabaseREST,load_candidates,dispatch_batch
         from core.hunter_discovery import HunterDiscoveryEngine
         db=SupabaseREST(os.getenv("SUPABASE_URL",""),os.getenv("SUPABASE_SERVICE_ROLE_KEY",""))
-        leads=load_candidates(db)
+        leads=load_candidates(db, discover=False)
         discovery={"reason":"QUEUE_SUFFICIENT","staged":0}
         if len(leads)<4:
             discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=max(0,4-len(leads)))
