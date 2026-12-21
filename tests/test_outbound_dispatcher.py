@@ -90,3 +90,18 @@ def test_claim_failure_never_sends():
 def test_invalid_unsubscribe_secret_fails_closed():
     with pytest.raises(DispatchError):
         dispatch_batch([candidate()],db=FakeDB(),env=env(UNSUBSCRIBE_HMAC_SECRET="short"),mailer=lambda *a:"id")
+
+
+def test_exact_two_percent_bounce_rate_opens_dispatcher_breaker():
+    db=FakeDB(bounce=[{"status":"HARD_BOUNCED"} for _ in range(2)]+[{"status":"DELIVERED"} for _ in range(98)])
+    result=dispatch_batch([candidate()],db=db,env=env(),mailer=lambda *a:"id")
+    assert result["sent"]==0
+    assert result["reason"]=="HARD_BOUNCE_CIRCUIT_OPEN"
+
+
+def test_sender_email_alias_fallbacks():
+    import core.outbound_dispatcher as dispatcher
+    assert dispatcher._resolve_sender({"RESEND_FROM_EMAIL":"resend@ummehiba.agency","SENDER_EMAIL":"sender@ummehiba.agency"})=="resend@ummehiba.agency"
+    assert dispatcher._resolve_sender({"SENDER_EMAIL":"sender@ummehiba.agency","GMAIL_USER":"gmail@example.com"})=="sender@ummehiba.agency"
+    assert dispatcher._resolve_sender({"GMAIL_USER":"gmail@example.com"})=="gmail@example.com"
+    assert dispatcher._resolve_sender({})=="contact@ummehiba.agency"
