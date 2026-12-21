@@ -8,6 +8,16 @@ export const dynamic = "force-dynamic";
 const json = (body: unknown, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
+type Scope = { name: string; low: number; high: number | null };
+const SCOPES: Scope[] = [
+  { name: "Custom Web Platform MVP", low: 1000, high: 1500 },
+  { name: "Full-Stack SaaS Platform", low: 2000, high: 3500 },
+  { name: "Autonomous AI Agent Suite", low: 1800, high: 3000 },
+  { name: "Enterprise Workflow Automation", low: 2500, high: 4500 },
+  { name: "Multi-Agent Autonomous Operations", low: 4000, high: 7000 },
+  { name: "Custom Enterprise Architecture", low: 5000, high: null },
+];
+
 type Inquiry = {
   name: string; email: string; company: string; brief: string; tier: string;
   estimate: string; sprint: string;
@@ -30,14 +40,25 @@ export async function POST(request: NextRequest) {
   // Quietly accept honeypot submissions without storing or notifying.
   if (clean(input.honeypot, 200)) return json({ ok: true }, 201);
 
+  const requestedTier = clean(input.project_tier, 80);
+  const scope = SCOPES.find((item) => item.name === requestedTier);
+  const sprint = input.sprint === "accelerated" ? "accelerated" : "standard";
+  if (!scope) return json({ error: "Please select one of the published project scopes." }, 400);
+
+  const multiplier = sprint === "accelerated" ? 1.25 : 1;
+  const money = (value: number) => "$" + Math.round(value * multiplier).toLocaleString("en-US");
+  const serverEstimate = scope.high === null
+    ? money(scope.low) + "+"
+    : money(scope.low) + " – " + money(scope.high);
+
   const inquiry: Inquiry = {
     name: clean(input.name, 100),
     email: clean(input.email, 254).toLowerCase(),
     company: clean(input.company, 120),
     brief: clean(input.brief, 3000),
-    tier: clean(input.project_tier, 80),
-    estimate: clean(input.estimate_usd, 100),
-    sprint: input.sprint === "accelerated" ? "Accelerated · 1.25×" : "Standard · 1.0×",
+    tier: requestedTier,
+    estimate: serverEstimate,
+    sprint: sprint === "accelerated" ? "Accelerated · 1.25×" : "Standard · 1.0×",
   };
   if (inquiry.name.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inquiry.email)
       || !inquiry.company || inquiry.brief.length < 20 || inquiry.tier.length < 2) {
