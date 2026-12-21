@@ -106,12 +106,17 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
         metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         headers = {"List-Unsubscribe": f"<{_unsubscribe(email, env['UNSUBSCRIBE_HMAC_SECRET'], env['PUBLIC_SITE_URL'])}>", "List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
         candidate = {"email":email,"subject":row["subject"],"text":row["text"],"html":row["html"]}
+        claim = db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.QUEUED", body={"status":"CLAIMED"})
+        if not claim:
+            skipped += 1; errors.append("QUEUED_REPLY_CLAIM_LOST"); continue
         try:
             message_id = sender(candidate, headers, env)
-            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe=""), body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
+            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
+            try: db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"FAILED"})
+            except Exception: pass
             errors.append("QUEUED_REPLY_DISPATCH_FAILED:"+type(exc).__name__); skipped += 1
     return {"sent":sent,"skipped":skipped,"errors":errors}
 
