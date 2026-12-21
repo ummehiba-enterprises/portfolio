@@ -21,6 +21,7 @@ def verify_domain_mx(email:str,*,resolver=None)->list[str]:
     if not hosts: raise LeadStagingError("MX_NOT_VERIFIED")
     return hosts
 def _unsubscribe_url(email:str,secret:str)->str:
+    if not secret: raise ValueError("Missing HMAC signing secret - fail closed")
     if len(secret.encode())<32: raise LeadStagingError("UNSUBSCRIBE_HMAC_SECRET_TOO_SHORT")
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
     return f"{UNSUBSCRIBE_BASE}?email={quote(canonical_email(email))}&token={token}"
