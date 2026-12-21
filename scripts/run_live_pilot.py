@@ -227,7 +227,7 @@ def run(args=None, environ=None, *, http_sender=send_discord, supabase_factory=S
     try:
         db = supabase_factory(supabase_url, service_key).round_trip()
         if not db.get("ok"):
-            raise RuntimeError(f"heartbeat round-trip returned non-ok result: {db!r}")
+            raise RuntimeError(f"heartbeat read-back round-trip returned non-ok result: {db!r}")
     except Exception as exc:
         logger(f"[SUPABASE PROBE FAILED] {type(exc).__name__}: {exc}")
         raise RuntimeError(f"Supabase probe failed: {type(exc).__name__}: {exc}") from exc
@@ -238,7 +238,7 @@ def run(args=None, environ=None, *, http_sender=send_discord, supabase_factory=S
             raise RuntimeError(f"MX lookup did not verify: {dns!r}")
     except Exception as exc:
         logger(f"[DNS PROBE FAILED] {type(exc).__name__}: {exc}")
-        raise RuntimeError(f"DNS probe failed: {type(exc).__name__}: {exc}") from exc
+        raise RuntimeError(f"DNS MX probe failed: {type(exc).__name__}: {exc}") from exc
     webhook = resolve_alias(env, "DISCORD_BOSS_WEBHOOK_URL", "DISCORD_BOSS_WEBHOOK") or resolve_alias(
         env, "DISCORD_DEAL_WEBHOOK_URL", "DEAL_LOCK_WEBHOOK", "DISCORD_DEAL_WEBHOOK")
     if not webhook:
@@ -255,7 +255,7 @@ def run(args=None, environ=None, *, http_sender=send_discord, supabase_factory=S
             response_body = exc.read().decode("utf-8", errors="replace")
             detail = f"HTTP {exc.code} {exc.reason}; response body: {response_body[:1000] or '[empty]'}"
         logger(f"[DISCORD PROBE FAILED] {detail}")
-        raise RuntimeError(f"Discord probe failed: {detail}") from exc
+        raise
     result.update({"supabase": db, "dns_mx": dns, "discord_http_status": status})
     # Reassert the structural invariant after all live probes, not just before them.
     if result.get("email_dispatched") != 0 or not EMAIL_TRANSPORT.blocked:
