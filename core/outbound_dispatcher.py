@@ -136,6 +136,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
 def load_candidates(db:SupabaseREST)->list[dict]:
     # Only leads explicitly marked READY_FOR_DISPATCH with a vetted contact and authored message.
     rows=db.request("platform_leads",query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&limit=50")
+    labels={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
     result=[]
     for row in rows:
         hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
