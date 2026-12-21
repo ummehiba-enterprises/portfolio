@@ -50,7 +50,10 @@ def persist_deal(db:Any,*,lead:Mapping[str,Any],tier_key:str,sprint:bool=False,d
     token,expires=create_approval_token(deal_id=deal_id,company=str(lead["company"]),tier=pricing["tier_label"],amount=pricing["final_amount_usd"],secret=secret,now=now)
     token_hash=hashlib.sha256(token.encode()).hexdigest()
     record={"id":deal_id,"source_lead_id":lead.get("source_lead_id"),"company":str(lead["company"]),"client_email":str(lead["email"]).lower(),"tier_key":tier_key,"tier_label":pricing["tier_label"],"base_amount_usd":pricing["base_amount_usd"],"final_amount_usd":pricing["final_amount_usd"],"sprint":sprint,"discount_percent":discount_percent,"status":"DEAL_LOCKED","approval_token_hash":token_hash,"approval_expires_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(expires))}
-    if hasattr(db, "table"):\n        db.table("closer_deals").insert(record).execute()\n    else:\n        db.request("closer_deals", method="POST", body=record)
+    if hasattr(db, "table"):
+        db.table("closer_deals").insert(record).execute()
+    else:
+        db.request("closer_deals", method="POST", body=record)
     link=public_url.rstrip("/")+"/api/approve-deal?token="+token
     dispatch_result=dispatch(ROOM_APPROVAL,{"quote_usd":pricing["final_amount_usd"],"lead":record["company"],"scope":pricing["tier_label"]},transport=discord_transport,send_live=send_discord)
     return {"deal_id":deal_id,"approval_url":link,"expires_at":record["approval_expires_at"],"pricing":pricing,"discord":dispatch_result.reason}
@@ -62,5 +65,9 @@ def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppressio
         suppression.suppress_recipient(email)
         outcome="SUPPRESSED"
     else: outcome="ROUTED_TO_CLOSER"
-    event={"provider_event_id":provider_event_id,"client_email":email.lower(),"intent":intent,"message_hash":digest,"outcome":outcome}\n    if hasattr(db, "table"):\n        db.table("closer_reply_events").insert(event).execute()\n    else:\n        db.request("closer_reply_events", method="POST", body=event)
+    event={"provider_event_id":provider_event_id,"client_email":email.lower(),"intent":intent,"message_hash":digest,"outcome":outcome}
+    if hasattr(db, "table"):
+        db.table("closer_reply_events").insert(event).execute()
+    else:
+        db.request("closer_reply_events", method="POST", body=event)
     return {"intent":intent,"outcome":outcome}
