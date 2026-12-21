@@ -78,6 +78,8 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     agents = event.get("agents") or {}
     stages = event.get("stages") or {}
     fields = [
+        {"name": "Pipeline health", "value": pipeline_health(stages, agents), "inline": True},
+        {"name": "Settled revenue (USD)", "value": "{0:.2f}".format(revenue), "inline": True},
         {"name": "🏹 Hunter Discovery", "value": "Discovered: {0}\nRejected: {1}\nSources: {2}".format(int(event.get("discovered", 0) or 0), int(event.get("rejected", 0) or 0), _safe(event.get("source_summary", "Not reported"))), "inline": True},
         {"name": "🛡️ Scraper Gate", "value": "DNS MX verified: {0}\nSuppressed: {1}\nDuplicates dropped: {2}".format(int(event.get("mx_verified", event.get("staged", 0)) or 0), int(event.get("suppressed", 0) or 0), int(event.get("duplicates_dropped", 0) or 0)), "inline": True},
         {"name": "📊 Strategist & Pricing", "value": "Staged: {0}\nAssigned tiers: {1}\nFloor: $1,000+".format(int(event.get("staged", 0) or 0), _safe(event.get("assigned_tiers", "Custom / Enterprise"))), "inline": True},
@@ -88,10 +90,11 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer"):
         fields.append({"name": "Agent — " + name, "value": _safe(agents.get(name, "UNKNOWN")), "inline": True})
     fields.append({"name": "🩺 5-Agent Health", "value": " | ".join(name + ": " + str(agents.get(name, "UNKNOWN")) for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer")), "inline": False})
-    for i in range(1, 14):
-        fields.append({"name": "Stage {0:02d}".format(i), "value": _safe(stages.get("stage_" + str(i), "UNKNOWN")), "inline": True})
+    stage_lines = ["Stage {0:02d}: {1}".format(i, _safe(stages.get("stage_" + str(i), "UNKNOWN"), 80)) for i in range(1, 14)]
+    fields.append({"name": "13-Stage Pipeline", "value": "\n".join(stage_lines), "inline": False})
     return {"content": "", "embeds": [{"title": "📊 [PRODUCTION SALES CYCLE REPORT]", "color": color,
         "description": "Run: {0} | Overall: {1}".format(_safe(event.get("run_id", "unknown")), _safe(status)), "fields": fields}]}
+
 
 def build_message(room: str, event: Mapping[str, Any]) -> dict:
     if room == ROOM_BOSS:
