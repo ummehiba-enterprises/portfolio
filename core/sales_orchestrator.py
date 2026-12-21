@@ -46,7 +46,7 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
 def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     email=canonical_email(str(candidate.get("email") or "")); mx_hosts=verify_domain_mx(email,resolver=resolver); digest=email_hash(email)
     if db.request("suppression_list",query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"): raise LeadStagingError("SUPPRESSED_RECIPIENT")
-    if db.request("outbound_delivery_ledger",query=f"select=id&recipient_hash=eq.{digest}&limit=1"): raise LeadStagingError("ALREADY_IN_DELIVERY_LEDGER")
+    if db.request("outbound_delivery_ledger",query=f"select=id,recipient_hash&recipient_hash=eq.{digest}&limit=1"): raise LeadStagingError("ALREADY_DISPATCHED_IN_LEDGER")
     tier=str(candidate.get("tier_key") or "professional")
     if tier not in TIER_LABELS: raise LeadStagingError("UNKNOWN_PRICING_TIER")
     base,sprint=price_quote(tier),price_quote(tier,sprint=True)
