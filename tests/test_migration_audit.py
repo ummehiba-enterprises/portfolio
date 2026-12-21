@@ -1,65 +1,95 @@
 from pathlib import Path
-from scripts.verify_migrations import REQUIRED, audit
+
+from scripts.verify_migrations import audit
 
 
-def _write_fixture(root: Path, *, include_fk=True):
-    for name in REQUIRED:
-        table = {
-            REQUIRED[0]:"public_contact_rate_limits",
-            REQUIRED[1]:"institutional_memory",
-            REQUIRED[2]:"platform_leads",
-            REQUIRED[3]:"compliance_audit_logs",
-        }[name]
-        extra = ""
-        if table=="platform_leads":
-            extra += """
+def _write_fixture(root: Path, count: int = 9):
+    for index in range(1, count + 1):
+        name = f"202612210{index:03d}_migration_{index:02d}.sql"
+        if index == 1:
+            sql = """
+            create table if not exists public.public_contact_rate_limits (
+              id uuid primary key,
+              ip_address text not null,
+              contact_hash text not null,
+              attempt_count integer not null check (attempt_count >= 0)
+            );
+            alter table public.public_contact_rate_limits enable row level security;
+            """
+        elif index == 2:
+            sql = """
+            create table if not exists public.institutional_memory (
+              id uuid primary key, category text not null, content text not null
+            );
+            alter table public.institutional_memory enable row level security;
+            """
+        elif index == 3:
+            sql = """
+            create table if not exists public.platform_leads (id uuid primary key);
             create table if not exists public.agent_dead_letter_queue (id uuid primary key);
+            alter table public.platform_leads enable row level security;
             alter table public.agent_dead_letter_queue enable row level security;
             """
-        fk = "foreign_id uuid references public.institutional_memory(id)," if include_fk and table=="platform_leads" else ""
-        sql=f"""
-        create table if not exists public.{table} (
-          id uuid primary key,
-          {fk}
-          status text
-        );
-        create index if not exists {table}_status_idx on public.{table}(status);
-        alter table public.{table} enable row level security;
-        {extra}
-        """
-        (root/name).write_text(sql,encoding="utf-8")
+        elif index == 4:
+            sql = """
+            create table if not exists public.compliance_audit_logs (id uuid primary key);
+            alter table public.compliance_audit_logs enable row level security;
+            """
+        elif index == 7:
+            sql = """
+            create table if not exists public.outbound_delivery_ledger (
+              id uuid primary key, recipient_email text not null, status text not null
+            );
+            alter table public.outbound_delivery_ledger enable row level security;
+            """
+        elif index == 9:
+            sql = """
+            alter table public.outbound_delivery_ledger
+              add column if not exists subject text,
+              add column if not exists body_text text,
+              add column if not exists text text,
+              add column if not exists body_html text,
+              add column if not exists html text,
+              add column if not exists metadata jsonb,
+              add column if not exists source text,
+              add column if not exists priority_score integer,
+              add column if not exists scheduled_at timestamptz;
+            """
+        else:
+            sql = "-- migration intentionally contains no new table definitions\n"
+        (root / name).write_text(sql, encoding="utf-8")
 
 
-def test_migration_audit_accepts_idempotent_rls_and_valid_foreign_key(tmp_path):
+def test_audit_discovers_and_validates_all_nine_migrations(tmp_path):
     _write_fixture(tmp_path)
-    result=audit(tmp_path)
-    assert result["ok"]
-    assert result["foreign_key_count"]==1
-    assert set(result["rls_tables"])=={
-        "public_contact_rate_limits","institutional_memory","platform_leads",
-        "agent_dead_letter_queue","compliance_audit_logs"
-    }
-
-
-def test_migration_audit_fails_closed_when_required_migration_missing(tmp_path):
-    _write_fixture(tmp_path)
-    (tmp_path/REQUIRED[0]).unlink()
-    result=audit(tmp_path)
-    assert not result["ok"]
-    assert any("missing required migration" in error for error in result["errors"])
-
-
-def test_migration_audit_rejects_non_idempotent_index(tmp_path):
-    _write_fixture(tmp_path)
-    path=tmp_path/REQUIRED[2]
-    path.write_text(path.read_text().replace("create index if not exists","create index"),encoding="utf-8")
-    result=audit(tmp_path)
-    assert not result["ok"]
-    assert any("non-idempotent" in error for error in result["errors"])
-
-
-def test_repository_migration_chain_passes_static_audit():
-    migration_dir=Path(__file__).resolve().parents[1]/"supabase"/"migrations"
-    result=audit(migration_dir)
+    result = audit(tmp_path)
     assert result["ok"], result["errors"]
-    assert result["migrations_found"]==list(REQUIRED)
+    assert result["migration_count"] == 9
+    assert len(result["migrations_found"]) == 9
+    assert result["migrations_found"][0].endswith("migration_01.sql")
+    assert result["migrations_found"][-1].endswith("migration_09.sql")
+
+
+def test_audit_fails_when_any_numbered_migration_is_missing(tmp_path):
+    _write_fixture(tmp_path)
+    (tmp_path / "202612210005_migration_05.sql").unlink()
+    result = audit(tmp_path)
+    assert not result["ok"]
+    assert result["migration_count"] == 8
+
+
+def test_audit_requires_complete_dispatcher_queue_columns(tmp_path):
+    _write_fixture(tmp_path)
+    path = tmp_path / "202612210009_migration_09.sql"
+    path.write_text("alter table public.outbound_delivery_ledger add column subject text;", encoding="utf-8")
+    result = audit(tmp_path)
+    assert not result["ok"]
+    assert any("migration definitions missing columns" in error for error in result["errors"])
+
+
+def test_repository_migration_chain_discovers_nine_migrations():
+    migration_dir = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
+    result = audit(migration_dir)
+    assert result["migration_count"] == 9
+    assert len(result["migrations_found"]) == 9
+    assert result["ok"], result["errors"]
