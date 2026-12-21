@@ -74,7 +74,6 @@ class DomainContactCrawler:
     def extract_emails(document: str) -> list[str]:
         text = html.unescape(document or "")
         values = set(EMAIL_RE.findall(text))
-        values.update(re.findall(r"(?i)mailto:([^?\\"' >]+)", text))
         clean = []
         for value in values:
             email = canonical_email(value.strip(".,;:()[]{}<>"))
