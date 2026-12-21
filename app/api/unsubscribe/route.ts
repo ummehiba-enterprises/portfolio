@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
   const email = request.nextUrl.searchParams.get("email") || "";
   const token = request.nextUrl.searchParams.get("token") || "";
   if (!authorized(canonicalize(email), token)) return page("Unsubscribe link invalid", "This link is invalid or expired. No changes were made.");
-  const form = `<form method="post" action="/api/unsubscribe"><input type="hidden" name="email" value="${encodeURIComponent(canonicalize(email))}"><input type="hidden" name="token" value="${token}"><button type="submit">Confirm unsubscribe</button></form>`;
+  const form = `<form method="post" action="/api/unsubscribe"><input type="hidden" name="email" value="${canonicalize(email).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"><input type="hidden" name="token" value="${token}"><button type="submit">Confirm unsubscribe</button></form>`;
   // GET only displays a confirmation page; mailbox security scanners must not unsubscribe users.
   return page("Confirm your unsubscribe", "Confirm below to stop future marketing emails from Ummehiba Enterprises.", form);
 }
@@ -76,7 +76,7 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ ok: false, error: "Invalid unsubscribe request." }, { status: 400, headers: noStore });
   }
-  // Signed STOP webhooks may authenticate the exact raw payload with X-STOP-Signature.
+  // RFC 8058 POSTs commonly carry only List-Unsubscribe=One-Click; use signed URL params.\n  if (!email) email = request.nextUrl.searchParams.get("email") || "";\n  if (!token) token = request.nextUrl.searchParams.get("token") || "";\n  // Signed STOP webhooks may authenticate the exact raw payload with X-STOP-Signature.
   if (source === "STOP_WEBHOOK") {
     const signature = request.headers.get("x-stop-signature") || "";
     const body = JSON.stringify({ email, token, source });
