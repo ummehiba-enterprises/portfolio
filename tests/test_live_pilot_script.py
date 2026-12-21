@@ -172,3 +172,58 @@ def test_supabase_probe_fails_if_delete_is_not_confirmed(monkeypatch):
     with pytest.raises(RuntimeError, match="delete confirmation"):
         SupabaseProbe("https://example.supabase.co", "test-key").round_trip()
     assert calls == ["POST", "GET", "DELETE", "GET"]
+
+
+
+def test_supabase_probe_uses_postgrest_headers_and_exact_migration_columns(monkeypatch):
+    captured = {}
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return b'[{"id":"row-1"}]'
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["headers"] = {key.lower(): value for key, value in request.header_items()}
+        captured["method"] = request.get_method()
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        return Response()
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    probe = SupabaseProbe("https://example.supabase.co/", "service-secret")
+    probe._request("POST", "institutional_memory", {
+        "category": "provider_reliability",
+        "content": "Synthetic heartbeat",
+        "source_event": "stage4-test",
+        "confidence": 0.5,
+    }, operation="write")
+    assert captured["url"] == "https://example.supabase.co/rest/v1/institutional_memory"
+    assert captured["headers"]["apikey"] == "service-secret"
+    assert captured["headers"]["authorization"] == "Bearer service-secret"
+    assert captured["headers"]["content-type"] == "application/json"
+    assert captured["headers"]["prefer"] == "return=representation"
+    assert set(captured["payload"]) == {"category", "content", "source_event", "confidence"}
+    assert captured["payload"]["category"] == "provider_reliability"
+
+
+@pytest.mark.parametrize("operation", ["write", "read", "delete"])
+def test_supabase_probe_decodes_http_error_and_redacts_service_key(monkeypatch, operation):
+    import io
+    import urllib.error
+    logs = []
+    secret = "service-role-secret-do-not-log"
+    error_body = (
+        '{"code":"42501","message":"permission denied",'
+        '"details":"apikey=' + secret + '"}'
+    ).encode("utf-8")
+    def fail(*args, **kwargs):
+        raise urllib.error.HTTPError(
+            "https://example.supabase.co/rest/v1/institutional_memory",
+            401, "Unauthorized", {}, io.BytesIO(error_body),
+        )
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    probe = SupabaseProbe("https://example.supabase.co", secret, logger=logs.append)
+    with pytest.raises(urllib.error.HTTPError):
+        probe._request("GET", "institutional_memory", operation=operation)
+    assert len(logs) == 1
+    assert "HTTP 401" in logs[0]
+    assert "permission denied" in logs[0]
+    assert secret not in logs[0]
