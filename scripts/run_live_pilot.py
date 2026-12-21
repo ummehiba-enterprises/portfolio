@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -45,10 +46,23 @@ def mx_probe(domain: str = "gmail.com", timeout: float = 3.0) -> dict:
         answers = dns.resolver.resolve(domain, "MX", lifetime=timeout)
         records = sorted(str(item.exchange).rstrip(".") for item in answers)
         return {"ok": bool(records), "records": records, "method": "dnspython"}
-    except ImportError:
-        return {"ok": False, "records": [], "method": "unavailable", "error": "dnspython is not installed"}
     except Exception as exc:
-        return {"ok": False, "records": [], "method": "dnspython", "error": type(exc).__name__}
+        # Restricted runners may not have dnspython or direct resolver access.
+        try:
+            fallback = subprocess.run(
+                ["nslookup", "-type=MX", domain],
+                capture_output=True, text=True, timeout=timeout, check=False,
+            )
+            records = sorted(set(
+                line.split("=", 1)[-1].strip().rstrip(".")
+                for line in fallback.stdout.splitlines()
+                if "mail exchanger" in line.lower()
+            ))
+            if fallback.returncode == 0 and records:
+                return {"ok": True, "records": records, "method": "nslookup-fallback"}
+        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+            pass
+        return {"ok": False, "records": [], "method": "fallback-unavailable", "error": type(exc).__name__}
 
 
 @dataclass
@@ -136,7 +150,8 @@ def run(args=None, environ=None, *, http_sender=send_discord, supabase_factory=S
     project_ref = env.get("SUPABASE_PROJECT_REF", SUPABASE_PROJECT_REF)
     supabase_url = env.get("SUPABASE_URL", "")
     service_key = env.get("SUPABASE_SERVICE_ROLE_KEY", "")
-    if not supabase_url or not service_key or project_ref != SUPABASE_PROJECT_REF:
+    if (not supabase_url or not service_key or project_ref != SUPABASE_PROJECT_REF
+            or SUPABASE_PROJECT_REF not in urllib.parse.urlparse(supabase_url).netloc):
         raise RuntimeError("verified production Supabase URL, service-role key and expected project ref are required")
     db = supabase_factory(supabase_url, service_key).round_trip()
     dns = mx_probe("gmail.com", timeout=3.0)
