@@ -55,12 +55,12 @@ def test_route_get_and_post_contract_and_crawler_safety():
     assert "Approve &amp; Generate Invoice" in get_handler
     assert 'method:"POST"' in get_handler
     assert "fetch(" in get_handler  # browser-only explicit POST action
-    assert "round_trip" not in get_handler and "deal_approval_events" not in get_handler
+    assert "round_trip" not in get_handler and "portfolio_deal_status_events" not in get_handler
     assert "timingSafeEqual" in source
     assert "createHmac" in source
     assert "request.json()" in post_handler
     assert "PAYMENT_PENDING" in post_handler
-    assert "deal_approval_events" in post_handler
+    assert "portfolio_deal_status_events" in post_handler
 
 
 def test_route_has_no_get_side_effect_and_requires_supabase_write():
