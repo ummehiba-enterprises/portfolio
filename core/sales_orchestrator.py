@@ -37,6 +37,9 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
       f"Where applicable, this targeted B2B outreach is assessed under a documented legitimate-interest basis: {lia_basis}. "
       "This is not a claim that consent is implied.\n\n"
       f"Ummehiba Enterprises\nRegistered UK Office: {REGISTERED_UK_OFFICE}\nUnsubscribe: {unsubscribe}")
+    html_body=(f"<p>Hello {company} team,</p><p>We help businesses scope and deliver reliable web platforms and workflow automation. I noticed a potentially relevant opportunity to improve your digital operations; if useful, I can share a short, no-obligation scope outline.</p>"
+      f"<p>Where applicable, this targeted B2B outreach is assessed under a documented legitimate-interest basis: {lia_basis}. This is not a claim that consent is implied.</p>"
+      f"<p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p><a href=\"{unsubscribe}\">Unsubscribe</a></p>")
     if pitch_variant=="custom_web_platform_mvp":
         subject=f"A high-converting booking platform idea for {company}"
         text=(f"Hello {company} team,\n\nYour business could benefit from a high-converting web platform that improves Google search visibility, ranks for relevant local services, and lets customers book automatically without manual back-and-forth. Ummehiba can scope a Custom Web Platform MVP in the $1,000–$1,500 range, including conversion-focused pages, Google-ready technical foundations, and automated booking workflows.\n\n"
