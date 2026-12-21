@@ -88,7 +88,8 @@ def _counts_from_output(output: str) -> dict:
             "staged": int(discovery.get("staged", 0) or 0),
             "cold_sent": int(dispatch.get("cold_sent", 0) or 0),
             "replies_sent": int(dispatch.get("replies_sent", 0) or 0),
-            "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")\n                        or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
+            "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")
+                        or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }
     return {"discovered": 0, "rejected": 0, "staged": 0,
             "cold_sent": 0, "replies_sent": 0, "partial": True}
