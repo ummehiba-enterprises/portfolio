@@ -1,0 +1,39 @@
+name: Outbound Sales Cron
+on:
+  schedule:
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: outbound-sales-cron
+  cancel-in-progress: false
+jobs:
+  outbound-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ENABLE_AUTONOMOUS_OUTREACH: ${{ vars.ENABLE_AUTONOMOUS_OUTREACH || 'false' }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      OUTBOUND_DISPATCHER_READY: ${{ vars.OUTBOUND_DISPATCHER_READY || 'false' }}
+      MAX_NEW_EMAILS_PER_RUN: '2'
+      MAX_EMAILS_24H: '24'
+      MIN_DISPATCH_INTERVAL_SECONDS: '120'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate outbound interlocks
+        run: |
+          python -m compileall -q core
+          python -m pytest -q tests/test_suppression_and_cron.py
+          python -m core.outbound_scheduler
+      - name: Record schedule outcome
+        if: always()
+        run: |
+          echo "scheduled_at=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Schedule: every 2 hours (12 invocations/day)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Limits: max 2/run, max 24/rolling 24h, >=120s between dispatches." >> "$GITHUB_STEP_SUMMARY"
+          echo "This workflow is fail-closed; it does not send until a verified dispatcher and durable provider event ledger exist." >> "$GITHUB_STEP_SUMMARY"
