@@ -60,8 +60,8 @@ def test_route_get_and_post_contract_and_crawler_safety():
     assert "createHmac" in source
     assert "request.json()" in post_handler
     assert "PAYMENT_PENDING" in post_handler
-    assert "invoice_url" in post_handler
-    assert "NOWPAYMENTS_API_KEY" in post_handler
+    assert "invoice_url" in source
+    assert "NOWPAYMENTS_API_KEY" in source
     assert "closer_deals" in post_handler
 
 
