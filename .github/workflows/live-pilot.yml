@@ -1,0 +1,44 @@
+name: Manual Stage 4 Live Pilot
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Pilot mode
+        required: true
+        type: choice
+        options:
+          - dry-run
+          - live-discord
+        default: dry-run
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ENABLE_AUTONOMOUS_OUTREACH: "false"
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      DEAL_APPROVAL_HMAC_SECRET: ${{ secrets.DEAL_APPROVAL_HMAC_SECRET }}
+      DISCORD_BOSS_WEBHOOK_URL: ${{ secrets.DISCORD_BOSS_WEBHOOK_URL }}
+      DISCORD_DEAL_WEBHOOK_URL: ${{ secrets.DISCORD_DEAL_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Execute selected pilot mode
+        id: pilot
+        shell: bash
+        run: |
+          set -o pipefail
+          python scripts/run_live_pilot.py "--${{ inputs.mode }}" 2>&1 | tee pilot-execution.log
+      - name: Upload execution log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage4-pilot-${{ github.run_id }}
+          path: pilot-execution.log
+          if-no-files-found: warn
+          retention-days: 7
