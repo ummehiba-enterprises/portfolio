@@ -57,11 +57,13 @@ jobs:
         run: |
           python -m compileall -q core
           python -m pytest -q tests/test_suppression_and_cron.py tests/test_outbound_dispatcher.py tests/test_closer_engine.py tests/test_queue_consumer_and_dispatch.py tests/test_runtime_secrets_validator.py
-          python scripts/run_sales_engine.py
+      - name: Execute live sales engine
+        if: github.event_name != 'pull_request'
+        run: python scripts/run_sales_engine.py
       - name: Record schedule outcome
         if: always()
         run: |
           echo "scheduled_at=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
           echo "Schedule: every 2 hours (12 invocations/day)." >> "$GITHUB_STEP_SUMMARY"
           echo "Limits: max 2/run, max 24/rolling 24h, >=120s between dispatches." >> "$GITHUB_STEP_SUMMARY"
-          echo "Dispatch is fail-closed unless outreach and dispatcher readiness variables are explicitly enabled." >> "$GITHUB_STEP_SUMMARY"
+          echo "Live dispatch is skipped for pull_request events; otherwise fail-closed unless outreach and dispatcher readiness variables are explicitly enabled."
