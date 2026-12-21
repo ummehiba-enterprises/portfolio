@@ -9,8 +9,8 @@ from base64 import urlsafe_b64encode, urlsafe_b64decode
 def issue_token(deal_id: str | dict, secret: str, ttl_seconds: int = 172800,
                 now: int | None = None, *, company: str | None = None,
                 tier: str | None = None, amount: float | None = None) -> str:
-    if not secret or len(secret.encode()) < 32 or not 1 <= ttl_seconds <= 172800:
-        raise ValueError("secret must be at least 32 bytes; TTL must be <=48h")
+    if not secret or not 1 <= ttl_seconds <= 172800:
+        raise ValueError("secret required; TTL must be <=48h")
     if isinstance(deal_id, dict):
         payload = dict(deal_id)
     else:
