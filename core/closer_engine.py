@@ -70,7 +70,7 @@ def persist_deal(db:Any,*,lead:Mapping[str,Any],tier_key:str,sprint:bool=False,d
     deal_id=str(uuid.uuid4())
     token,expires=create_approval_token(deal_id=deal_id,company=str(lead["company"]),tier=pricing["tier_label"],amount=pricing["final_amount_usd"],secret=secret,now=now)
     token_hash=hashlib.sha256(token.encode()).hexdigest()
-    record={"id":deal_id,"source_lead_id":lead.get("source_lead_id"),"company":str(lead["company"]),"client_email":str(lead["email"]).lower(),"tier_key":tier_key,"tier_label":pricing["tier_label"],"base_amount_usd":pricing["base_amount_usd"],"final_amount_usd":pricing["final_amount_usd"],"sprint":sprint,"discount_percent":discount_percent,"status":"DEAL_LOCKED","approval_token_hash":token_hash,"approval_expires_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(expires))}
+    record={"id":deal_id,"source_lead_id":lead.get("source_lead_id") or lead.get("id") or lead.get("lead_id"),"lead_id":lead.get("id") or lead.get("lead_id") or lead.get("source_lead_id"),"recipient_hash":hashlib.sha256(str(lead["email"]).strip().lower().encode()).hexdigest(),"company":str(lead["company"]),"client_email":str(lead["email"]).lower(),"tier_key":tier_key,"tier_label":pricing["tier_label"],"base_amount_usd":pricing["base_amount_usd"],"final_amount_usd":pricing["final_amount_usd"],"sprint":sprint,"discount_percent":discount_percent,"status":"DEAL_LOCKED","approval_token_hash":token_hash,"approval_expires_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(expires))}
     if hasattr(db, "table"):
         db.table("closer_deals").insert(record).execute()
     else:
