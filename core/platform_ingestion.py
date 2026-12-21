@@ -60,7 +60,8 @@ def classify_scope(title: str, description: str, budget: int | None) -> dict[str
                 "recommended_quote_usd": MINIMUM_QUOTE_USD, "status": "SUB_FLOOR_REQUIRES_CALIBRATION"}
     if any(k in text for k in ("multi-agent", "multi agent", "agent orchestration", "orchestration platform")):
         key = "multi_agent_orchestration"
-    elif "custom" in text and "enterprise" in text:\n        key = "custom_enterprise_solution"\n    elif any(k in text for k in ("enterprise", "workflow automation", "erp integration", "business process automation")):
+    elif "custom" in text and "enterprise" in text:
+        key = "custom_enterprise_solution"
         key = "enterprise_workflow_automation"
     elif any(k in text for k in ("ai agent", "autonomous agent", "llm agent", "agentic")):
         key = "autonomous_ai_agent"
