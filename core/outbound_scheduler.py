@@ -1,81 +1,53 @@
-"""Scheduled outbound guard.
-
-This deliberately does not send mail: the repository currently has no verified
-provider transport or delivery-event ledger. It validates quotas and suppression
-state, then exits safely until a real dispatcher is integrated.
-"""
+"""Scheduled autonomous discovery and outbound dispatcher; fail-closed by default."""
 from __future__ import annotations
-
-import hashlib
 import os
-from datetime import datetime, timezone
-from typing import Any, Mapping
+from datetime import datetime,timezone
+from typing import Any,Mapping
+MAX_PER_RUN=2
+MAX_PER_24H=24
+MIN_GAP_SECONDS=120
 
-MAX_PER_RUN = 2
-MAX_PER_24H = 24
-MIN_GAP_SECONDS = 120
+def canonical_email(value:str)->str: return value.strip().lower()
 
-
-def canonical_email(value: str) -> str:
-    return value.strip().lower()
-
-
-def eligible_to_dispatch(
-    email: str,
-    *,
-    suppression_rows: list[Mapping[str, Any]],
-    recent_dispatches: list[Mapping[str, Any]],
-    rate_limit_rows: list[Mapping[str, Any]],
-    now: datetime | None = None,
-    run_dispatch_count: int = 0,
-) -> tuple[bool, str]:
-    address = canonical_email(email)
-    if not address or "@" not in address:
-        return False, "invalid_email"
-    digest = hashlib.sha256(address.encode()).hexdigest()
-    if any(canonical_email(str(row.get("canonical_email", ""))) == address or row.get("email_hash") == digest for row in suppression_rows):
-        return False, "suppressed"
-    if rate_limit_rows:
-        return False, "public_contact_rate_limited"
-    if run_dispatch_count >= MAX_PER_RUN:
-        return False, "per_run_cap"
-    if run_dispatch_count < 0:
-        return False, "invalid_run_dispatch_count"
-    current = now or datetime.now(timezone.utc)
-    sent = []
+def eligible_to_dispatch(email:str,*,suppression_rows:list[Mapping[str,Any]],recent_dispatches:list[Mapping[str,Any]],rate_limit_rows:list[Mapping[str,Any]],now:datetime|None=None,run_dispatch_count:int=0)->tuple[bool,str]:
+    import hashlib
+    from datetime import timedelta
+    address=canonical_email(email)
+    if not address or "@" not in address:return False,"invalid_email"
+    digest=hashlib.sha256(address.encode()).hexdigest()
+    if any(canonical_email(str(r.get("canonical_email","")))==address or r.get("email_hash")==digest for r in suppression_rows):return False,"suppressed"
+    if rate_limit_rows:return False,"public_contact_rate_limited"
+    if run_dispatch_count>=MAX_PER_RUN:return False,"per_run_cap"
+    if run_dispatch_count<0:return False,"invalid_run_dispatch_count"
+    current=now or datetime.now(timezone.utc); sent=[]
     for row in recent_dispatches:
-        raw = row.get("sent_at")
-        try:
-            stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-        except (TypeError, ValueError):
-            return False, "invalid_dispatch_ledger_timestamp"
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
-        if (current - stamp).total_seconds() < 86400:
-            sent.append(stamp)
-    if len(sent) >= MAX_PER_24H:
-        return False, "rolling_24h_cap"
-    if len(sent) and (current - max(sent)).total_seconds() < MIN_GAP_SECONDS:
-        return False, "minimum_inter_email_gap"
-    return True, "eligible"
+        try: stamp=datetime.fromisoformat(str(row.get("sent_at")).replace("Z","+00:00"))
+        except (TypeError,ValueError):return False,"invalid_dispatch_ledger_timestamp"
+        if stamp.tzinfo is None:stamp=stamp.replace(tzinfo=timezone.utc)
+        if (current-stamp).total_seconds()<86400:sent.append(stamp)
+    if len(sent)>=MAX_PER_24H:return False,"rolling_24h_cap"
+    if sent and (current-max(sent)).total_seconds()<MIN_GAP_SECONDS:return False,"minimum_inter_email_gap"
+    return True,"eligible"
 
-
-def main() -> int:
-    from core.outbound_dispatcher import SupabaseREST, load_candidates, dispatch_batch, DispatchError
-    if os.getenv("ENABLE_AUTONOMOUS_OUTREACH", "false").lower() != "true":
-        print("SAFE_SKIP: ENABLE_AUTONOMOUS_OUTREACH is false; no outbound mail attempted.")
-        return 0
+def main()->int:
+    if os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true":
+        print("SAFE_SKIP: ENABLE_AUTONOMOUS_OUTREACH is false; no discovery or outbound mail attempted.");return 0
     try:
-        db = SupabaseREST(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
-        leads = load_candidates(db)
-        result = dispatch_batch(leads, db=db)
+        from core.outbound_dispatcher import SupabaseREST,load_candidates,dispatch_batch
+        from core.hunter_discovery import HunterDiscoveryEngine
+        db=SupabaseREST(os.getenv("SUPABASE_URL",""),os.getenv("SUPABASE_SERVICE_ROLE_KEY",""))
+        leads=load_candidates(db)
+        discovery={"reason":"QUEUE_SUFFICIENT","staged":0}
+        if len(leads)<4:
+            discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=max(0,4-len(leads)))
+            leads=load_candidates(db)
+        result=dispatch_batch(leads[:MAX_PER_RUN],db=db)
         import json
-        print(json.dumps(result, sort_keys=True))
+        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads)},sort_keys=True))
         return 0
-    except DispatchError as exc:
-        print(f"SAFE_ABORT: {exc}")
+    except Exception as exc:
+        # Do not leak provider credentials or raw response bodies into Actions logs.
+        print("SAFE_ABORT: "+type(exc).__name__)
         return 1
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__=="__main__":raise SystemExit(main())
