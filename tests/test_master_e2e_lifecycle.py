@@ -92,14 +92,15 @@ def test_master_twelve_stage_simulated_lifecycle():
     repo=FakeDealRepo()
     assert repo.deal["status"]=="PAYMENT_REVIEW"
     trace.append("DEAL_LOCK_PAYMENT_REVIEW")
-    # 9 RED alert + 48h HMAC approval link. Discord dispatch stays dry-run.
+    # 9 Deal Lock is a normal-priority alert. Payment alert is separate and signed-IPN gated.
     secret="test-only-hmac-secret-not-production"
     token=issue_token("deal-1",secret,ttl_seconds=172800,now=1000)
     url=f"https://example.invalid/api/approve-deal?token={token}"
     alert=build_message(ROOM_APPROVAL,{"quote_usd":5000,"approval_token":token,"approval_url":url})
-    assert alert["content"]=="@everyone" and "48 hours" in alert["embeds"][0]["fields"][-1]["value"]
+    assert alert["content"]=="" and "allowed_mentions" not in alert
+    assert "Deal locked" in alert["embeds"][0]["title"]
     assert dispatch(ROOM_APPROVAL,{"quote_usd":5000,"approval_token":token,"approval_url":url}).sent is False
-    trace.append("DISCORD_RED_DRY_RUN")
+    trace.append("DISCORD_DEAL_LOCK_DRY_RUN")
     # 10 GET preview is read-only; POST approval changes state once.
     get=handle_approval("GET",token,secret=secret,repository=repo,now=1001)
     assert get.status_code==200 and repo.deal["status"]=="PAYMENT_REVIEW"

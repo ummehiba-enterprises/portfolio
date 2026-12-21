@@ -82,11 +82,64 @@ def build_message(room: str, event: Mapping[str, Any]) -> dict:
         return {"content": "", "embeds": [{"title": kind, "fields": fields}]}
     if room == ROOM_APPROVAL:
         quote = float(event.get("quote_usd", 0))
-        token = _safe(event.get("approval_token", ""), 2048)
-        if quote < MIN_QUOTE_USD or not token:
-            raise ValueError("approval requires a quote >= $1,000 and an HMAC token")
-        return {"content": "@everyone", "allowed_mentions": {"parse": ["everyone"]}, "embeds": [{"title": "RED — Payment approval required", "fields": [{"name": "Lead", "value": _safe(event.get("lead", "Not provided"))}, {"name": "Scope", "value": _safe(event.get("scope", "Not provided"))}, {"name": "Final quote", "value": f"${quote:,.2f}"}, {"name": "Approval", "value": _safe(event.get("approval_url", f"/api/approve-deal?token={token}"), 2048)}, {"name": "Expiry", "value": "48 hours"}]}]}
+        if quote < MIN_QUOTE_USD:
+            raise ValueError("deal lock requires a quote >= $1,000")
+        # Deal lock is an ordinary operational alert, never a payment confirmation.
+        return {"content": "", "embeds": [{"title": "Deal locked — payment pending", "color": 3447003, "fields": [{"name": "Lead", "value": _safe(event.get("lead", "Not provided"))}, {"name": "Scope", "value": _safe(event.get("scope", "Not provided"))}, {"name": "Agreed quote", "value": f"${quote:,.2f}"}, {"name": "Status", "value": "Awaiting verified payment"}]}]}
     raise ValueError("unknown Discord room")
+
+
+def build_verified_payment_message(
+    raw_ipn_body: bytes,
+    signature: str,
+    ipn_secret: str,
+    database_payment: Mapping[str, Any],
+) -> dict:
+    """Create the only @everyone alert: valid NOWPayments IPN + matching settled DB row."""
+    import hashlib
+    import hmac
+    import json
+
+    if not ipn_secret or len(ipn_secret.encode("utf-8")) < 24:
+        raise ValueError("NOWPayments IPN secret is not configured securely")
+    try:
+        payload = json.loads(raw_ipn_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid NOWPayments IPN payload") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("invalid NOWPayments IPN payload")
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    expected = hmac.new(ipn_secret.encode("utf-8"), canonical, hashlib.sha512).hexdigest()
+    if not signature or not hmac.compare_digest(expected, signature.lower()):
+        raise ValueError("NOWPayments IPN signature verification failed")
+    txid = str(payload.get("payment_id") or payload.get("order_id") or "").strip()
+    status = str(payload.get("payment_status") or "").lower()
+    if not txid or status not in {"finished", "confirmed"}:
+        raise ValueError("payment is not in a settled NOWPayments state")
+    db_txid = str(database_payment.get("provider_payment_id") or database_payment.get("payment_id") or "").strip()
+    db_status = str(database_payment.get("status") or "").upper()
+    if db_status != "PAID_CONFIRMED" or not db_txid or not hmac.compare_digest(txid, db_txid):
+        raise ValueError("matching PAID_CONFIRMED database record is required")
+    amount = database_payment.get("amount_usd")
+    try:
+        amount_value = float(amount)
+    except (TypeError, ValueError):
+        raise ValueError("confirmed database payment amount is missing")
+    if amount_value <= 0:
+        raise ValueError("confirmed database payment amount is invalid")
+    return {
+        "content": "@everyone",
+        "allowed_mentions": {"parse": ["everyone"]},
+        "embeds": [{
+            "title": "RED — VERIFIED PAYMENT CONFIRMED",
+            "color": 15158332,
+            "fields": [
+                {"name": "Payment / TxID", "value": _safe(txid, 180)},
+                {"name": "Confirmed amount (USD)", "value": f"${amount_value:,.2f}"},
+                {"name": "Database status", "value": "PAID_CONFIRMED"},
+            ],
+        }],
+    }
 
 def dispatch(room: str, event: Mapping[str, Any], *, transport: Callable[[dict], Any] | None = None, send_live: bool = False) -> DispatchResult:
     """Dry-run by default. Live dispatch requires explicit send_live and injected transport."""
