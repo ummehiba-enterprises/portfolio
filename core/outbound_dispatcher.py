@@ -6,7 +6,7 @@ from email.message import EmailMessage
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen\nfrom core.compliance_matrix import evaluate_compliance
 
 MAX_PER_RUN=2
 MAX_PER_24H=24
@@ -89,7 +89,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent>=MAX_PER_RUN: skipped+=1; continue
         email=canonical_email(str(candidate.get("email","")))
         if not email or len(email)>254 or email.count("@")!=1: skipped+=1; errors.append("INVALID_EMAIL"); continue
-        if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue
+        if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue\n        if not candidate.get("mx_verified") or not candidate.get("outbound_approved"): skipped+=1; errors.append("CONTACT_NOT_VERIFIED_OR_APPROVED"); continue\n        compliance_lead=dict(candidate.get("compliance") or {})\n        compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})\n        compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))\n        if not compliant: skipped+=1; errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
         digest=email_hash(email)
         suppressed=db.request("suppression_list",query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
         if suppressed: skipped+=1; errors.append("SUPPRESSED"); continue
@@ -106,7 +106,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
         except DispatchError as exc: skipped+=1; errors.append("CLAIM_FAILED"); continue
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
-        headers={"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
+        headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
         try:
             sender=mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
             message_id=sender(candidate,headers,env)
@@ -124,8 +124,8 @@ def load_candidates(db:SupabaseREST)->list[dict]:
     result=[]
     for row in rows:
         hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
-        if not email or not hints.get("outbound_approved") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
-        result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":email,"tier_label":row.get("tier_label"),"subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],"client_country":row.get("client_country")})
+        if not email or not hints.get("outbound_approved") or not hints.get("mx_verified") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
+        result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":email,"tier_label":row.get("tier_label"),"subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],"client_country":row.get("client_country"),"mx_verified":bool(hints.get("mx_verified")),"outbound_approved":bool(hints.get("outbound_approved")),"compliance":hints.get("compliance") or {"client_country":row.get("client_country"),"business_relevance_score":hints.get("business_relevance_score"),"lia_basis":hints.get("lia_basis"),"public_business_context":hints.get("public_business_context"),"subject_is_truthful":hints.get("subject_is_truthful")}})
     return result
 
 def main()->int:
