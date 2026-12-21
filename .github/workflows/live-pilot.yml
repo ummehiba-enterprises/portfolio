@@ -31,6 +31,8 @@ jobs:
       - name: Execute selected pilot mode
         id: pilot
         shell: bash
+        env:
+          PYTHONPATH: .
         run: |
           set -o pipefail
           python scripts/run_live_pilot.py "--${{ inputs.mode }}" 2>&1 | tee pilot-execution.log
