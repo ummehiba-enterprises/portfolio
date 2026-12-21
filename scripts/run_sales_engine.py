@@ -1,11 +1,161 @@
-"""Scheduled sales runner: Closer response queue first, then qualified cold leads."""
-from pathlib import Path
-import sys
+"""Scheduled sales runner with durable end-of-run telemetry and signal guards."""
+from __future__ import annotations
 
-# Executing a file under scripts/ places that directory, not the repo root, on sys.path.
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+import uuid
+from urllib.request import Request, urlopen
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.outbound_scheduler import main
+from core.outbound_dispatcher import SupabaseREST
+
+
+class EngineInterrupted(BaseException):
+    """Raised by a signal handler so Python unwinds through the telemetry finally block."""
+
+
+def _discord_telemetry(payload: dict, env: dict) -> bool:
+    webhook = env.get("DISCORD_BOSS_WEBHOOK_URL") or env.get("DISCORD_BOSS_WEBHOOK")
+    if not webhook:
+        return False
+    body = {"content": "UMMEHIBA SALES RUN TELEMETRY\n```json\n" +
+            json.dumps(payload, sort_keys=True, default=str)[:1600] + "\n```"}
+    request = Request(webhook, data=json.dumps(body).encode(),
+                      headers={"Content-Type": "application/json",
+                               "User-Agent": "Ummehiba-Sales-Telemetry/1.0"},
+                      method="POST")
+    try:
+        with urlopen(request, timeout=5) as response:
+            return 200 <= response.status < 300
+    except Exception:
+        return False
+
+
+def _persist_telemetry(db, payload: dict) -> bool:
+    """Write both legacy counters and exact telemetry fields to the durable run row."""
+    row = {
+        "run_id": payload["run_id"],
+        "discovered_count": payload["discovered"],
+        "verified_ready_count": payload["staged"],
+        "held_count": payload["rejected"],
+        "mx_verified_count": payload["staged"],
+        "emails_sent_count": payload["cold_sent"] + payload["replies_sent"],
+        "bounces_count": 0,
+        "discovered": payload["discovered"],
+        "rejected": payload["rejected"],
+        "staged": payload["staged"],
+        "cold_sent": payload["cold_sent"],
+        "replies_sent": payload["replies_sent"],
+        "status": payload["status"],
+        "telemetry_payload": payload,
+    }
+    try:
+        db.request("sales_engine_runs", method="POST", body=row,
+                   prefer="resolution=merge-duplicates,return=representation")
+        return True
+    except Exception:
+        # One bounded retry covers transient REST transport failures.
+        try:
+            time.sleep(0.25)
+            db.request("sales_engine_runs", method="POST", body=row,
+                       prefer="resolution=merge-duplicates,return=representation")
+            return True
+        except Exception:
+            return False
+
+
+def _counts_from_output(output: str) -> dict:
+    for line in reversed(output.splitlines()):
+        try:
+            data = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        discovery = data.get("discovery") or {}
+        dispatch = data.get("dispatch") or data
+        return {
+            "discovered": int(discovery.get("discovered", 0) or 0),
+            "rejected": int(discovery.get("rejected", 0) or 0),
+            "staged": int(discovery.get("staged", 0) or 0),
+            "cold_sent": int(dispatch.get("cold_sent", 0) or 0),
+            "replies_sent": int(dispatch.get("replies_sent", 0) or 0),
+            "partial": discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT"),
+        }
+    return {"discovered": 0, "rejected": 0, "staged": 0,
+            "cold_sent": 0, "replies_sent": 0, "partial": True}
+
+
+def run() -> int:
+    env = os.environ
+    run_id = str(env.get("GITHUB_RUN_ID") or uuid.uuid4())
+    started = datetime.now(timezone.utc)
+    started_mono = time.monotonic()
+    db = None
+    status = "FAILED"
+    exit_code = 1
+    captured = StringIO()
+    counts = {"discovered": 0, "rejected": 0, "staged": 0,
+              "cold_sent": 0, "replies_sent": 0}
+    previous_handlers = {}
+
+    def on_signal(signum, _frame):
+        nonlocal status
+        status = "TIMEOUT" if signum == getattr(signal, "SIGTERM", -1) else "FAILED"
+        raise EngineInterrupted(f"received signal {signum}")
+
+    for sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None)):
+        if sig is not None:
+            try:
+                previous_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, on_signal)
+            except (ValueError, OSError):
+                pass
+
+    try:
+        db = SupabaseREST(env.get("SUPABASE_URL", ""),
+                          env.get("SUPABASE_SERVICE_ROLE_KEY", ""))
+        from core.outbound_scheduler import main as scheduler_main
+        with redirect_stdout(captured):
+            exit_code = int(scheduler_main() or 0)
+        counts.update(_counts_from_output(captured.getvalue()))
+        status = "FAILED" if exit_code else ("PARTIAL" if counts["partial"] else "SUCCESS")
+    except EngineInterrupted:
+        exit_code = 124 if status == "TIMEOUT" else 130
+    except BaseException as exc:
+        # Never log exception text: it may contain provider response data.
+        print("SALES_ENGINE_ABORT: " + type(exc).__name__, file=sys.stderr)
+        status = "FAILED"
+        exit_code = 1
+    finally:
+        payload = {
+            "run_id": run_id,
+            "started_at": started.isoformat(),
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "duration_ms": int((time.monotonic() - started_mono) * 1000),
+            **counts,
+            "status": status,
+        }
+        persisted = _persist_telemetry(db, payload) if db is not None else False
+        payload["telemetry_persisted"] = persisted
+        discord_sent = _discord_telemetry(payload, env)
+        payload["discord_telemetry_sent"] = discord_sent
+        print(json.dumps(payload, sort_keys=True))
+        for sig, handler in previous_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
+    return exit_code
+
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run())
