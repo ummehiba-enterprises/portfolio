@@ -1,5 +1,7 @@
 name: Outbound Sales Cron
 on:
+  push:
+    branches: [main, "feat/**"]
   schedule:
     - cron: '0 */2 * * *'
   workflow_dispatch:
