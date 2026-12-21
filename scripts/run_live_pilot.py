@@ -63,12 +63,13 @@ class SupabaseProbe:
         for secret in (self.key, urllib.parse.quote(self.key, safe="")):
             if secret:
                 safe = safe.replace(secret, "[REDACTED]")
-        safe = __import__("re").sub(
-            r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,\\\"]+",
+        import re
+        safe = re.sub(
+            r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,]+",
             r"\\1[REDACTED]", safe,
         )
-        safe = __import__("re").sub(
-            r'(?i)(apikey\\s*["\\']?\\s*[:=]\\s*["\\']?)[^"\\'\\s,}]+',
+        safe = re.sub(
+            r"""(?i)(apikey\\s*["']?\\s*[:=]\\s*["']?)[^"'\\s,}]+""",
             r"\\1[REDACTED]", safe,
         )
         return safe[:2000]
