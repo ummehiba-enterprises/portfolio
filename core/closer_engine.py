@@ -11,12 +11,12 @@ TIER_LABELS={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platf
 
 def classify_intent(message:str)->str:
     text=message.lower()
-    if re.search(r"\\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\\b",text): return "OPT_OUT"
+    if re.search(r"\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\b",text): return "OPT_OUT"
     payment_phrases=("send invoice","how do i pay","payment method","bank details","crypto","usdt","payment link","ready to pay","where to transfer","invoice please","let's start and pay")
     if any(phrase in text for phrase in payment_phrases): return "PAYMENT_INTENT"
-    if re.search(r"\\b(price|pricing|budget|discount|cheaper|cost|quote|afford)\\b",text): return "PRICING_NEGOTIATION"
-    if re.search(r"\\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\\b",text): return "TECHNICAL_OBJECTION"
-    if re.search(r"\\b(interested|let's talk|lets talk|book|meeting|proceed|sounds good|yes)\\b",text): return "INTERESTED"
+    if re.search(r"\b(price|pricing|budget|discount|cheaper|cost|quote|afford)\b",text): return "PRICING_NEGOTIATION"
+    if re.search(r"\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\b",text): return "TECHNICAL_OBJECTION"
+    if re.search(r"\b(interested|let's talk|lets talk|book|meeting|proceed|sounds good|yes)\b",text): return "INTERESTED"
     return "TECHNICAL_OBJECTION"
 
 def classify_reply_intent(reply_text:str)->str:
