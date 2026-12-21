@@ -6,7 +6,8 @@ from email.message import EmailMessage
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen\nfrom core.compliance_matrix import evaluate_compliance
+from urllib.request import Request, urlopen
+from core.compliance_matrix import evaluate_compliance
 
 MAX_PER_RUN=2
 MAX_PER_24H=24
@@ -89,7 +90,12 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent>=MAX_PER_RUN: skipped+=1; continue
         email=canonical_email(str(candidate.get("email","")))
         if not email or len(email)>254 or email.count("@")!=1: skipped+=1; errors.append("INVALID_EMAIL"); continue
-        if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue\n        if not candidate.get("mx_verified") or not candidate.get("outbound_approved"): skipped+=1; errors.append("CONTACT_NOT_VERIFIED_OR_APPROVED"); continue\n        compliance_lead=dict(candidate.get("compliance") or {})\n        compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})\n        compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))\n        if not compliant: skipped+=1; errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
+        if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue
+        if not candidate.get("mx_verified") or not candidate.get("outbound_approved"): skipped+=1; errors.append("CONTACT_NOT_VERIFIED_OR_APPROVED"); continue
+        compliance_lead=dict(candidate.get("compliance") or {})
+        compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
+        compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
+        if not compliant: skipped+=1; errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
         digest=email_hash(email)
         suppressed=db.request("suppression_list",query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
         if suppressed: skipped+=1; errors.append("SUPPRESSED"); continue
