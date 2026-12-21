@@ -35,13 +35,13 @@ def test_reply_events_and_proposal_floor():
     with pytest.raises(ValueError):
         build_message(ROOM_RESEARCH, {"type":"OUTBOUND_PROPOSAL","quote_usd":999})
 
-def test_red_approval_mentions_and_hmac_link():
+def test_deal_lock_is_normal_priority_and_hmac_token_still_verifies():
     token=issue_token("deal-1","test-secret",now=100)
     assert verify_token(token,"test-secret",now=101) == "deal-1"
     msg=build_message(ROOM_APPROVAL, {"quote_usd":1200,"approval_token":token,"lead":"Lead","scope":"MVP"})
-    assert msg["content"] == "@everyone"
-    assert msg["allowed_mentions"]["parse"] == ["everyone"]
-    assert "48 hours" in str(msg)
+    assert msg["content"] == ""
+    assert "allowed_mentions" not in msg
+    assert "Deal locked" in msg["embeds"][0]["title"]
 
 def test_expired_and_tampered_tokens_rejected():
     token=issue_token("deal-1","test-secret",ttl_seconds=10,now=100)
