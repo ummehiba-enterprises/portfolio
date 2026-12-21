@@ -90,6 +90,7 @@ def test_audit_requires_complete_dispatcher_queue_columns(tmp_path):
 def test_repository_migration_chain_discovers_nine_migrations():
     migration_dir = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
     result = audit(migration_dir)
-    assert result["migration_count"] == 9
-    assert len(result["migrations_found"]) == 9
+    assert result["migration_count"] == 10
+    assert len(result["migrations_found"]) == 10
+    assert any(name.endswith("202612210010_closer_payment_intent.sql") for name in result["migrations_found"])
     assert result["ok"], result["errors"]
