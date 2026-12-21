@@ -65,7 +65,8 @@ def test_tampered_hmac_signature_is_rejected_with_403_contract():
     tampered = body + "." + ("A" if signature[0] != "A" else "B") + signature[1:]
     assert verify_approval_token(tampered, SECRET, now=1001) is None
     source = Path("app/api/approve-deal/route.ts").read_text()
-    assert '{ status: 403 }' in source
+    assert 'Tampered or Expired Token' in source
+    assert ', 403)' in source
     assert "Tampered or Expired Token" in source
 
 
