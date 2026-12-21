@@ -1,0 +1,170 @@
+"""Deterministic jurisdiction compliance gates for outbound lead review.
+
+This module is an operational screening aid, not legal advice. Jurisdiction rules
+and restricted-region lists must be reviewed by qualified counsel before use.
+"""
+from __future__ import annotations
+
+import os
+import re
+from typing import Any, Mapping
+
+SENDER_EMAIL = "ummehiba290@gmail.com"
+SENDER_DOMAIN = "contact@ummehiba.agency"
+
+EU_COUNTRIES = {
+    "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE",
+    "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT",
+    "RO", "SK", "SI", "ES", "SE",
+}
+COUNTRY_ALIASES = {
+    "UNITED STATES": "US", "UNITED STATES OF AMERICA": "US", "USA": "US",
+    "UNITED KINGDOM": "UK", "GREAT BRITAIN": "UK", "ENGLAND": "UK",
+    "SCOTLAND": "UK", "WALES": "UK", "NORTHERN IRELAND": "UK",
+    "CANADA": "CA", "AUSTRALIA": "AU", "GERMANY": "DE",
+}
+# Operational default blocklist; maintain against current official sanctions lists.
+DEFAULT_RESTRICTED = {
+    "CU", "IR", "KP", "SY", "RU", "BY",
+    "CUBA", "IRAN", "NORTH KOREA", "DEMOCRATIC PEOPLE'S REPUBLIC OF KOREA",
+    "SYRIA", "RUSSIA", "BELARUS", "CRIMEA", "DONETSK", "LUHANSK",
+}
+
+def _country(value: Any) -> str:
+    text = str(value or "").strip().upper()
+    return COUNTRY_ALIASES.get(text, text)
+
+def _domain(lead: Mapping[str, Any]) -> str:
+    candidates = [lead.get("domain"), lead.get("website"), lead.get("url"), lead.get("email")]
+    for raw in candidates:
+        value = str(raw or "").strip().lower()
+        if not value:
+            continue
+        if "@" in value and "://" not in value:
+            value = value.rsplit("@", 1)[-1]
+        value = re.sub(r"^https?://", "", value).split("/", 1)[0].split(":", 1)[0]
+        value = value.lstrip(".")
+        if value:
+            return value
+    return ""
+
+def detect_jurisdiction(lead: Mapping[str, Any]) -> str:
+    domain = _domain(lead)
+    country = _country(lead.get("client_country") or lead.get("country"))
+    geo = lead.get("geographic_metadata") or lead.get("geo") or {}
+    if isinstance(geo, Mapping):
+        country = _country(geo.get("country_code") or geo.get("country") or country)
+    if domain.endswith(".co.uk") or domain.endswith(".uk"):
+        return "UK"
+    if domain.endswith(".de"):
+        return "EU"
+    if domain.endswith(".ca"):
+        return "CA"
+    if domain.endswith(".au"):
+        return "AU"
+    if country in {"US", "UK", "CA", "AU"}:
+        return country
+    if country in EU_COUNTRIES:
+        return "EU"
+    return "GLOBAL"
+
+def _private_mailbox(email: str) -> bool:
+    domain = email.rsplit("@", 1)[-1].lower() if "@" in email else ""
+    return domain in {
+        "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk",
+        "outlook.com", "hotmail.com", "live.com", "icloud.com", "proton.me",
+        "protonmail.com", "aol.com",
+    }
+
+def evaluate_compliance(
+    lead_dict: Mapping[str, Any],
+    *,
+    postal_address: str | None = None,
+    restricted_regions: set[str] | None = None,
+) -> tuple[bool, str, dict[str, str], str]:
+    """Return (compliant, jurisdiction, required_headers, rejection_reason)."""
+    lead = dict(lead_dict or {})
+    country_hint = _country(lead.get("client_country") or lead.get("country"))
+    geo = lead.get("geographic_metadata") or lead.get("geo") or {}
+    geo_country = _country(geo.get("country_code") or geo.get("country")) if isinstance(geo, Mapping) else ""
+    domain = _domain(lead)
+    restricted = {_country(item) for item in (restricted_regions or DEFAULT_RESTRICTED)}
+    region_values = {country_hint, geo_country, _country(lead.get("region"))}
+    if region_values & restricted or any(x in str(lead.get("region", "")).upper() for x in {"CRIMEA", "DONETSK", "LUHANSK"}):
+        return False, "RESTRICTED", {}, "SUPPRESS_COMPLIANCE_BLOCKED"
+
+    jurisdiction = detect_jurisdiction(lead)
+    if lead.get("right_to_be_forgotten") or lead.get("do_not_contact") or lead.get("suppressed"):
+        return False, jurisdiction, {}, "SUPPRESS_COMPLIANCE_BLOCKED: privacy or suppression request"
+
+    headers: dict[str, str] = {
+        "From": f"{SENDER_EMAIL} ({SENDER_DOMAIN})",
+        "List-Unsubscribe": "<mailto:unsubscribe@ummehiba.agency>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    }
+    if jurisdiction == "US":
+        address = (postal_address or os.getenv("BUSINESS_POSTAL_ADDRESS", "")).strip()
+        if not address:
+            return False, jurisdiction, headers, "BUSINESS_POSTAL_ADDRESS is required for US commercial email"
+        headers["Business-Postal-Address"] = address
+        subject = str(lead.get("subject", "")).strip().lower()
+        if not subject or any(term in subject for term in ("re:", "fwd:", "urgent action", "account suspended", "invoice overdue")) and not lead.get("subject_is_truthful", False):
+            return False, jurisdiction, headers, "Subject line is missing or potentially deceptive"
+        if not lead.get("unsubscribe_functional", True):
+            return False, jurisdiction, headers, "Functional unsubscribe mechanism is required"
+        return True, jurisdiction, headers, ""
+
+    if jurisdiction in {"UK", "EU"}:
+        if lead.get("right_to_be_forgotten"):
+            return False, jurisdiction, headers, "SUPPRESS_COMPLIANCE_BLOCKED: right to be forgotten"
+        lia = str(lead.get("lia_basis") or lead.get("lia_documentation") or "").strip()
+        if not lia:
+            return False, jurisdiction, headers, "Documented B2B Legitimate Interest Assessment (LIA) is required"
+        email = str(lead.get("email") or "").strip().lower()
+        founder_context = bool(lead.get("public_founder_context") or lead.get("public_business_context"))
+        if email and _private_mailbox(email) and not founder_context:
+            return False, jurisdiction, headers, "Private consumer mailbox lacks documented public founder/business context"
+        if not lead.get("business_relevance_score") or float(lead.get("business_relevance_score", 0)) < 0.5:
+            return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+        if not lead.get("unsubscribe_functional", True):
+            return False, jurisdiction, headers, "Functional unsubscribe mechanism is required"
+        return True, jurisdiction, headers, ""
+
+    if jurisdiction in {"CA", "AU"}:
+        sender = str(lead.get("sender_identity") or f"{SENDER_EMAIL} / {SENDER_DOMAIN}")
+        if SENDER_EMAIL not in sender or SENDER_DOMAIN not in sender:
+            return False, jurisdiction, headers, "Required sender identification is missing"
+        if not lead.get("unsubscribe_functional", False):
+            return False, jurisdiction, headers, "Functional unsubscribe mechanism is required"
+        try:
+            relevance = float(lead.get("business_relevance_score", 0))
+        except (TypeError, ValueError):
+            relevance = 0
+        if relevance < 0.5:
+            return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+        headers["From"] = sender
+        return True, jurisdiction, headers, ""
+
+    # Global default is fail-closed unless sender identity, unsubscribe, and relevance exist.
+    if not lead.get("unsubscribe_functional", False):
+        return False, jurisdiction, headers, "Global default requires a functional unsubscribe mechanism"
+    try:
+        relevance = float(lead.get("business_relevance_score", 0))
+    except (TypeError, ValueError):
+        relevance = 0
+    if relevance < 0.5:
+        return False, jurisdiction, headers, "Global default requires documented business relevance >= 0.5"
+    return True, jurisdiction, headers, ""
+
+def write_compliance_audit(store: Any, *, lead_id: str, jurisdiction: str,
+                           compliant: bool, lia_basis: str = "",
+                           headers: Mapping[str, str] | None = None) -> None:
+    """Persist a minimal audit snapshot through an injected database adapter."""
+    record = {
+        "lead_id": str(lead_id),
+        "jurisdiction": str(jurisdiction),
+        "compliance_status": "COMPLIANT" if compliant else "REJECTED",
+        "lia_basis": str(lia_basis or "")[:4000],
+        "headers_snapshot": dict(headers or {}),
+    }
+    store.table("compliance_audit_logs").insert(record).execute()
