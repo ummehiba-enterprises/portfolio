@@ -17,7 +17,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Mapping
 
-from core.payment_gate import issue_token
+from core.payment_gate import issue_token, verify_token
+from core.closer_engine import classify_reply_intent, build_payment_intent_discord_alert
 
 PILOT_TAG = "🚨 [STAGE 4 PILOT TEST - SYNTHETIC LEAD]"
 SUPABASE_PROJECT_REF = "miunbukzbfzhjpbtzmxa"
@@ -268,10 +269,41 @@ def run(args=None, environ=None, *, http_sender=send_discord, supabase_factory=S
             detail = f"HTTP {exc.code} {exc.reason}; response body: {response_body[:1000] or '[empty]'}"
         logger(f"[DISCORD PROBE FAILED] {detail}")
         raise
-    result.update({"supabase": db, "dns_mx": dns, "discord_http_status": status})
-    # Reassert the structural invariant after all live probes, not just before them.
+    logger("[PASS] Probe 1 — Supabase DB write/read/delete roundtrip")
+    logger("[PASS] Probe 2 — DNS MX resolution")
+    logger("[PASS] Probe 3 — Discord Boss Room webhook HTTP 204")
+    token = issue_token({"deal_id": "STAGE4-SYNTHETIC-ACME-PILOT"}, hmac_secret, ttl_seconds=172800)
+    if verify_token(token, hmac_secret) != "STAGE4-SYNTHETIC-ACME-PILOT":
+        raise AssertionError("HMAC 48h token verification failed")
+    if verify_token(token, hmac_secret, now=int(__import__("time").time()) + 172800) is not None:
+        raise AssertionError("HMAC token did not expire at 48h boundary")
+    logger("[PASS] Probe 4 — HMAC 48h generation, verification and expiry")
+    sample_reply = "Please send me the invoice and payment link, we are ready to move forward."
+    intent = classify_reply_intent(sample_reply)
+    if intent != "PAYMENT_INTENT":
+        raise AssertionError(f"expected PAYMENT_INTENT, got {intent!r}")
+    closer_alert = build_payment_intent_discord_alert(
+        {"tier": "Full-Stack SaaS Platform", "locked_price": 2500},
+        "synthetic-client@example.invalid", approval_url)
+    embeds = closer_alert.get("embeds")
+    required = {"Client Email", "Scope Tier", "Locked Price", "Approval Link (48h Expiring)"}
+    if (not isinstance(embeds, list) or len(embeds) != 1
+            or embeds[0].get("color") != 15158332
+            or not str(embeds[0].get("title", "")).startswith("🚨 [HIGH-PRIORITY BOSS ALERT]")
+            or {x.get("name") for x in embeds[0].get("fields", [])} != required):
+        raise AssertionError("closer red-alert embed structure invalid")
+    closer_alert["content"] = PILOT_TAG
+    closer_status = http_sender(webhook, closer_alert, timeout=8.0)
+    if closer_status != 204:
+        raise RuntimeError(f"closer alert webhook returned {closer_status!r}, expected 204")
+    logger("[PASS] Probe 5 — PAYMENT_INTENT classification and red-alert embed validation")
+    logger("[PASS] Probe 5 — closer alert webhook HTTP 204")
+    result.update({"supabase": db, "dns_mx": dns, "discord_http_status": status,
+                   "hmac_48h": "verified", "closer_intent": intent,
+                   "closer_alert_http_status": closer_status})
     if result.get("email_dispatched") != 0 or not EMAIL_TRANSPORT.blocked:
         raise AssertionError("email kill-switch invariant violated")
+    logger("[PASS] Customer email dispatch remains hard-disabled (0 sent)")
     return result
 
 
