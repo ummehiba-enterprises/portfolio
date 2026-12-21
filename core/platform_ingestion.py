@@ -37,7 +37,7 @@ def extract_budget(text: str, explicit: Any = None) -> int | None:
         if isinstance(explicit, (int, float)) and explicit >= 0:
             return int(explicit)
         if isinstance(explicit, str):
-            match = re.search(r"([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*(k|m)?", explicit, re.I)
+            match = re.search(r"([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|m)?", explicit, re.I)
             if match:
                 return _amount(match.group(1), match.group(2))
     source = str(text or "")
@@ -63,7 +63,6 @@ def classify_scope(title: str, description: str, budget: int | None) -> dict[str
     elif "custom" in text and "enterprise" in text:
         key = "custom_enterprise_solution"
     elif any(k in text for k in ("enterprise", "workflow automation", "erp integration", "business process automation")):
-        key = "enterprise_workflow_automation"
         key = "enterprise_workflow_automation"
     elif any(k in text for k in ("ai agent", "autonomous agent", "llm agent", "agentic")):
         key = "autonomous_ai_agent"
