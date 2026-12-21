@@ -8,7 +8,7 @@ alter table public.public_contact_rate_limits enable row level security;
 revoke all on public.public_contact_rate_limits from anon,authenticated;
 grant select,insert,update,delete on public.public_contact_rate_limits to service_role;
 create or replace function public.consume_public_contact_rate_limit(p_ip_hash text,p_limit integer default 5,p_window_seconds integer default 3600)
-returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+returns jsonb language plpgsql security invoker set search_path=public,pg_temp as $$
 declare current_row public.public_contact_rate_limits%rowtype; now_at timestamptz:=now();
 begin
  if p_ip_hash is null or length(p_ip_hash)<>64 or p_limit<1 or p_window_seconds<1 then raise exception 'invalid rate limit arguments'; end if;
