@@ -216,15 +216,28 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     return summary
 
 def load_candidates(db:SupabaseREST)->list[dict]:
-    # Only leads explicitly marked READY_FOR_DISPATCH with a vetted contact and authored message.
-    rows=db.request("platform_leads",query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&limit=50")
-    labels={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
-    result=[]
-    for row in rows:
-        hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
-        if not email or not hints.get("outbound_approved") or not hints.get("mx_verified") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
-        result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":email,"tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),"subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],"client_country":row.get("client_country"),"mx_verified":bool(hints.get("mx_verified")),"outbound_approved":bool(hints.get("outbound_approved")),"compliance":hints.get("compliance") or {"client_country":row.get("client_country"),"business_relevance_score":hints.get("business_relevance_score"),"lia_basis":hints.get("lia_basis"),"public_business_context":hints.get("public_business_context"),"subject_is_truthful":hints.get("subject_is_truthful")}})
-    return result
+    """Load qualified leads; when queue <4, discover and stage additional prospects."""
+    def convert(rows):
+        labels={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
+        result=[]
+        for row in rows:
+            hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
+            if not email or not hints.get("outbound_approved") or not hints.get("mx_verified") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
+            result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":canonical_email(email),
+                "tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),
+                "subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],
+                "client_country":row.get("client_country"),"mx_verified":True,"outbound_approved":True,
+                "compliance":hints.get("compliance") or {"client_country":row.get("client_country"),
+                "business_relevance_score":hints.get("business_relevance_score"),"lia_basis":hints.get("lia_basis"),
+                "public_business_context":hints.get("public_business_context"),"subject_is_truthful":hints.get("subject_is_truthful")}})
+        return result
+    query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&limit=50"
+    candidates=convert(db.request("platform_leads",query=query))
+    if len(candidates)<4 and os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()=="true":
+        from core.hunter_discovery import HunterDiscoveryEngine
+        HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=4-len(candidates))
+        candidates=convert(db.request("platform_leads",query=query))
+    return candidates
 
 def main()->int:
     if os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true":
