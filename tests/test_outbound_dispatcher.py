@@ -10,6 +10,9 @@ class FakeDB:
         if table=="suppression_list": return self.suppression
         if table=="public_contact_rate_limits": return self.limits
         if table=="outbound_delivery_ledger":
+            if "recipient_hash=eq." in query and method=="GET":
+                digest=query.split("recipient_hash=eq.",1)[1].split("&",1)[0]
+                return [r for r in self.rows if r.get("recipient_hash")==digest]
             if method=="POST": self.rows.append(body); return [body]
             if method=="PATCH": self.rows.append(body); return [body]
             if "status=in.(DELIVERED,HARD_BOUNCED)" in query: return self.bounce
