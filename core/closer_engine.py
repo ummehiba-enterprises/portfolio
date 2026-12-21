@@ -11,12 +11,13 @@ TIER_LABELS={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platf
 
 def classify_intent(message:str)->str:
     text=message.lower()
-    if re.search(r"\\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\\b",text): return "OPT_OUT"
-    if re.search(r"\\b(how do i pay|send invoice|payment method|crypto|bank details|ready to move forward|let's start|lets start|payment link|pay)\\b",text): return "PAYMENT_INTENT_TRIGGER"
-    if re.search(r"\\b(price|pricing|budget|discount|cheaper|cost|quote|afford)\\b",text): return "PRICING_NEGOTIATION"
-    if re.search(r"\\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\\b",text): return "TECHNICAL_OBJECTION"
-    if re.search(r"\\b(interested|let's talk|lets talk|book|meeting|proceed|sounds good|yes)\\b",text): return "INTERESTED"
+    if re.search(r"\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\b",text): return "OPT_OUT"
+    if re.search(r"\b(how do i pay|send invoice|payment method|crypto|bank details|ready to move forward|let's start|lets start|payment link|pay)\b",text): return "PAYMENT_INTENT_TRIGGER"
+    if re.search(r"\b(price|pricing|budget|discount|cheaper|cost|quote|afford)\b",text): return "PRICING_NEGOTIATION"
+    if re.search(r"\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\b",text): return "TECHNICAL_OBJECTION"
+    if re.search(r"\b(interested|let's talk|lets talk|book|meeting|proceed|sounds good|yes)\b",text): return "INTERESTED"
     return "TECHNICAL_OBJECTION"
+
 def negotiate(tier_key:str,*,sprint:bool=False,discount_percent:float=0)->dict:
     if tier_key not in TIERS: raise ValueError("unknown tier")
     if not 0<=discount_percent<=10: raise ValueError("discount exceeds 10% cap")
@@ -94,6 +95,21 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
     proposal={"company":str(lead.get("company") or "Prospective client"),"tier":pricing["tier_label"],
               "amount_usd":pricing["final_amount_usd"],"base_amount_usd":pricing["base_amount_usd"],
               "sprint":sprint,"intent":result["intent"]}
+    if result["intent"]=="PAYMENT_INTENT_TRIGGER":
+        token,expires=create_approval_token(deal_id=str(provider_event_id),company=proposal["company"],tier=proposal["tier"],amount=proposal["amount_usd"],secret=secret,now=now)
+        action_url=public_url.rstrip("/")+"/api/approve-deal?token="+token
+        alert={"content":"","embeds":[{"title":"RED — CLIENT PAYMENT INTENT","color":15158332,
+          "fields":[{"name":"Client email","value":str(email)[:200]},
+          {"name":"Agreed scope price","value":"$"+format(proposal["amount_usd"],",.2f")},
+          {"name":"Scope","value":proposal["tier"]},{"name":"Action","value":action_url},
+          {"name":"Status","value":"Payment discussion only — NOT payment confirmed"}]}]}
+        if discord_transport is not None:
+            discord_transport(alert)
+        else:
+            webhook=os.getenv("DISCORD_BOSS_WEBHOOK_URL","")
+            if webhook and send_discord:
+                req=Request(webhook,data=json.dumps(alert).encode(),headers={"Content-Type":"application/json"},method="POST")
+                with urlopen(req,timeout=10) as response: response.read()
     queued=False
     if queue_response is not None:
         queue_response({"to":email,"subject":"Your Ummehiba project scope proposal",
