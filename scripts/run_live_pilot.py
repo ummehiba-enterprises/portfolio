@@ -180,8 +180,15 @@ def build_discord_payload(approval_url: str) -> dict:
 
 
 def send_discord(webhook: str, payload: dict, timeout: float = 8.0) -> int:
-    req = urllib.request.Request(webhook, data=json.dumps(payload).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(
+        webhook,
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "UmmeHiba-Agency-Bot/1.0 (compatible; DiscordWebhook/2.0; +https://ummehiba-agency-hq.vercel.app)",
+        },
+    )
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return response.status
 
