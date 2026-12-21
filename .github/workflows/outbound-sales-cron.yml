@@ -25,7 +25,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pytest\n      - name: Validate outbound interlocks
+      - run: python -m pip install pytest
+      - name: Validate outbound interlocks
         run: |
           python -m compileall -q core
           python -m pytest -q tests/test_suppression_and_cron.py
