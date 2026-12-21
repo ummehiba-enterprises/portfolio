@@ -100,12 +100,13 @@ def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppressio
         patch={"status":"PAYMENT_DISCUSSED","payment_intent_detected_at":stamp,"updated_at":stamp}
         if hasattr(db,"table"):
             query=db.table("closer_deals").update(patch)
-            if lead_id: query=query.eq("source_lead_id",lead_id)
+            if lead_id: query=query.eq("lead_id",lead_id)
             elif recipient_hash: query=query.eq("recipient_hash",recipient_hash)
-            else: query=query.eq("client_email",email.lower())
+            else: raise ValueError("PAYMENT_INTENT requires lead_id or recipient_hash for durable deal update")
             query.execute()
         else:
-            filters=("source_lead_id=eq."+str(lead_id)) if lead_id else (("recipient_hash=eq."+recipient_hash) if recipient_hash else "client_email=eq."+email.lower())
+            if not lead_id and not recipient_hash: raise ValueError("PAYMENT_INTENT requires lead_id or recipient_hash for durable deal update")
+            filters=("lead_id=eq."+str(lead_id)) if lead_id else "recipient_hash=eq."+recipient_hash
             db.request("closer_deals",method="PATCH",query=filters,body=patch)
     if hasattr(db, "table"):
         db.table("closer_reply_events").insert(event).execute()
