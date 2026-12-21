@@ -239,6 +239,9 @@ class HunterDiscoveryEngine:
 
     def _overpass(self, query: str) -> list[dict]:
         """Rotate one commercial hub every two hours; retain only public contact emails."""
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            return []
+        request_timeout = 3.5 if self.deadline is None else min(3.5, max(0.05, self.deadline - time.monotonic()))
         region,lat,lon,country=GLOBAL_COMMERCIAL_HUBS[int(self.clock()//7200)%len(GLOBAL_COMMERCIAL_HUBS)]
         radius=25000
         ql=(f'[out:json][timeout:25];('
@@ -251,7 +254,7 @@ class HunterDiscoveryEngine:
         try:
             req=Request("https://overpass-api.de/api/interpreter",data=ql.encode(),
                 headers={"Content-Type":"application/x-www-form-urlencoded","User-Agent":"UmmehibaB2BResearch/1.0"},method="POST")
-            with urlopen(req,timeout=3.5) as response: data=json.loads(response.read(3000000))
+            with urlopen(req,timeout=request_timeout) as response: data=json.loads(response.read(3000000))
             out=[]
             for item in data.get("elements",[]):
                 tags=item.get("tags",{})
