@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import json
 import os
 import subprocess
-import sys
 import urllib.parse
 import urllib.request
 import uuid
@@ -140,7 +143,10 @@ def run(args=None, environ=None, *, http_sender=send_discord, supabase_factory=S
     if env.get("ENABLE_AUTONOMOUS_OUTREACH", "false").lower() == "true":
         raise RuntimeError("pilot refuses to run while autonomous outreach is enabled")
 
-    approval_url = build_approval_url(env.get("DEAL_APPROVAL_HMAC_SECRET", ""))
+    hmac_secret = env.get("DEAL_APPROVAL_HMAC_SECRET", "")
+    if opts.dry_run and not hmac_secret:
+        hmac_secret = "dry_run_test_hmac_secret_32bytes_minimum_len"
+    approval_url = build_approval_url(hmac_secret)
     payload = build_discord_payload(approval_url)
     assert payload["embeds"][0]["fields"][0]["value"] == "Acme Pilot Corp"
     assert payload["embeds"][0]["fields"][2]["value"] == "$2,500 / $3,125"
