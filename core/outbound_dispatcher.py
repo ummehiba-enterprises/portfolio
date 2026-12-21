@@ -95,7 +95,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
             skipped += 1; errors.append("QUEUED_REPLY_HASH_MISMATCH"); continue
         suppressed = db.request("suppression_list", query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
         if suppressed:
-            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe=""), body={"status":"SUPPRESSED"})
+            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe=""), body={"status":"SUPPRESSED","metadata":{**(row.get("metadata") if isinstance(row.get("metadata"), dict) else {}),"reason":"SUPPRESSION_LIST_MATCH"}})
             skipped += 1; errors.append("QUEUED_REPLY_SUPPRESSED"); continue
         recent = db.request("outbound_delivery_ledger", query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
         if len(recent) >= MAX_PER_24H:
@@ -141,7 +141,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
     bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
     hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
-    if bounce and hard/len(bounce)>=0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
+    if bounce and hard/len(bounce)>0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
     reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)))
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
     for candidate in candidates:
@@ -156,7 +156,10 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if not compliant: skipped+=1; errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
         digest=email_hash(email)
         suppressed=db.request("suppression_list",query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
-        if suppressed: skipped+=1; errors.append("SUPPRESSED"); continue
+        if suppressed:
+            suppression_row={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"none","status":"SUPPRESSED","source":"COLD_OUTREACH","metadata":{"reason":"SUPPRESSION_LIST_MATCH"}}
+            db.request("outbound_delivery_ledger",method="POST",body=suppression_row,prefer="return=representation")
+            skipped+=1; errors.append("SUPPRESSED"); continue
         # Any active public contact rate-limit record for the recipient hash blocks.
         limits=db.request("public_contact_rate_limits",query="select=id&contact_hash=eq."+digest+"&limit=1")
         if limits: skipped+=1; errors.append("RATE_LIMITED"); continue
