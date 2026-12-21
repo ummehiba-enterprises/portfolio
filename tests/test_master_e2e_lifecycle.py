@@ -97,7 +97,8 @@ def test_master_twelve_stage_simulated_lifecycle():
     token=issue_token("deal-1",secret,ttl_seconds=172800,now=1000)
     url=f"https://example.invalid/api/approve-deal?token={token}"
     alert=build_message(ROOM_APPROVAL,{"quote_usd":5000,"approval_token":token,"approval_url":url})
-    assert alert["content"]=="" and "allowed_mentions" not in alert\n    assert "Deal locked" in alert["embeds"][0]["title"]
+    assert alert["content"]=="" and "allowed_mentions" not in alert
+    assert "Deal locked" in alert["embeds"][0]["title"]
     assert dispatch(ROOM_APPROVAL,{"quote_usd":5000,"approval_token":token,"approval_url":url}).sent is False
     trace.append("DISCORD_DEAL_LOCK_DRY_RUN")
     # 10 GET preview is read-only; POST approval changes state once.
