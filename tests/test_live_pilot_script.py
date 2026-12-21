@@ -139,7 +139,7 @@ def test_supabase_probe_verifies_delete_with_secondary_read(monkeypatch):
         if method == "POST":
             return Response([{"id": "pilot-id"}])
         if method == "GET" and calls.count("GET") == 1:
-            marker = urllib.parse.parse_qs(urllib.parse.urlparse(request.full_url).query)["source_event"][0]
+            marker = urllib.parse.parse_qs(urllib.parse.urlparse(request.full_url).query)["source_event"][0].removeprefix("eq.")
             return Response([{"id": "pilot-id", "source_event": marker}])
         return Response([])
     import urllib.parse
