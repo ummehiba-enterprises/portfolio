@@ -35,7 +35,15 @@ def _resolve_sender(env: dict) -> str:
             env.get("GMAIL_USER") or "contact@ummehiba.agency").strip()
 
 def canonical_email(value:str)->str:
-    return value.strip().lower()
+    """Normalize mailbox casing and Gmail aliases for stable suppression hashes."""
+    email = value.strip().lower()
+    if email.count("@") != 1:
+        return email
+    local, domain = email.rsplit("@", 1)
+    if domain in {"gmail.com", "googlemail.com"}:
+        local = local.split("+", 1)[0].replace(".", "")
+        domain = "gmail.com"
+    return local + "@" + domain
 
 def email_hash(value:str)->str:
     return hashlib.sha256(canonical_email(value).encode()).hexdigest()
