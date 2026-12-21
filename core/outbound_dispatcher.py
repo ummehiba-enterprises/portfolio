@@ -258,12 +258,8 @@ def load_candidates(db:SupabaseREST)->list[dict]:
                 "public_business_context":hints.get("public_business_context"),"subject_is_truthful":hints.get("subject_is_truthful")}})
         return result
     query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&limit=50"
-    candidates=convert(db.request("platform_leads",query=query))
-    if len(candidates)<4 and os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()=="true":
-        from core.hunter_discovery import HunterDiscoveryEngine
-        HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=4-len(candidates))
-        candidates=convert(db.request("platform_leads",query=query))
-    return candidates
+    # Keep discovery in the scheduler so its result is captured in run telemetry.
+    return convert(db.request("platform_leads",query=query))
 
 def main()->int:
     if os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true":
