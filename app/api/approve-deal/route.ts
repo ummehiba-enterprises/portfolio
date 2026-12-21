@@ -153,18 +153,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         if (!Array.isArray(updated) || updated.length !== 1) return NextResponse.json({ ok: false, error: "Deal state update was not confirmed." }, { status: 409 });
         return NextResponse.json({ ok: true, status: "PAYMENT_PENDING", deal_id: deal.deal_id, approved_at: approvedAt, invoice_url: invoiceUrl, message: invoiceUrl ? "Deal approved. Your crypto invoice is ready." : "Deal approved. NOWPayments is not configured; no invoice was generated." }, { headers: { "Cache-Control": "no-store" } });
       }
-      // No closer row: persist an audit event with the signed deal payload. Do not silently claim invoice creation.
-      const invoiceUrl = await createNowPaymentsInvoice(deal);
-      const audit = await fetch(`${baseUrl}/rest/v1/closer_deals?on_conflict=id`, {
-        method: "POST", headers: { ...headers, Prefer: "resolution=merge-duplicates,return=representation" },
-        body: JSON.stringify({ id: deal.deal_id, company: deal.company, tier: deal.tier,
-          tier_label: deal.tier, locked_price: Math.max(1000, deal.amount),
-          final_amount_usd: Math.max(1000, deal.amount), status: "PAYMENT_PENDING",
-          approval_token_hash: tokenHash, approved_at: approvedAt, ...(invoiceUrl ? { invoice_url: invoiceUrl } : {}) }),
-        cache: "no-store",
-      });
-      if (!audit.ok) return NextResponse.json({ ok: false, error: "Approval audit upsert failed; no success was recorded." }, { status: 502 });
-      return NextResponse.json({ ok: true, status: "PAYMENT_PENDING", deal_id: deal.deal_id, approved_at: approvedAt, invoice_url: invoiceUrl, audited: true, message: invoiceUrl ? "Deal approved. Your crypto invoice is ready." : "Deal approved. NOWPayments is not configured; no invoice was generated." }, { headers: { "Cache-Control": "no-store" } });
+      return NextResponse.json({ ok: false, error: "Verified deal record was not found or is no longer awaiting approval." }, { status: 404 });
     }
     return NextResponse.json({ ok: false, error: "Unsupported deal identifier." }, { status: 400 });
   } catch {
