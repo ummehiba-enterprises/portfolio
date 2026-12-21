@@ -96,6 +96,24 @@ def test_crawler_timeout_and_total_catalog_budget(monkeypatch):
     assert now[0] <= 45.0
     assert len(calls) <= 13
 
+    # The direct Overpass POST path must obey the same remaining-budget cap.
+    now[0] = 10.0
+    engine.deadline = 12.0
+    observed = {}
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return b'{"elements":[]}'
+    def fake_urlopen(_request, *, timeout):
+        observed["timeout"] = timeout
+        return Response()
+    monkeypatch.setattr(hunter_discovery, "urlopen", fake_urlopen)
+    engine._overpass("test")
+    assert observed["timeout"] <= 2.0
+
 
 def test_fallback_stages_four_real_mx_verified_leads_with_price_floor(monkeypatch):
     db = FakeDB()
