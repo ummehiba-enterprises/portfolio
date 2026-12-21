@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import json
 import os
 import subprocess
+import traceback
 import urllib.parse
 import urllib.request
 import uuid
@@ -96,9 +97,22 @@ class SupabaseProbe:
             )
             raise
 
+    @staticmethod
+    def _rows(response) -> list[dict]:
+        """Normalize PostgREST array and object responses to a row list."""
+        if isinstance(response, list):
+            return response
+        if isinstance(response, dict):
+            return [response] if response else []
+        raise TypeError(f"Unexpected PostgREST response type: {type(response).__name__}")
+
     def round_trip(self) -> dict:
         marker = "stage4-live-pilot-" + str(uuid.uuid4())
-        query = "institutional_memory?select=id,source_event&source_event=eq." + urllib.parse.quote(marker)
+        query_params = urllib.parse.urlencode(
+            {"select": "id,source_event", "source_event": "eq." + marker},
+            quote_via=urllib.parse.quote, safe="",
+        )
+        query = "institutional_memory?" + query_params
         row_id = None
         read_verified = False
         try:
@@ -107,25 +121,35 @@ class SupabaseProbe:
                 "content": "Temporary Stage 4 pilot heartbeat; synthetic verification only.",
                 "source_event": marker, "confidence": 0.5,
             }, operation="write")
-            if len(created) != 1:
-                raise RuntimeError("Supabase insert must return exactly one heartbeat row")
-            row_id = created[0].get("id")
-            found = self._request("GET", query, operation="read")
+            created_rows = self._rows(created)
+            if len(created_rows) != 1:
+                raise RuntimeError(
+                    "Supabase insert must return exactly one heartbeat row; "
+                    f"received {len(created_rows)}"
+                )
+            row_id = created_rows[0].get("id")
+            found_rows = self._rows(self._request("GET", query, operation="read"))
             read_verified = (
-                len(found) == 1 and found[0].get("source_event") == marker
-                and (row_id is None or found[0].get("id") == row_id)
+                len(found_rows) == 1 and found_rows[0].get("source_event") == marker
+                and (row_id is None or found_rows[0].get("id") == row_id)
             )
             if not read_verified:
                 raise RuntimeError("Supabase heartbeat read-back verification failed")
         finally:
             # Always attempt cleanup, then independently prove the row is absent.
-            self._request(
-                "DELETE", "institutional_memory?source_event=eq." + urllib.parse.quote(marker),
-                operation="delete",
+            delete_params = urllib.parse.urlencode(
+                {"source_event": "eq." + marker},
+                quote_via=urllib.parse.quote, safe="",
             )
-            remaining = self._request("GET", query, operation="secondary read")
-            if len(remaining) != 0:
-                raise RuntimeError("Supabase heartbeat delete confirmation failed: row still exists")
+            self._request("DELETE", "institutional_memory?" + delete_params, operation="delete")
+            remaining_rows = self._rows(
+                self._request("GET", query, operation="secondary read")
+            )
+            if remaining_rows:
+                raise RuntimeError(
+                    "Supabase heartbeat delete confirmation failed: "
+                    f"{len(remaining_rows)} row(s) still exist"
+                )
         return {"ok": True, "write": True, "read": read_verified,
                 "delete": True, "remaining_rows": 0, "row_id": row_id}
 
@@ -200,19 +224,38 @@ def run(args=None, environ=None, *, http_sender=send_discord, supabase_factory=S
     if (not supabase_url or not service_key or project_ref != SUPABASE_PROJECT_REF
             or SUPABASE_PROJECT_REF not in urllib.parse.urlparse(supabase_url).netloc):
         raise RuntimeError("verified production Supabase URL, service-role key and expected project ref are required")
-    db = supabase_factory(supabase_url, service_key).round_trip()
-    if not db.get("ok"):
-        raise RuntimeError("Supabase heartbeat read-back verification failed")
-    dns = mx_probe("gmail.com", timeout=3.0)
-    if dns.get("ok") is not True:
-        raise RuntimeError("DNS MX probe failed; live pilot is fail-closed")
+    try:
+        db = supabase_factory(supabase_url, service_key).round_trip()
+        if not db.get("ok"):
+            raise RuntimeError(f"heartbeat read-back round-trip returned non-ok result: {db!r}")
+    except Exception as exc:
+        logger(f"[SUPABASE PROBE FAILED] {type(exc).__name__}: {exc}")
+        raise RuntimeError(f"Supabase probe failed: {type(exc).__name__}: {exc}") from exc
+
+    try:
+        dns = mx_probe("gmail.com", timeout=3.0)
+        if dns.get("ok") is not True:
+            raise RuntimeError(f"MX lookup did not verify: {dns!r}")
+    except Exception as exc:
+        logger(f"[DNS PROBE FAILED] {type(exc).__name__}: {exc}")
+        raise RuntimeError(f"DNS MX probe failed: {type(exc).__name__}: {exc}") from exc
     webhook = resolve_alias(env, "DISCORD_BOSS_WEBHOOK_URL", "DISCORD_BOSS_WEBHOOK") or resolve_alias(
         env, "DISCORD_DEAL_WEBHOOK_URL", "DEAL_LOCK_WEBHOOK", "DISCORD_DEAL_WEBHOOK")
     if not webhook:
         raise RuntimeError("no Discord Boss or Deal webhook configured")
-    status = http_sender(webhook, payload, timeout=8.0)
-    if status != 204:
-        raise RuntimeError(f"Discord webhook must return HTTP 204; received {status!r}")
+    try:
+        status = http_sender(webhook, payload, timeout=8.0)
+        if status != 204:
+            raise RuntimeError(
+                f"Discord webhook must return HTTP 204 No Content; received {status!r}"
+            )
+    except Exception as exc:
+        detail = f"{type(exc).__name__}: {exc}"
+        if isinstance(exc, urllib.error.HTTPError):
+            response_body = exc.read().decode("utf-8", errors="replace")
+            detail = f"HTTP {exc.code} {exc.reason}; response body: {response_body[:1000] or '[empty]'}"
+        logger(f"[DISCORD PROBE FAILED] {detail}")
+        raise
     result.update({"supabase": db, "dns_mx": dns, "discord_http_status": status})
     # Reassert the structural invariant after all live probes, not just before them.
     if result.get("email_dispatched") != 0 or not EMAIL_TRANSPORT.blocked:
@@ -224,5 +267,18 @@ if __name__ == "__main__":
     try:
         print(json.dumps(run(), ensure_ascii=False, indent=2))
     except Exception as exc:
-        print(json.dumps({"ok": False, "error": type(exc).__name__, "email_dispatched": 0}), file=sys.stderr)
+        error_text = str(exc)
+        traceback_text = traceback.format_exc()
+        for secret_name in (
+            "SUPABASE_SERVICE_ROLE_KEY", "DEAL_APPROVAL_HMAC_SECRET",
+            "DISCORD_BOSS_WEBHOOK_URL", "DISCORD_DEAL_WEBHOOK_URL",
+        ):
+            secret = os.environ.get(secret_name, "")
+            if secret:
+                error_text = error_text.replace(secret, "[REDACTED]")
+                traceback_text = traceback_text.replace(secret, "[REDACTED]")
+        print(json.dumps({
+            "ok": False, "error": error_text, "error_type": type(exc).__name__,
+            "traceback": traceback_text, "email_dispatched": 0,
+        }, ensure_ascii=False), file=sys.stderr)
         raise SystemExit(1)

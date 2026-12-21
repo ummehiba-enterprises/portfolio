@@ -227,3 +227,33 @@ def test_supabase_probe_decodes_http_error_and_redacts_service_key(monkeypatch, 
     assert "HTTP 401" in logs[0]
     assert "permission denied" in logs[0]
     assert secret not in logs[0]
+
+
+def test_supabase_probe_urlencodes_read_and_delete_query_parameters(monkeypatch):
+    captured = []
+    class Response:
+        def __init__(self, payload): self.payload = payload
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return json.dumps(self.payload).encode()
+    def fake_urlopen(request, timeout):
+        captured.append((request.get_method(), request.full_url))
+        method = request.get_method()
+        if method == "POST":
+            return Response([{"id": "row-1", "source_event": "stage4-live-pilot-test"}])
+        if method == "GET" and len([m for m, _ in captured if m == "GET"]) == 1:
+            import urllib.parse
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(request.full_url).query)
+            marker = query["source_event"][0].removeprefix("eq.")
+            return Response([{"id": "row-1", "source_event": marker}])
+        return Response([])
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    result = SupabaseProbe("https://example.supabase.co", "test-key").round_trip()
+    assert result["ok"] is True
+    assert "source_event=eq.stage4-live-pilot-" in captured[1][1]
+    assert "source_event=eq.stage4-live-pilot-" in captured[2][1]
+
+
+@pytest.mark.parametrize("payload, expected", [([], []), ({}, []), ({"id": "one"}, [{"id": "one"}])])
+def test_supabase_probe_normalizes_list_and_object_response_shapes(payload, expected):
+    assert SupabaseProbe._rows(payload) == expected
