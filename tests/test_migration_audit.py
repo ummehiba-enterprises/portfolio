@@ -87,10 +87,11 @@ def test_audit_requires_complete_dispatcher_queue_columns(tmp_path):
     assert any("migration definitions missing columns" in error for error in result["errors"])
 
 
-def test_repository_migration_chain_discovers_nine_migrations():
+def test_repository_migration_chain_discovers_eleven_migrations():
     migration_dir = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
     result = audit(migration_dir)
-    assert result["migration_count"] == 10
-    assert len(result["migrations_found"]) == 10
+    assert result["migration_count"] == 11
+    assert len(result["migrations_found"]) == 11
     assert any(name.endswith("202612210010_closer_payment_intent.sql") for name in result["migrations_found"])
+    assert any(name.endswith("202612220001_closer_deal_invoice.sql") for name in result["migrations_found"])
     assert result["ok"], result["errors"]
