@@ -1,0 +1,56 @@
+"""Unit tests for the non-destructive runtime secrets validator."""
+import importlib.util
+from pathlib import Path
+from unittest.mock import patch
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "validate_runtime_secrets.py"
+SPEC = importlib.util.spec_from_file_location("validate_runtime_secrets", MODULE_PATH)
+validator = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(validator)
+
+
+def test_email_validation():
+    assert validator.email_ok("ops@example.com")
+    assert not validator.email_ok("not-an-email")
+
+
+def test_supabase_probe_uses_read_only_get():
+    class Response:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    with patch.object(validator, "urlopen", return_value=Response()) as mocked:
+        assert validator.supabase_probe("https://project.supabase.co", "service-key", "suppression_list")
+        request = mocked.call_args.args[0]
+        assert request.get_method() == "GET"
+        assert request.full_url.endswith("/rest/v1/suppression_list?select=*&limit=1")
+
+
+def test_supabase_probe_fails_closed():
+    with patch.object(validator, "urlopen", side_effect=validator.URLError("offline")):
+        assert not validator.supabase_probe("https://project.supabase.co", "service-key", "outbound_delivery_ledger")
+
+
+def test_validator_never_prints_secret_values(capsys):
+    env = {
+        "SUPABASE_URL": "https://project.supabase.co",
+        "SUPABASE_SERVICE_ROLE_KEY": "SUPABASE_SECRET_SENTINEL",
+        "RESEND_API_KEY": "re_SECRET_SENTINEL",
+        "SENDER_EMAIL": "ops@example.com",
+        "RESEND_FROM_EMAIL": "sales@example.com",
+        "DISCORD_BOSS_WEBHOOK_URL": "https://discord.com/api/webhooks/123/token",
+        "DISCORD_DEAL_WEBHOOK_URL": "https://discord.com/api/webhooks/456/token",
+        "SERPAPI_API_KEY": "SERPAPI_SECRET_SENTINEL_12345",
+        "NOWPAYMENTS_API_KEY": "NOWPAYMENTS_SECRET_SENTINEL",
+        "NOWPAYMENTS_IPN_SECRET": "NOWPAYMENTS_IPN_SENTINEL",
+        "DEAL_APPROVAL_HMAC_SECRET": "H" * 40,
+    }
+    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True):
+        assert validator.main() == 0
+    output = capsys.readouterr().out
+    for secret in env.values():
+        assert secret not in output
+    assert "Runtime secrets preflight: PASS" in output
