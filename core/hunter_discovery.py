@@ -36,7 +36,11 @@ CONTACT_PATHS = ("/contact", "/contact-us", "/about", "/about-us", "/team")
 GLOBAL_COMMERCIAL_HUBS = (("New York",40.7128,-74.0060,"US"),("San Francisco",37.7749,-122.4194,"US"),("Austin",30.2672,-97.7431,"US"),("Miami",25.7617,-80.1918,"US"),("London",51.5072,-0.1276,"UK"),("Manchester",53.4808,-2.2426,"UK"),("Berlin",52.5200,13.4050,"DE"),("Amsterdam",52.3676,4.9041,"NL"),("Dubai",25.2048,55.2708,"AE"),("Abu Dhabi",24.4539,54.3773,"AE"),("Riyadh",24.7136,46.6753,"SA"),("Toronto",43.6532,-79.3832,"CA"),("Sydney",-33.8688,151.2093,"AU"),("Singapore",1.3521,103.8198,"SG"))
 
 def _http(url: str, *, timeout: int = 10, max_bytes: int = 1_000_000) -> str:
-    req = Request(url, headers={"User-Agent": "UmmehibaB2BResearch/1.0 (+https://ummehiba-agency-hq.vercel.app)"})
+    req = Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    })
     with urlopen(req, timeout=timeout) as response:
         raw = response.read(max_bytes)
         charset = response.headers.get_content_charset() or "utf-8"
@@ -53,6 +57,50 @@ def _business_domain_context(email: str, business_url: str, public_listing: bool
     # A founder's personal mailbox is eligible only when the exact address is
     # visibly published in the context of the named commercial business.
     return bool(public_listing and business_url and _host(business_url))
+
+class DomainContactCrawler:
+    """Fetch public business contact pages and extract visible commercial email addresses."""
+    PATHS = ("", "/contact", "/about", "/team")
+    HEADERS = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+
+    def __init__(self, http_get):
+        self.http_get = http_get
+
+    @staticmethod
+    def extract_emails(document: str) -> list[str]:
+        text = html.unescape(document or "")
+        values = set(EMAIL_RE.findall(text))
+        clean = []
+        for value in values:
+            email = canonical_email(value.strip(".,;:()[]{}<>"))
+            if not EMAIL_RE.fullmatch(email):
+                continue
+            if any(email.lower().endswith(ext) for ext in STATIC_ASSET_EXTENSIONS):
+                continue
+            clean.append(email)
+        return sorted(set(clean))
+
+    def crawl(self, domain_or_url: str) -> list[str]:
+        if not domain_or_url:
+            return []
+        base = domain_or_url if "://" in domain_or_url else "https://" + domain_or_url
+        parsed = urlparse(base)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return []
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        found = set()
+        for path in self.PATHS:
+            try:
+                page = urljoin(origin + "/", path.lstrip("/"))
+                found.update(self.extract_emails(self.http_get(page)))
+            except Exception as exc:
+                logger.debug("Contact crawl failed for %s (%s)", page, type(exc).__name__)
+        return sorted(found)
+
 
 class HunterDiscoveryEngine:
     def __init__(self, *, db, env=None, http_get=None, clock=time.time):
@@ -91,7 +139,7 @@ class HunterDiscoveryEngine:
         # HTML results only; no CAPTCHA bypass or automated account access.
         try:
             from urllib.parse import urlencode
-            page = self.http_get("https://html.duckduckgo.com/html/?" + urlencode({"q": query}))
+            page = self.http_get("https://lite.duckduckgo.com/lite/?" + urlencode({"q": query}))
             links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.I | re.S)
             return [{"url": html.unescape(u), "title": re.sub("<[^>]+>", "", html.unescape(t)), "snippet": "", "source": "duckduckgo"}
                     for u, t in links[:12] if u.startswith("http")]
@@ -152,15 +200,9 @@ class HunterDiscoveryEngine:
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
         if result.get("source")=="overpass" and result.get("email"):
-            emails=[result["email"]]
+            emails = [result["email"]]
         else:
-            emails=[]
-            pages=[(url,"")]+[(urljoin(url.rstrip("/")+"/",p.lstrip("/")),p) for p in CONTACT_PATHS]
-            for page_url,page_kind in pages:
-                try: body=html.unescape(self.http_get(page_url))
-                except Exception: continue
-                emails.extend(EMAIL_RE.findall(body))
-                emails.extend(re.findall(r"(?i)mailto:([^?\"' >]+)",body))
+            emails = DomainContactCrawler(self.http_get).crawl(url) if url else []
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
