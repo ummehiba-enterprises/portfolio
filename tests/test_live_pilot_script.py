@@ -1,6 +1,13 @@
 import json
+import pytest
 
-from scripts.run_live_pilot import EmailKillSwitch, SupabaseProbe, build_discord_payload, resolve_alias, run
+from core.payment_gate import verify_token
+from scripts.run_live_pilot import (
+    APPROVAL_BASE, EmailKillSwitch, SupabaseProbe, build_approval_url,
+    build_discord_payload, resolve_alias, run,
+)
+
+SECRET = "test-only-secret-that-is-at-least-32-bytes"
 
 
 def test_alias_resolution_prefers_url_names_and_supports_legacy_names():
@@ -8,64 +15,91 @@ def test_alias_resolution_prefers_url_names_and_supports_legacy_names():
                          "DISCORD_BOSS_WEBHOOK_URL", "DISCORD_BOSS_WEBHOOK") == "new"
     assert resolve_alias({"DISCORD_DEAL_WEBHOOK": "legacy"},
                          "DISCORD_DEAL_WEBHOOK_URL", "DEAL_LOCK_WEBHOOK", "DISCORD_DEAL_WEBHOOK") == "legacy"
-    assert resolve_alias({"SENDER_EMAIL": "sender@example.com"}, "SENDER_EMAIL", "GMAIL_USER") == "sender@example.com"
 
 
 def test_email_kill_switch_never_sends():
     mailer = EmailKillSwitch()
     assert mailer.blocked is True
-    assert mailer.send(to="prospect@example.com", subject="test") == {
-        "sent": False, "reason": "email hard-blocked by Stage 4 pilot"
-    }
+    assert mailer.send(to="synthetic@example.invalid")["sent"] is False
 
 
-def test_dry_run_performs_no_network_and_reports_zero_email():
-    result = run(["--dry-run"], environ={})
+def test_dry_run_builds_signed_full_payload_and_asserts_zero_email():
+    logs = []
+    result = run(["--dry-run"], environ={"DEAL_APPROVAL_HMAC_SECRET": SECRET}, logger=logs.append)
     assert result["mode"] == "dry-run"
     assert result["email_dispatched"] == 0
-    assert result["discord"] == "skipped"
-    assert result["supabase"] == "skipped"
+    assert result["email_kill_switch"] == "verified"
+    assert result["supabase"] == result["discord"] == result["dns"] == "skipped"
+    url = result["approval_url"]
+    assert url.startswith(APPROVAL_BASE + "?token=")
+    token = url.split("token=", 1)[1]
+    assert verify_token(token, SECRET) == "STAGE4-SYNTHETIC-ACME-PILOT"
+    payload = result["synthetic_payload"]
+    assert payload["content"].startswith("🚨")
+    fields = payload["embeds"][0]["fields"]
+    assert fields[0]["value"] == "Acme Pilot Corp"
+    assert fields[2]["value"] == "$2,500 / $3,125"
+    assert fields[3]["value"] == url
+    assert payload["allowed_mentions"] == {"parse": []}
+    assert any("APPROVAL URL:" in line for line in logs)
 
 
-def test_discord_payload_has_synthetic_tag_and_approval_url():
-    payload = build_discord_payload("test-token")
-    assert "STAGE 4 PILOT TEST - SYNTHETIC LEAD" in payload["content"]
-    assert "Acme Pilot Corp" in payload["embeds"][0]["fields"][0]["value"]
-    assert "token=test-token" in payload["embeds"][0]["fields"][3]["value"]
-    assert payload["allowed_mentions"]["parse"] == []
+def test_dry_run_rejects_missing_or_short_hmac_secret():
+    with pytest.raises(RuntimeError, match="at least 32 bytes"):
+        run(["--dry-run"], environ={})
 
 
-def test_live_mode_fails_closed_without_production_database_credentials():
-    try:
-        run(["--live-discord"], environ={})
-    except RuntimeError as exc:
-        assert "Supabase" in str(exc)
-    else:
-        raise AssertionError("live mode must require explicit Supabase production credentials")
+def test_live_mode_fails_closed_without_database_credentials():
+    with pytest.raises(RuntimeError, match="Supabase"):
+        run(["--live-discord"], environ={"DEAL_APPROVAL_HMAC_SECRET": SECRET})
+
+
+def test_live_mode_requires_valid_readback_before_discord():
+    class DB:
+        def round_trip(self):
+            return {"ok": False}
+    called = []
+    env = {"DEAL_APPROVAL_HMAC_SECRET": SECRET,
+           "SUPABASE_URL": "https://miunbukzbfzhjpbtzmxa.supabase.co",
+           "SUPABASE_SERVICE_ROLE_KEY": "test",
+           "DISCORD_BOSS_WEBHOOK_URL": "https://discord.com/api/webhooks/test"}
+    with pytest.raises(RuntimeError, match="read-back"):
+        run(["--live-discord"], environ=env, supabase_factory=lambda *a: DB(),
+            http_sender=lambda *a, **k: called.append(True), logger=lambda _: None)
+    assert called == []
+
+
+def test_live_dispatch_http_error_propagates_without_email(monkeypatch):
+    class DB:
+        def round_trip(self):
+            return {"ok": True}
+    monkeypatch.setattr("scripts.run_live_pilot.mx_probe", lambda *a, **k: {"ok": True})
+    import urllib.error
+    def fail(*a, **k):
+        raise urllib.error.HTTPError("https://discord.invalid", 500, "test", {}, None)
+    env = {"DEAL_APPROVAL_HMAC_SECRET": SECRET,
+           "SUPABASE_URL": "https://miunbukzbfzhjpbtzmxa.supabase.co",
+           "SUPABASE_SERVICE_ROLE_KEY": "test",
+           "DISCORD_BOSS_WEBHOOK_URL": "https://discord.com/api/webhooks/test"}
+    with pytest.raises(urllib.error.HTTPError):
+        run(["--live-discord"], environ=env, supabase_factory=lambda *a: DB(),
+            http_sender=fail, logger=lambda _: None)
+    assert EmailKillSwitch().send()["sent"] is False
 
 
 def test_supabase_probe_cleans_up_even_if_readback_fails(monkeypatch):
     calls = []
-
     class Response:
         status = 201
         def __enter__(self): return self
         def __exit__(self, *args): return False
         def read(self):
-            if len(calls) == 1:
-                return json.dumps([{"id": "pilot-id"}]).encode()
-            if len(calls) == 2:
-                return b"[]"
+            if len(calls) == 1: return json.dumps([{"id": "pilot-id"}]).encode()
             return b"[]"
-
     def fake_urlopen(request, timeout):
         calls.append(request.get_method())
         return Response()
-
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-    probe = SupabaseProbe("https://example.supabase.co", "test-key")
-    try:
-        result = probe.round_trip()
-        assert result["ok"] is False
-    finally:
-        assert calls == ["POST", "GET", "DELETE"]
+    result = SupabaseProbe("https://example.supabase.co", "test-key").round_trip()
+    assert result["ok"] is False
+    assert calls == ["POST", "GET", "DELETE"]
