@@ -11,12 +11,12 @@ TIER_LABELS={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platf
 
 def classify_intent(message:str)->str:
     text=message.lower()
-    if re.search(r"\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\b",text): return "OPT_OUT"
-    if re.search(r"\b(price|pricing|budget|discount|cheaper|cost|quote|afford)\b",text): return "PRICING_NEGOTIATION"
-    if re.search(r"\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\b",text): return "TECHNICAL_OBJECTION"
-    if re.search(r"\b(interested|let's talk|lets talk|book|meeting|proceed|sounds good|yes)\b",text): return "INTERESTED"
+    if re.search(r"\\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\\b",text): return "OPT_OUT"
+    if re.search(r"\\b(how do i pay|send invoice|payment method|crypto|bank details|ready to move forward|let's start|lets start|payment link|pay)\\b",text): return "PAYMENT_INTENT_TRIGGER"
+    if re.search(r"\\b(price|pricing|budget|discount|cheaper|cost|quote|afford)\\b",text): return "PRICING_NEGOTIATION"
+    if re.search(r"\\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\\b",text): return "TECHNICAL_OBJECTION"
+    if re.search(r"\\b(interested|let's talk|lets talk|book|meeting|proceed|sounds good|yes)\\b",text): return "INTERESTED"
     return "TECHNICAL_OBJECTION"
-
 def negotiate(tier_key:str,*,sprint:bool=False,discount_percent:float=0)->dict:
     if tier_key not in TIERS: raise ValueError("unknown tier")
     if not 0<=discount_percent<=10: raise ValueError("discount exceeds 10% cap")
