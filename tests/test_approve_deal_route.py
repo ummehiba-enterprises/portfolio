@@ -60,7 +60,9 @@ def test_route_get_and_post_contract_and_crawler_safety():
     assert "createHmac" in source
     assert "request.json()" in post_handler
     assert "PAYMENT_PENDING" in post_handler
-    assert "portfolio_deal_status_events" in post_handler
+    assert "invoice_url" in source
+    assert "NOWPAYMENTS_API_KEY" in source
+    assert "closer_deals" in post_handler
 
 
 def test_route_has_no_get_side_effect_and_requires_supabase_write():

@@ -65,6 +65,33 @@ def verify_approval_token(token:str,secret:str,*,now:int|None=None)->dict|None:
         return payload
     except Exception: return None
 
+def generate_deal_approval_token(*,db:Any,lead:Mapping[str,Any],tier_key:str,secret:str,public_url:str,
+                                sprint:bool=False,discount_percent:float=0,now:int|None=None)->dict:
+    """Create a signed approval token and durably upsert its UUID-backed deal before alerting."""
+    from datetime import datetime,timezone
+    pricing=negotiate(tier_key,sprint=sprint,discount_percent=discount_percent)
+    deal_id=str(uuid.uuid4())
+    stamp=datetime.fromtimestamp(now or time.time(),tz=timezone.utc).isoformat()
+    token,expires=create_approval_token(deal_id=deal_id,company=str(lead["company"]),
+        tier=pricing["tier_label"],amount=pricing["final_amount_usd"],secret=secret,now=now)
+    record={"id":deal_id,"source_lead_id":lead.get("source_lead_id") or lead.get("id") or lead.get("lead_id"),
+        "lead_id":lead.get("id") or lead.get("lead_id") or lead.get("source_lead_id"),
+        "recipient_hash":hashlib.sha256(str(lead["email"]).strip().lower().encode()).hexdigest(),
+        "company":str(lead["company"]),"client_email":str(lead["email"]).strip().lower(),
+        "tier_key":tier_key,"tier":pricing["tier_label"],"tier_label":pricing["tier_label"],
+        "locked_price":max(1000.0,float(pricing["final_amount_usd"])),
+        "base_amount_usd":pricing["base_amount_usd"],"final_amount_usd":pricing["final_amount_usd"],
+        "sprint":sprint,"discount_percent":discount_percent,"status":"PAYMENT_DISCUSSED",
+        "payment_intent_detected_at":stamp,"approval_token_hash":hashlib.sha256(token.encode()).hexdigest(),
+        "approval_expires_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(expires))}
+    if hasattr(db,"table"):
+        db.table("closer_deals").upsert(record,on_conflict="id").execute()
+    else:
+        db.request("closer_deals",method="POST",query="on_conflict=id",body=record,
+                   prefer="resolution=merge-duplicates,return=representation")
+    return {"deal_id":deal_id,"approval_url":public_url.rstrip("/")+"/api/approve-deal?token="+token,
+            "expires_at":record["approval_expires_at"],"pricing":pricing,"record":record}
+
 def persist_deal(db:Any,*,lead:Mapping[str,Any],tier_key:str,sprint:bool=False,discount_percent:float=0,secret:str,public_url:str,discord_transport=None,send_discord:bool=False,now:int|None=None)->dict:
     pricing=negotiate(tier_key,sprint=sprint,discount_percent=discount_percent)
     deal_id=str(uuid.uuid4())
@@ -128,10 +155,13 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
     proposal={"company":str(lead.get("company") or "Prospective client"),"tier":pricing["tier_label"],
               "amount_usd":pricing["final_amount_usd"],"base_amount_usd":pricing["base_amount_usd"],
               "sprint":sprint,"intent":result["intent"]}
+    deal=None
     if result["intent"]=="PAYMENT_INTENT":
-        token,expires=create_approval_token(deal_id=str(provider_event_id),company=proposal["company"],tier=proposal["tier"],amount=proposal["amount_usd"],secret=secret,now=now)
-        action_url=public_url.rstrip("/")+"/api/approve-deal?token="+token
-        alert=build_payment_intent_discord_alert({"tier":proposal["tier"],"locked_price":proposal["amount_usd"]},email,action_url)
+        deal=generate_deal_approval_token(db=db,lead={**dict(lead),"email":email},
+            tier_key=tier_key,secret=secret,public_url=public_url,sprint=sprint,now=now)
+        alert=build_payment_intent_discord_alert(
+            {"tier":pricing["tier_label"],"locked_price":deal["pricing"]["final_amount_usd"]},
+            email,deal["approval_url"])
         if discord_transport is not None:
             discord_transport(alert)
         else:
@@ -144,8 +174,7 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
         queue_response({"to":email,"subject":"Your Ummehiba project scope proposal",
                         "proposal":proposal,"reply_to_event_id":provider_event_id})
         queued=True
-    deal=None
-    if bool(lead.get("deal_lock")):
+    if deal is None and bool(lead.get("deal_lock")):
         deal=persist_deal(db,lead={**dict(lead),"email":email},tier_key=tier_key,sprint=sprint,
                           secret=secret,public_url=public_url,discord_transport=discord_transport,
                           send_discord=send_discord,now=now)

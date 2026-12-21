@@ -52,7 +52,7 @@ function htmlPage(title: string, body: string, status = 200): NextResponse {
 .card{width:min(100%,560px);background:#fff;border:1px solid #e3e8ef;border-radius:18px;padding:clamp(22px,5vw,36px);box-shadow:0 18px 55px #18243a12}
 h1{font-size:clamp(23px,5vw,30px);line-height:1.2;margin:0 0 10px}.muted{color:#637087;margin:0 0 24px}
 dl{display:grid;grid-template-columns:minmax(110px,1fr) 1.4fr;gap:12px 18px;margin:0 0 26px}dt{color:#637087}dd{margin:0;font-weight:650;overflow-wrap:anywhere}
-button{width:100%;border:0;border-radius:10px;background:#172033;color:#fff;font-weight:700;font-size:16px;padding:15px;cursor:pointer}button:disabled{opacity:.6;cursor:wait}
+button,.payment-link{display:block;width:100%;border:0;border-radius:10px;background:#172033;color:#fff;font-weight:700;font-size:16px;padding:15px;text-align:center;text-decoration:none;cursor:pointer}button:disabled{opacity:.6;cursor:wait}
 .notice{margin-top:16px;color:#637087;font-size:14px}.error{color:#a12626}
 @media(max-width:420px){body{padding:14px}dl{grid-template-columns:1fr;gap:3px}dd{margin-bottom:10px}}
 </style></head><body><main class="card">${body}</main></body></html>`;
@@ -74,12 +74,44 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 (() => { const button=document.getElementById("approve"); const notice=document.getElementById("notice");
 button.addEventListener("click",async()=>{button.disabled=true;notice.textContent="Submitting approval…";
 try{const response=await fetch("/api/approve-deal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:${JSON.stringify(token)}})});
-const data=await response.json();if(!response.ok)throw new Error(data.error||"Approval could not be recorded.");
-notice.textContent="Deal approved. Status: "+data.status+". Deal ID: "+data.deal_id;
+const contentType=response.headers.get("content-type")||"";
+let data;
+if(contentType.includes("application/json")){data=await response.json();}
+else{const html=await response.text();const doc=new DOMParser().parseFromString(html,"text/html");data={ok:response.ok,message:doc.querySelector("h1")?.textContent||"Approval response received."};}
+if(!response.ok)throw new Error(data.error||data.message||"Approval could not be recorded.");
+notice.textContent=data.message||("Deal approved. Status: "+data.status+". Deal ID: "+data.deal_id);
+if(data.invoice_url){const link=document.createElement("a");link.className="payment-link";link.href=data.invoice_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Proceed to Crypto Invoice / Payment Link";button.replaceWith(link);}
 }catch(error){notice.textContent=error instanceof Error?error.message:"Approval failed.";notice.classList.add("error");button.disabled=false;}});
 })();
 </script>`;
   return htmlPage("Review deal approval", body);
+}
+
+async function createNowPaymentsInvoice(deal: DealPayload): Promise<string | null> {
+  const apiKey = process.env.NOWPAYMENTS_API_KEY;
+  if (!apiKey) return null;
+  const response = await fetch("https://api.nowpayments.io/v1/invoice", {
+    method: "POST",
+    headers: { "x-api-key": apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      price_amount: deal.amount,
+      price_currency: "usd",
+      order_id: deal.deal_id,
+      order_description: `Ummehiba Agency - ${deal.tier} Platform Scope`,
+      ipn_callback_url: "https://ummehiba-agency-hq.vercel.app/api/webhooks/nowpayments",
+      success_url: "https://ummehiba-agency-hq.vercel.app/dashboard",
+      cancel_url: "https://ummehiba-agency-hq.vercel.app/",
+    }),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error("NOWPayments invoice request failed.");
+  const payload = await response.json() as { invoice_url?: unknown };
+  if (typeof payload.invoice_url !== "string") throw new Error("NOWPayments returned no invoice URL.");
+  const invoiceUrl = new URL(payload.invoice_url);
+  if (invoiceUrl.protocol !== "https:" || invoiceUrl.hostname !== "nowpayments.io") {
+    throw new Error("NOWPayments returned an untrusted invoice URL.");
+  }
+  return invoiceUrl.toString();
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -89,68 +121,42 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     ? (input as {token: string}).token : "";
   if (!token) return NextResponse.json({ ok: false, error: "Approval token is required." }, { status: 400 });
   const deal = verifyToken(token);
-  if (!deal) return NextResponse.json({ ok: false, error: "Approval token is invalid or expired." }, { status: 403 });
+  if (!deal) return htmlPage("Tampered or Expired Token", '<h1>🚫 Tampered or Expired Token</h1><p class="muted error">The approval token is invalid, altered, or expired. No action was taken.</p>', 403);
+
+  // Synthetic pilot tokens prove only the signed handshake. They must never touch production deal tables.
+  if (deal.deal_id.startsWith("STAGE4-SYNTHETIC-") || deal.deal_id.startsWith("STAGE4-")) {
+    return htmlPage("Synthetic pilot verified", '<h1>✅ [PILOT PROBE VERIFIED] Synthetic Crypto Invoice Generated</h1><p class="muted">Synthetic verification only. No customer deal or payment was created.</p><a class="payment-link" href="https://nowpayments.io/payment/?iid=STAGE4-SYNTHETIC-INVOICE" target="_blank" rel="noopener noreferrer">Proceed to Crypto Invoice / Payment Link</a>');
+  }
 
   const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !serviceKey) {
-    return NextResponse.json({ ok: false, error: "Approval storage is not configured." }, { status: 503 });
-  }
+  if (!supabaseUrl || !serviceKey) return NextResponse.json({ ok: false, error: "Approval storage is not configured." }, { status: 503 });
   const baseUrl = supabaseUrl.replace(/\/$/, "");
-  const headers = {
-    apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
-    "Content-Type": "application/json",
-    Prefer: "return=representation",
-  };
+  const headers = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json", Prefer: "return=representation" };
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const isUuid = uuidPattern.test(deal.deal_id);
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const approvedAt = new Date().toISOString();
   try {
-    // Deal IDs from portfolio_inquiries are UUIDs. For synthetic/non-UUID pilot IDs,
-    // write an audit event directly without attempting a UUID cast in PostgREST.
-    const isInquiryId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(deal.deal_id);
-    let stateUpdated = false;
-    // First resolve a closer deal token against its own durable record.
-    const closerLookup = await fetch(`${baseUrl}/rest/v1/closer_deals?id=eq.${encodeURIComponent(deal.deal_id)}&approval_token_hash=eq.${createHash("sha256").update(token).digest("hex")}&status=eq.DEAL_LOCKED`, {
-      method: "GET", headers, cache: "no-store",
-    });
-    if (!closerLookup.ok) return NextResponse.json({ ok: false, error: "Deal verification failed." }, { status: 502 });
-    const closerRows = await closerLookup.json() as Array<{id:string}>;
-    if (Array.isArray(closerRows) && closerRows.length === 1) {
-      const update = await fetch(`${baseUrl}/rest/v1/closer_deals?id=eq.${encodeURIComponent(deal.deal_id)}&status=eq.DEAL_LOCKED`, {
-        method: "PATCH", headers,
-        body: JSON.stringify({ status: "PAYMENT_PENDING", updated_at: new Date().toISOString() }),
-        cache: "no-store",
-      });
-      if (!update.ok) return NextResponse.json({ ok: false, error: "Deal state update failed." }, { status: 502 });
-      const rows = await update.json() as Array<{id:string}>;
-      stateUpdated = Array.isArray(rows) && rows.length === 1;
+    // UUID-backed closer deals must match both the durable ID and the hash of this exact token.
+    if (isUuid) {
+      const lookup = await fetch(`${baseUrl}/rest/v1/closer_deals?id=eq.${encodeURIComponent(deal.deal_id)}&approval_token_hash=eq.${tokenHash}&status=in.(DEAL_LOCKED,PAYMENT_DISCUSSED)`, { method: "GET", headers, cache: "no-store" });
+      if (!lookup.ok) return NextResponse.json({ ok: false, error: "Deal verification failed." }, { status: 502 });
+      const rows = await lookup.json() as Array<{id:string}>;
+      if (Array.isArray(rows) && rows.length === 1) {
+        const invoiceUrl = await createNowPaymentsInvoice(deal);
+        const update = await fetch(`${baseUrl}/rest/v1/closer_deals?id=eq.${encodeURIComponent(deal.deal_id)}&approval_token_hash=eq.${tokenHash}`, {
+          method: "PATCH", headers, body: JSON.stringify({ status: "PAYMENT_PENDING", approved_at: approvedAt, updated_at: approvedAt, ...(invoiceUrl ? { invoice_url: invoiceUrl } : {}) }), cache: "no-store",
+        });
+        if (!update.ok) return NextResponse.json({ ok: false, error: "Deal state update failed." }, { status: 502 });
+        const updated = await update.json() as Array<{id:string}>;
+        if (!Array.isArray(updated) || updated.length !== 1) return NextResponse.json({ ok: false, error: "Deal state update was not confirmed." }, { status: 409 });
+        return NextResponse.json({ ok: true, status: "PAYMENT_PENDING", deal_id: deal.deal_id, approved_at: approvedAt, invoice_url: invoiceUrl, message: invoiceUrl ? "Deal approved. Your crypto invoice is ready." : "Deal approved. NOWPayments is not configured; no invoice was generated." }, { headers: { "Cache-Control": "no-store" } });
+      }
+      return NextResponse.json({ ok: false, error: "Verified deal record was not found or is no longer awaiting approval." }, { status: 404 });
     }
-    if (!stateUpdated && isInquiryId) {
-      const update = await fetch(`${baseUrl}/rest/v1/portfolio_inquiries?id=eq.${encodeURIComponent(deal.deal_id)}`, {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify({ business_name: deal.company, project_tier: deal.tier, deal_status: "PAYMENT_PENDING", approved_amount_usd: deal.amount }),
-        cache: "no-store",
-      });
-      if (!update.ok) return NextResponse.json({ ok: false, error: "Deal state update failed; no approval was recorded." }, { status: 502 });
-      const rows = await update.json() as Array<{id: string}>;
-      stateUpdated = Array.isArray(rows) && rows.length === 1;
-    }
-    if (!stateUpdated) {
-      const audit = await fetch(`${baseUrl}/rest/v1/portfolio_deal_status_events`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          inquiry_id: deal.deal_id,
-          old_status: null,
-          new_status: "PAYMENT_PENDING",
-          changed_by: "hmac_approval_link",
-        }),
-        cache: "no-store",
-      });
-      if (!audit.ok) return NextResponse.json({ ok: false, error: "Approval audit write failed; no success was recorded." }, { status: 502 });
-    }
+    return NextResponse.json({ ok: false, error: "Unsupported deal identifier." }, { status: 400 });
   } catch {
     return NextResponse.json({ ok: false, error: "Approval storage is temporarily unavailable." }, { status: 502 });
   }
-  return NextResponse.json({ ok: true, status: "PAYMENT_PENDING", deal_id: deal.deal_id }, { headers: { "Cache-Control": "no-store" } });
 }
