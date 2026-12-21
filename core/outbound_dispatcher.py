@@ -1,0 +1,139 @@
+"""Fail-closed Resend dispatcher with durable suppression and send ledger."""
+from __future__ import annotations
+import hashlib, hmac, json, os, smtplib, ssl, time, uuid
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+MAX_PER_RUN=2
+MAX_PER_24H=24
+MIN_GAP_SECONDS=120
+TIERS=("Custom Web Platform MVP","Full-Stack SaaS Platform","Autonomous AI Agent Suite","Enterprise Workflow Automation","Multi-Agent Autonomous Operations","Custom Enterprise Architecture")
+
+class DispatchError(RuntimeError): pass
+
+def canonical_email(value:str)->str:
+    return value.strip().lower()
+
+def email_hash(value:str)->str:
+    return hashlib.sha256(canonical_email(value).encode()).hexdigest()
+
+class SupabaseREST:
+    def __init__(self,url:str,key:str,timeout:int=15):
+        if not url.startswith("https://") or not key: raise DispatchError("Supabase service configuration missing")
+        self.base=url.rstrip("/")+"/rest/v1/"; self.key=key; self.timeout=timeout
+    def request(self,table:str,*,method="GET",query="",body=None,prefer="return=representation"):
+        url=self.base+quote(table,safe="")+("?"+query if query else "")
+        data=None if body is None else json.dumps(body).encode()
+        req=Request(url,data=data,method=method,headers={"apikey":self.key,"Authorization":"Bearer "+self.key,"Content-Type":"application/json","Accept":"application/json","Prefer":prefer})
+        try:
+            with urlopen(req,timeout=self.timeout) as response:
+                raw=response.read()
+                return json.loads(raw) if raw else []
+        except HTTPError as exc:
+            detail=exc.read(1000).decode("utf-8","replace")
+            raise DispatchError(f"Supabase {table} returned HTTP {exc.code}: {detail}") from exc
+        except (URLError,TimeoutError) as exc: raise DispatchError(f"Supabase {table} unavailable") from exc
+
+def _now()->datetime: return datetime.now(timezone.utc)
+def _parse(value:str)->datetime:
+    stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
+    return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp
+
+def _send_resend(candidate:dict,headers:dict,env:dict)->str:
+    api_key=env.get("RESEND_API_KEY","")
+    sender=env.get("RESEND_FROM_EMAIL","")
+    if not api_key or not sender: raise DispatchError("Resend API key or verified sender is missing")
+    payload={"from":sender,"to":[candidate["email"]],"subject":candidate["subject"],"html":candidate["html"],"text":candidate["text"],"headers":headers}
+    req=Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),method="POST",headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"})
+    try:
+        with urlopen(req,timeout=20) as response: result=json.loads(response.read())
+    except HTTPError as exc: raise DispatchError(f"Resend rejected message with HTTP {exc.code}") from exc
+    except (URLError,TimeoutError) as exc: raise DispatchError("Resend transport unavailable") from exc
+    message_id=result.get("id")
+    if not isinstance(message_id,str) or not message_id: raise DispatchError("Resend did not return a message ID")
+    return message_id
+
+def _send_smtp(candidate:dict,headers:dict,env:dict)->str:
+    host=env.get("SMTP_HOST",""); user=env.get("SMTP_USER",""); password=env.get("SMTP_PASSWORD","")
+    sender=env.get("SMTP_FROM_EMAIL","")
+    if not all((host,user,password,sender)): raise DispatchError("Authenticated SMTP configuration incomplete")
+    message=EmailMessage(); message["From"]=sender; message["To"]=candidate["email"]; message["Subject"]=candidate["subject"]
+    for key,value in headers.items(): message[key]=value
+    message.set_content(candidate["text"]); message.add_alternative(candidate["html"],subtype="html")
+    with smtplib.SMTP_SSL(host,int(env.get("SMTP_PORT","465")),context=ssl.create_default_context(),timeout=20) as smtp:
+        smtp.login(user,password); refused=smtp.send_message(message)
+    if refused: raise DispatchError("SMTP refused recipient")
+    return "smtp:"+uuid.uuid4().hex
+
+def _unsubscribe(email:str,secret:str,base_url:str)->str:
+    if len(secret.encode())<32: raise DispatchError("UNSUBSCRIBE_HMAC_SECRET must be at least 32 bytes")
+    token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
+    return f"{base_url.rstrip('/')}/api/unsubscribe?email={quote(canonical_email(email))}&token={token}"
+
+def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sleep=time.sleep,mailer=None,now=None)->dict:
+    env=env or os.environ; current=now or _now()
+    if env.get("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"OUTREACH_DISABLED"}
+    if env.get("OUTBOUND_DISPATCHER_READY","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"DISPATCHER_NOT_READY"}
+    if not env.get("PUBLIC_SITE_URL") or not env.get("UNSUBSCRIBE_HMAC_SECRET"): raise DispatchError("public URL and unsubscribe signing secret required")
+    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]
+    recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&sent_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+    if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
+    bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(days=30)).isoformat()))
+    hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
+    if bounce and hard/len(bounce)>0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
+    for candidate in candidates:
+        if sent>=MAX_PER_RUN: skipped+=1; continue
+        email=canonical_email(str(candidate.get("email","")))
+        if not email or len(email)>254 or email.count("@")!=1: skipped+=1; errors.append("INVALID_EMAIL"); continue
+        if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue
+        digest=email_hash(email)
+        suppressed=db.request("suppression_list",query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
+        if suppressed: skipped+=1; errors.append("SUPPRESSED"); continue
+        # Any active public contact rate-limit record for the recipient hash blocks.
+        limits=db.request("public_contact_rate_limits",query="select=id&contact_hash=eq."+digest+"&limit=1")
+        if limits: skipped+=1; errors.append("RATE_LIMITED"); continue
+        recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&sent_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+        if len(recent)>=MAX_PER_24H: skipped+=1; errors.append("ROLLING_24H_CAP"); break
+        stamps=[_parse(row["sent_at"]) for row in recent if row.get("sent_at")]
+        if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
+            skipped+=1; errors.append("MINIMUM_GAP"); break
+        # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
+        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"resend" if env.get("RESEND_API_KEY") else "smtp","status":"CLAIMED"}
+        try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
+        except DispatchError as exc: skipped+=1; errors.append("CLAIM_FAILED"); continue
+        unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
+        headers={"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
+        try:
+            sender=mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
+            message_id=sender(candidate,headers,env)
+            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
+            sent+=1; current=_now()
+            if sent<MAX_PER_RUN and len(candidates)>sent: sleep(MIN_GAP_SECONDS)
+        except Exception as exc:
+            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"FAILED"})
+            errors.append(type(exc).__name__); skipped+=1
+    return {"sent":sent,"skipped":skipped,"errors":errors,"run_id":run_id}
+
+def load_candidates(db:SupabaseREST)->list[dict]:
+    # Only leads explicitly marked READY_FOR_DISPATCH with a vetted contact and authored message.
+    rows=db.request("platform_leads",query="select=id,canonical_email,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&limit=50")
+    result=[]
+    for row in rows:
+        hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
+        if not email or not hints.get("outbound_approved") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
+        result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":email,"tier_label":row.get("tier_label"),"subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],"client_country":row.get("client_country")})
+    return result
+
+def main()->int:
+    if os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true":
+        print("SAFE_SKIP: ENABLE_AUTONOMOUS_OUTREACH is false; no outbound mail attempted."); return 0
+    db=SupabaseREST(os.getenv("SUPABASE_URL",""),os.getenv("SUPABASE_SERVICE_ROLE_KEY",""))
+    leads=load_candidates(db)
+    result=dispatch_batch(leads,db=db)
+    print(json.dumps(result,sort_keys=True)); return 0
+
+if __name__=="__main__": raise SystemExit(main())
