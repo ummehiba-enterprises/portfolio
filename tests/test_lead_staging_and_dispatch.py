@@ -1,0 +1,114 @@
+from datetime import datetime, timezone
+import hashlib
+
+import dns.resolver
+import pytest
+
+from core.sales_orchestrator import LeadStagingError, stage_candidate_lead
+from core.outbound_dispatcher import dispatch_batch, email_hash
+
+
+class FakeResolver:
+    def resolve(self, domain, record_type, lifetime):
+        assert record_type == "MX"
+        return [type("MX", (), {"exchange": "mx.example.test."})()]
+
+
+class FakeDB:
+    def __init__(self):
+        self.leads = []
+        self.ledger = []
+        self.suppression = []
+
+    def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+        if table == "suppression_list":
+            return self.suppression
+        if table == "public_contact_rate_limits":
+            return []
+        if table == "platform_leads" and method == "POST":
+            row = {**body, "id": "lead-" + str(len(self.leads) + 1)}
+            self.leads.append(row)
+            return [row]
+        if table == "outbound_delivery_ledger":
+            if method == "POST":
+                key = (body["campaign_key"], body["recipient_hash"])
+                if any((r["campaign_key"], r["recipient_hash"]) == key for r in self.ledger):
+                    from core.outbound_dispatcher import DispatchError
+                    raise DispatchError("unique campaign/hash constraint")
+                self.ledger.append(dict(body))
+                return [body]
+            if method == "PATCH":
+                for row in self.ledger:
+                    if row["recipient_hash"] in query:
+                        row.update(body)
+                return [body]
+            if "status=in.(DELIVERED,HARD_BOUNCED)" in query:
+                return []
+            return []
+        raise AssertionError(table)
+
+
+def test_stages_mx_verified_priced_compliant_candidate():
+    db = FakeDB()
+    result = stage_candidate_lead(
+        {"email": "Pilot@Example.test", "company": "Global Tech Pilot", "country": "US",
+         "tier_key": "professional", "business_relevance_score": 0.9},
+        db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40}, resolver=FakeResolver(),
+    )
+    row = result["lead"]
+    assert row["status"] == "READY_FOR_DISPATCH"
+    assert row["contact_hints"]["mx_verified"] is True
+    assert result["base_usd"] == 2500 and result["sprint_usd"] == 3125
+    assert result["recipient_hash"] == hashlib.sha256(b"pilot@example.test").hexdigest()
+    assert "71-75 Shelton Street" in row["contact_hints"]["body_text"]
+    assert "List" not in row["contact_hints"]["body_text"]
+    assert "api/unsubscribe?token=" not in result["pitch"]["unsubscribe_url"]
+    assert "token=" in result["pitch"]["unsubscribe_url"]
+
+
+def test_suppression_blocks_staging_before_insert():
+    db = FakeDB()
+    digest = email_hash("pilot@example.test")
+    db.suppression = [{"email_hash": digest}]
+    with pytest.raises(LeadStagingError, match="SUPPRESSED_RECIPIENT"):
+        stage_candidate_lead(
+            {"email": "pilot@example.test", "company": "Global Tech Pilot", "country": "US",
+             "business_relevance_score": 0.9},
+            db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40}, resolver=FakeResolver(),
+        )
+    assert not db.leads
+
+
+def test_missing_mx_fails_closed(monkeypatch):
+    class NoMX:
+        def resolve(self, *args, **kwargs):
+            raise dns.resolver.NoAnswer
+    with pytest.raises(LeadStagingError, match="MX_NOT_VERIFIED"):
+        from core.sales_orchestrator import verify_domain_mx
+        verify_domain_mx("pilot@example.test", resolver=NoMX())
+
+
+def test_duplicate_hash_claim_blocks_second_send():
+    db = FakeDB()
+    lead = {"lead_id": "lead-1", "campaign_key": "same-campaign",
+            "email": "pilot@example.test", "tier_label": "Autonomous AI Agent Suite",
+            "subject": "A truthful B2B proposal", "text": "Relevant proposal.",
+            "html": "<p>Relevant proposal.</p>", "mx_verified": True, "outbound_approved": True,
+            "compliance": {"client_country": "US", "business_relevance_score": 0.9,
+                           "subject_is_truthful": True}}
+    env = {"ENABLE_AUTONOMOUS_OUTREACH": "true", "OUTBOUND_DISPATCHER_READY": "true",
+           "PUBLIC_SITE_URL": "https://ummehiba-agency-hq.vercel.app",
+           "UNSUBSCRIBE_HMAC_SECRET": "s" * 40,
+           "BUSINESS_POSTAL_ADDRESS": "71-75 Shelton Street, London, WC2H 9JQ",
+           "RESEND_API_KEY": "mock"}
+    calls = []
+    def transport(candidate, headers, environment):
+        calls.append(candidate["email"])
+        return "mock-message-1"
+    result = dispatch_batch([lead, dict(lead)], db=db, env=env, mailer=transport,
+                            sleep=lambda _: None, now=datetime.now(timezone.utc))
+    assert result["sent"] == 1
+    assert len(calls) == 1
+    assert len(db.ledger) == 1
+    assert db.ledger[0]["status"] == "SENT"
+    assert db.ledger[0]["recipient_hash"] == email_hash("pilot@example.test")
