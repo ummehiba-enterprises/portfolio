@@ -74,8 +74,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 (() => { const button=document.getElementById("approve"); const notice=document.getElementById("notice");
 button.addEventListener("click",async()=>{button.disabled=true;notice.textContent="Submitting approval…";
 try{const response=await fetch("/api/approve-deal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:${JSON.stringify(token)}})});
-const data=await response.json();if(!response.ok)throw new Error(data.error||"Approval could not be recorded.");
-notice.textContent="Deal approved. Status: "+data.status+". Deal ID: "+data.deal_id;
+const contentType=response.headers.get("content-type")||"";
+let data;
+if(contentType.includes("application/json")){data=await response.json();}
+else{const html=await response.text();const doc=new DOMParser().parseFromString(html,"text/html");data={ok:response.ok,message:doc.querySelector("h1")?.textContent||"Approval response received."};}
+if(!response.ok)throw new Error(data.error||data.message||"Approval could not be recorded.");
+notice.textContent=data.message||("Deal approved. Status: "+data.status+". Deal ID: "+data.deal_id);
 }catch(error){notice.textContent=error instanceof Error?error.message:"Approval failed.";notice.classList.add("error");button.disabled=false;}});
 })();
 </script>`;
@@ -121,12 +125,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ ok: true, status: "PAYMENT_PENDING", deal_id: deal.deal_id, approved_at: approvedAt, invoice_url: null, message: "Deal approved. Invoice creation must be completed through the configured payment provider." }, { headers: { "Cache-Control": "no-store" } });
       }
       // No closer row: persist an audit event with the signed deal payload. Do not silently claim invoice creation.
-      const audit = await fetch(`${baseUrl}/rest/v1/portfolio_deal_status_events`, {
-        method: "POST", headers,
-        body: JSON.stringify({ inquiry_id: deal.deal_id, old_status: null, new_status: "PAYMENT_PENDING", changed_by: "hmac_approval_link", metadata: { company: deal.company, tier: deal.tier, amount: deal.amount, token_hash: tokenHash, approved_at: approvedAt } }),
+      const audit = await fetch(`${baseUrl}/rest/v1/closer_deals?on_conflict=id`, {
+        method: "POST", headers: { ...headers, Prefer: "resolution=merge-duplicates,return=representation" },
+        body: JSON.stringify({ id: deal.deal_id, company: deal.company, tier: deal.tier,
+          tier_label: deal.tier, locked_price: Math.max(1000, deal.amount),
+          final_amount_usd: Math.max(1000, deal.amount), status: "PAYMENT_PENDING",
+          approval_token_hash: tokenHash, approved_at: approvedAt }),
         cache: "no-store",
       });
-      if (!audit.ok) return NextResponse.json({ ok: false, error: "Approval audit write failed; no success was recorded." }, { status: 502 });
+      if (!audit.ok) return NextResponse.json({ ok: false, error: "Approval audit upsert failed; no success was recorded." }, { status: 502 });
       return NextResponse.json({ ok: true, status: "PAYMENT_PENDING", deal_id: deal.deal_id, approved_at: approvedAt, invoice_url: null, audited: true }, { headers: { "Cache-Control": "no-store" } });
     }
     return NextResponse.json({ ok: false, error: "Unsupported deal identifier." }, { status: 400 });
