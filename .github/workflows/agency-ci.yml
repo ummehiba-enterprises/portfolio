@@ -22,7 +22,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install pytest dnspython
-      - run: python -m pytest -q
+      - name: Verify Supabase migration chain
+        run: python scripts/verify_migrations.py
+      - name: Focused autonomous Hunter/Closer tests
+        run: python -m pytest -v tests/test_autonomous_hunter_and_dispatch.py
+      - name: Full repository test suite
+        run: python -m pytest -v
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

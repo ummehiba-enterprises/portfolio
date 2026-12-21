@@ -54,6 +54,9 @@ def test_combined_dispatch_lifecycle_is_throttled_suppression_safe_and_bounded(m
                 return []
             if table != "outbound_delivery_ledger":
                 raise AssertionError("Unexpected table: " + table)
+            if "recipient_hash=eq." in query and method == "GET":
+                digest = query.split("recipient_hash=eq.", 1)[1].split("&", 1)[0]
+                return [row for row in self.rows if row.get("recipient_hash") == digest]
             if method == "POST":
                 row = dict(body)
                 row["id"] = "cold-" + str(len(self.rows))
