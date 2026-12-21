@@ -136,3 +136,13 @@ def test_catalog_duplicate_recipient_in_ledger_is_rejected(monkeypatch):
     assert result["staged"] == 0
     assert result["rejected"] >= 1
     assert db.leads == []
+
+
+def test_sensitive_query_parameters_are_never_in_hunter_log_urls():
+    value = hunter_discovery._safe_log_url(
+        "https://api.example.test/search?api_key=secret-token&token=private#fragment"
+    )
+    assert value == "https://api.example.test/search"
+    assert "secret-token" not in value
+    assert "private" not in value
+    assert "api_key=" not in value
