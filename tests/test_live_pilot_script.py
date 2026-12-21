@@ -77,6 +77,20 @@ def test_live_mode_requires_valid_readback_before_discord():
     assert called == []
 
 
+def test_live_dispatch_rejects_non_204_discord_response(monkeypatch):
+    class DB:
+        def round_trip(self):
+            return {"ok": True, "write": True, "read": True, "delete": True, "remaining_rows": 0}
+    monkeypatch.setattr("scripts.run_live_pilot.mx_probe", lambda *a, **k: {"ok": True})
+    env = {"DEAL_APPROVAL_HMAC_SECRET": SECRET,
+           "SUPABASE_URL": "https://miunbukzbfzhjpbtzmxa.supabase.co",
+           "SUPABASE_SERVICE_ROLE_KEY": "test",
+           "DISCORD_BOSS_WEBHOOK_URL": "https://discord.com/api/webhooks/test"}
+    with pytest.raises(RuntimeError, match="HTTP 204"):
+        run(["--live-discord"], environ=env, supabase_factory=lambda *a: DB(),
+            http_sender=lambda *a, **k: 200, logger=lambda _: None)
+
+
 def test_live_dispatch_http_error_propagates_without_email(monkeypatch):
     class DB:
         def round_trip(self):
@@ -95,19 +109,66 @@ def test_live_dispatch_http_error_propagates_without_email(monkeypatch):
     assert EmailKillSwitch().send()["sent"] is False
 
 
-def test_supabase_probe_cleans_up_even_if_readback_fails(monkeypatch):
+def test_live_dns_failure_blocks_discord_dispatch(monkeypatch):
+    class DB:
+        def round_trip(self):
+            return {"ok": True, "write": True, "read": True, "delete": True, "remaining_rows": 0}
+    monkeypatch.setattr("scripts.run_live_pilot.mx_probe", lambda *a, **k: {"ok": False})
+    called = []
+    env = {"DEAL_APPROVAL_HMAC_SECRET": SECRET,
+           "SUPABASE_URL": "https://miunbukzbfzhjpbtzmxa.supabase.co",
+           "SUPABASE_SERVICE_ROLE_KEY": "test",
+           "DISCORD_BOSS_WEBHOOK_URL": "https://discord.com/api/webhooks/test"}
+    with pytest.raises(RuntimeError, match="DNS MX probe failed"):
+        run(["--live-discord"], environ=env, supabase_factory=lambda *a: DB(),
+            http_sender=lambda *a, **k: called.append(True), logger=lambda _: None)
+    assert called == []
+
+
+def test_supabase_probe_verifies_delete_with_secondary_read(monkeypatch):
     calls = []
     class Response:
         status = 201
+        def __init__(self, payload): self.payload = payload
         def __enter__(self): return self
         def __exit__(self, *args): return False
-        def read(self):
-            if len(calls) == 1: return json.dumps([{"id": "pilot-id"}]).encode()
-            return b"[]"
+        def read(self): return json.dumps(self.payload).encode()
     def fake_urlopen(request, timeout):
-        calls.append(request.get_method())
-        return Response()
+        method = request.get_method()
+        calls.append(method)
+        if method == "POST":
+            return Response([{"id": "pilot-id"}])
+        if method == "GET" and calls.count("GET") == 1:
+            marker = urllib.parse.parse_qs(urllib.parse.urlparse(request.full_url).query)["source_event"][0].removeprefix("eq.")
+            return Response([{"id": "pilot-id", "source_event": marker}])
+        return Response([])
+    import urllib.parse
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     result = SupabaseProbe("https://example.supabase.co", "test-key").round_trip()
-    assert result["ok"] is False
-    assert calls == ["POST", "GET", "DELETE"]
+    assert result["ok"] is True
+    assert result["delete"] is True
+    assert result["remaining_rows"] == 0
+    assert calls == ["POST", "GET", "DELETE", "GET"]
+
+
+def test_supabase_probe_fails_if_delete_is_not_confirmed(monkeypatch):
+    calls = []
+    class Response:
+        status = 201
+        def __init__(self, payload): self.payload = payload
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return json.dumps(self.payload).encode()
+    def fake_urlopen(request, timeout):
+        calls.append(request.get_method())
+        if request.get_method() == "POST": return Response([{"id": "pilot-id"}])
+        if request.get_method() == "GET" and calls.count("GET") == 1:
+            import urllib.parse
+            marker = urllib.parse.parse_qs(urllib.parse.urlparse(request.full_url).query)["source_event"][0]
+            return Response([{"id": "pilot-id", "source_event": marker}])
+        if request.get_method() == "DELETE": return Response([])
+        return Response([{"id": "pilot-id"}])
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(RuntimeError, match="delete confirmation"):
+        SupabaseProbe("https://example.supabase.co", "test-key").round_trip()
+    assert calls == ["POST", "GET", "DELETE", "GET"]
