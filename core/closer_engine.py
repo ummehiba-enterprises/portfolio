@@ -150,3 +150,8 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
                           secret=secret,public_url=public_url,discord_transport=discord_transport,
                           send_discord=send_discord,now=now)
     return {**result,"proposal":proposal,"response_queued":queued,"deal":deal}
+
+
+def handle_inbound_reply(*args, **kwargs)->dict:
+    """Compatibility entrypoint for verified inbound adapters; persists payment status via process_inbound_reply."""
+    return process_inbound_reply(*args, **kwargs)
