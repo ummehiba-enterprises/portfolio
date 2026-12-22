@@ -50,7 +50,8 @@ def _domain(lead: Mapping[str, Any]) -> str:
 
 def detect_jurisdiction(lead: Mapping[str, Any]) -> str:
     domain = _domain(lead)
-    country = _country(lead.get("client_country") or lead.get("country"))
+    declared_country = _country(lead.get("client_country"))
+    country = declared_country if declared_country not in {"", "GLOBAL", "UNKNOWN"} else _country(lead.get("country"))
     geo = lead.get("geographic_metadata") or lead.get("geo") or {}
     if isinstance(geo, Mapping):
         country = _country(geo.get("country_code") or geo.get("country") or country)
