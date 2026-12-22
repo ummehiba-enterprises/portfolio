@@ -470,7 +470,7 @@ class HunterDiscoveryEngine:
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
-        staged, rejected, seen, passed_bases = [], [], set(), []
+        staged, rejected, seen, passed_bases, junk_refs = [], [], set(), [], set()
         source_counts = {}
         self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
@@ -483,7 +483,11 @@ class HunterDiscoveryEngine:
             research_saved = persist_research_prospects(self.db, results)
             junk_results = [row for row in results
                             if is_blocked_domain(str(row.get("website") or row.get("url") or row.get("source_reference") or ""))]
-            rejected.extend(["JUNK_DOMAIN"] * len(junk_results))
+            for junk_row in junk_results:
+                junk_ref = str(junk_row.get("source_reference") or junk_row.get("url") or junk_row.get("website") or "").strip().lower()
+                if junk_ref and junk_ref not in junk_refs:
+                    junk_refs.add(junk_ref)
+                    rejected.append("JUNK_DOMAIN")
             purge_junk_domains(self.db)
             for result in results:
                 source = str(result.get("source") or "unknown")
@@ -531,7 +535,8 @@ class HunterDiscoveryEngine:
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+                    "junk_domains_filtered": len(junk_refs),
                     "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                     "passed_consent": passed_bases.count("consent"),
                     "rejection_breakdown": dict(Counter(rejected)),
@@ -555,7 +560,8 @@ class HunterDiscoveryEngine:
             else:
                 process(self._catalog_results())
             if len(staged) >= target_count:
-                return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+                        "junk_domains_filtered": len(junk_refs),
                         "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                         "passed_consent": passed_bases.count("consent"),
                         "rejection_breakdown": dict(Counter(rejected)),
@@ -564,7 +570,8 @@ class HunterDiscoveryEngine:
                         "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
-        return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+                "junk_domains_filtered": len(junk_refs),
                 "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                 "passed_consent": passed_bases.count("consent"),
                 "rejection_breakdown": dict(Counter(rejected)),
