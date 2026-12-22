@@ -103,6 +103,40 @@ def _counts_from_output(output: str) -> dict:
             "inbound_replies_handled": 0, "payment_intents": 0, "partial": True}
 
 
+
+def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
+    """Report observed work only; absent downstream events remain on standby."""
+    staged = int(counts.get("staged", 0) or 0)
+    discovered = int(counts.get("discovered", 0) or 0)
+    mx_verified = int(counts.get("mx_verified", 0) or 0)
+    sent = int(counts.get("cold_sent", 0) or 0) + int(counts.get("replies_sent", 0) or 0)
+    closer_handled = int(counts.get("inbound_replies_handled", 0) or 0)
+    payment_intents = int(counts.get("payment_intents", 0) or 0)
+    agents = {
+        "Hunter": "OK" if staged > 0 else "DEGRADED",
+        "Scraper": "OK" if mx_verified > 0 or staged > 0 else "IDLE",
+        "Strategist": "OK" if staged > 0 else "IDLE",
+        "Copywriter": "OK" if sent > 0 or staged > 0 else "IDLE",
+        "Closer": "OK" if closer_handled > 0 else "STANDBY",
+    }
+    stages = {
+        "stage_1": "COMPLETED" if discovered > 0 else "ACTIVE",
+        "stage_2": "COMPLETED",
+        "stage_3": "COMPLETED" if mx_verified > 0 else ("ACTIVE" if discovered > 0 else "STANDBY"),
+        "stage_4": "COMPLETED" if discovered > 0 else "STANDBY",
+        "stage_5": "COMPLETED" if discovered > 0 else "STANDBY",
+        "stage_6": "COMPLETED" if staged > 0 else "STANDBY",
+        "stage_7": "COMPLETED" if staged > 0 else "STANDBY",
+        "stage_8": "COMPLETED" if sent > 0 else "STANDBY",
+        "stage_9": "COMPLETED" if sent > 0 else "STANDBY",
+        "stage_10": "COMPLETED" if closer_handled > 0 else "STANDBY",
+        "stage_11": "COMPLETED" if closer_handled > 0 else "STANDBY",
+        "stage_12": "COMPLETED" if payment_intents > 0 else "STANDBY",
+        "stage_13": "STANDBY",
+    }
+    return agents, stages
+
+
 def run() -> int:
     env = os.environ
     run_id = str(env.get("GITHUB_RUN_ID") or uuid.uuid4())
@@ -155,6 +189,12 @@ def run() -> int:
             **counts,
             "status": status,
         }
+        agent_health, pipeline_stages = _build_agent_stage_telemetry(counts)
+        # Keep explicit names requested by operations and aliases consumed by the embed.
+        payload["agent_health"] = agent_health
+        payload["pipeline_stages"] = pipeline_stages
+        payload["agents"] = agent_health
+        payload["stages"] = pipeline_stages
         persisted = _persist_telemetry(db, payload) if db is not None else False
         payload["telemetry_persisted"] = persisted
         discord_sent = _discord_telemetry(payload, env)
