@@ -8,7 +8,6 @@ from core.hunter_discovery import HunterDiscoveryEngine
 from core.queue_catalyst import QueueCatalyst
 from core.sales_orchestrator import stage_candidate_lead, verify_domain_mx
 from core.pricing_engine import quote
-from core.lead_gatekeeper import sandbox_consent_metadata
 
 
 class FakeResolver:
@@ -102,7 +101,14 @@ def test_direct_feed_targets_are_mx_checked_and_priced_at_or_above_floor(monkeyp
         "source": "direct_official_site_feed",
         "website": "https://verified-business.example",
     }
-    candidate.update(sandbox_consent_metadata("pytest://direct-feed/staging"))
+    candidate.update({
+        "source_reference": "https://verified-business.example/contact",
+        "public_business_context": True,
+        "corporate_subscriber_verified": True,
+        "lia_purpose": "B2B software services relevant to the published business offering",
+        "lia_necessity": "The published business email is the available direct professional contact channel",
+        "lia_balancing": "One relevant personalized message, clear sender identity, opt-out, and no sensitive data",
+    })
     result = stage_candidate_lead(candidate, db=db,
         env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40}, resolver=FakeResolver())
     assert result["mx_hosts"] == ["mx.example.test"]
@@ -143,7 +149,8 @@ def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_ha
                 "compliance": {"client_country": "US", "business_relevance_score": 0.9,
                     "lia_basis": "Publicly listed business contact relevant to our service.",
                     "public_business_context": True, "subject_is_truthful": True},
-                **sandbox_consent_metadata(f"pytest://direct-feed/dispatch/{i}"),
+                "legal_basis": "legitimate_interest", "email_type": "corporate_personal",
+                "jurisdiction": "US", "lia_recorded": True,
             },
         })
     monkeypatch.setattr(dispatcher, "evaluate_compliance",
