@@ -72,7 +72,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       public_founder_context=candidate.get("public_founder_context") is True)
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
-      "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":True,"public_founder_context":bool(candidate.get("public_founder_context")),
+      "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":bool(candidate.get("public_business_context")),"public_founder_context":bool(candidate.get("public_founder_context")),
       "subject_is_truthful":True,"compliance":pitch["compliance"],"recipient_hash":digest,"source":candidate.get("source"),"source_reference":candidate.get("source_reference"),"website":candidate.get("website"),**permission_audit,
       "lia_purpose":candidate.get("lia_purpose"),"lia_necessity":candidate.get("lia_necessity"),"lia_balancing":candidate.get("lia_balancing")}
     row={"title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
