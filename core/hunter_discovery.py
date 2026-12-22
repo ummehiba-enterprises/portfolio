@@ -387,6 +387,7 @@ class HunterDiscoveryEngine:
             raise ValueError("target_count must be between 1 and 20")
         staged, rejected, seen = [], [], set()
         source_counts = {}
+        self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
             return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
