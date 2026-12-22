@@ -52,7 +52,7 @@ def _safe(value: Any, limit: int = 900) -> str:
 def pipeline_health(stages: Mapping[str, Any], agents: Mapping[str, Any]) -> str:
     """Missing/unknown evidence is DEGRADED; never infer healthy from absence."""
     expected_stages = {f"stage_{i}" for i in range(1, 14)}
-    expected_agents = {"Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement"}
+    expected_agents = {"Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement", "Booster", "Catalyst"}
     if not expected_stages.issubset(stages) or not expected_agents.issubset(agents):
         return "DEGRADED"
     stage_ok = {"HEALTHY", "COMPLETED"}
@@ -90,9 +90,9 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
         {"name": "🤝 Closer & Negotiation", "value": "Inbound replies handled: {0}\nPayment intents: {1}".format(int(event.get("inbound_replies_handled", 0) or 0), int(event.get("payment_intents", 0) or 0)), "inline": True},
         {"name": "💰 Settled Revenue", "value": "Verified paid revenue: " + "$" + format(revenue, ",.2f") + "\nVerified TxID: " + _safe(", ".join(txids) if txids else "None"), "inline": True},
     ]
-    agent_names = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement")
-    safe_agents = {name: str(agents.get(name, "DEGRADED")) for name in agent_names}
-    fields.append({"name": "8-Agent Health", "value": " | ".join(name + ": " + safe_agents[name] for name in agent_names), "inline": False})
+    agent_names = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement", "Booster", "Catalyst")
+    safe_agents = {name: str(agents.get(name, "STANDBY")) if str(agents.get(name, "STANDBY")) in {"OK", "ACTIVE", "STANDBY"} else "DEGRADED" for name in agent_names}
+    fields.append({"name": "10-Agent Health", "value": " | ".join(name + ": " + safe_agents[name] for name in agent_names), "inline": False})
     stage_lines = ["Stage {0:02d}: {1}".format(i, _safe(stages.get("stage_" + str(i), "UNKNOWN"), 80)) for i in range(1, 14)]
     fields.append({"name": "13-Stage Pipeline", "value": "\n".join(stage_lines), "inline": False})
     return {"content": "", "embeds": [{"title": "📊 [PRODUCTION SALES CYCLE REPORT]", "color": color,
