@@ -249,3 +249,49 @@ def test_run_telemetry_persists_reported_mx_verification_count():
     )
     assert ok is True
     assert db.row["mx_verified_count"] == 5
+
+
+def test_crawler_extracts_case_insensitive_global_legal_entity_and_registration_markers():
+    def fake_get(url, timeout=1.5):
+        return (
+            "<html><head><title>Wise</title></head><body>"
+            "<div>WISE PAYMENTS LIMITED</div>"
+            "<footer>Registered Office: London. Company No: 07209813</footer>"
+            "<p>ABN: 12 345 678 901 ACN: 123 456 789</p>"
+            "</body></html>"
+        )
+
+    crawler = DomainContactCrawler(fake_get)
+    crawler.crawl("https://wise.com")
+    evidence = crawler.last_evidence
+    assert evidence["legal_entity_text_verified"] is True
+    assert any("limited" in marker.lower() for marker in evidence["legal_entity_markers"])
+    assert evidence["registration_numbers"]
+    assert evidence["proof_urls"]
+
+
+def test_crawler_recognizes_us_legal_forms_case_insensitively():
+    def fake_get(url, timeout=1.5):
+        return "<html><body>Example llc. ACME, INC. Registered office: Main St.</body></html>"
+
+    crawler = DomainContactCrawler(fake_get)
+    crawler.crawl("https://example.com")
+    markers = " ".join(crawler.last_evidence["legal_entity_markers"]).lower()
+    assert "llc" in markers
+    assert "inc" in markers
+
+
+def test_au_role_relevance_accepts_relevant_software_category_with_public_official_contact():
+    ok, evidence = _infer_role_relevance(
+        {"url": "https://software.example/contact", "niche": "software_development"},
+        {
+            "domain": "software.example",
+            "contact_page_urls": ["https://software.example/contact"],
+            "published_emails": ["hello@software.example"],
+            "publicly_published": True,
+            "no_unsolicited_statement": True,
+        },
+        email="hello@software.example",
+    )
+    assert ok is True
+    assert evidence["category_match"] is True
