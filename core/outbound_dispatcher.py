@@ -211,7 +211,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             candidate.update(gate_lead)
         gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
         if not gate_ok:
-            errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED_RECIPIENT" else "LEAD_GATE:" + gate_reason)
+            errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason)
             skipped += 1; continue
         permission_audit = {key: candidate[key] for key in ("consent_type", "consent_source", "consent_reference", "consent_granted_at")}
         compliance_lead=dict(candidate.get("compliance") or {})
