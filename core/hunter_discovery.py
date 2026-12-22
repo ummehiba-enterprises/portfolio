@@ -443,5 +443,6 @@ class HunterDiscoveryEngine:
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
         return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                "catalyst": catalyst_result,
                 "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                 "reason": reason}
