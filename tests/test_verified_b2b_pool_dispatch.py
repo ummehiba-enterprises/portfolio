@@ -80,6 +80,7 @@ def dispatch_candidate(email="buyer@example.com"):
         "campaign_key": "lead-1",
         "email": email,
         "tier_label": "Autonomous AI Agent Suite",
+        "target_budget": 2200,
         "subject": "A relevant platform proposal",
         "text": "Authorized test message",
         "html": "<p>Authorized test message</p>",
