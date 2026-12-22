@@ -101,10 +101,11 @@ def dispatch_candidate(email="buyer@example.com"):
     }
 
 
-def test_permission_gate_requires_valid_auditable_consent():
-    assert verify_permission(permission())["consent_type"] == "authorized_seed_test"
-    with pytest.raises(PermissionGateError):
-        verify_permission({"is_permission_verified": True, "consent_type": "public_listing"})
+def test_permission_gate_accepts_documented_lia_and_rejects_unverified_personal_mailbox():
+    assert verify_permission(permission())["legal_basis"] == "legitimate_interest"
+    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+        verify_permission({"email": "owner@gmail.com", "country": "US",
+            "source_reference": "https://example.com/contact", "public_business_context": True})
 
 
 def test_catalyst_staging_enforces_mx_and_1000_floor(monkeypatch):
