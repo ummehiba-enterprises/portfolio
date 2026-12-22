@@ -94,48 +94,55 @@ def _counts_from_output(output: str) -> dict:
             "source_summary": str(discovery.get("source_summary") or discovery.get("sources") or "Not reported"),
             "inbound_replies_handled": int(dispatch.get("inbound_replies_handled", 0) or 0),
             "payment_intents": int(dispatch.get("payment_intents", 0) or 0),
+            "crawler_pages": int(discovery.get("crawler_pages", 0) or 0),
+            "contacts_extracted": int(discovery.get("contacts_extracted", 0) or 0),
+            "payment_ipn_verified": int(dispatch.get("payment_ipn_verified", 0) or 0),
             "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")
                         or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }
     return {"discovered": 0, "rejected": 0, "staged": 0,
             "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
             "duplicates_dropped": 0, "source_summary": "Not reported",
-            "inbound_replies_handled": 0, "payment_intents": 0, "partial": True}
+            "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "partial": True}
 
 
 
 def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
-    """Report observed work only; absent downstream events remain on standby."""
-    staged = int(counts.get("staged", 0) or 0)
+    """Report the eight distinct agents from observed run evidence only."""
     discovered = int(counts.get("discovered", 0) or 0)
+    staged = int(counts.get("staged", 0) or 0)
     mx_verified = int(counts.get("mx_verified", 0) or 0)
     sent = int(counts.get("cold_sent", 0) or 0) + int(counts.get("replies_sent", 0) or 0)
-    closer_handled = int(counts.get("inbound_replies_handled", 0) or 0)
+    inbound = int(counts.get("inbound_replies_handled", 0) or 0)
     payment_intents = int(counts.get("payment_intents", 0) or 0)
+    ipn_verified = int(counts.get("payment_ipn_verified", 0) or 0)
+    crawled = int(counts.get("crawler_pages", 0) or 0) or int(counts.get("contacts_extracted", 0) or 0)
     agents = {
-        "Hunter": "OK" if staged > 0 else "DEGRADED",
-        "Scraper": "OK" if mx_verified > 0 or staged > 0 else "IDLE",
-        "Strategist": "OK" if staged > 0 else "IDLE",
-        "Copywriter": "OK" if sent > 0 or staged > 0 else "IDLE",
-        "Closer": "OK" if closer_handled > 0 else "STANDBY",
+        "Scout": "OK" if discovered > 0 else "DEGRADED",
+        "Crawler": "OK" if crawled > 0 or mx_verified > 0 else ("ACTIVE" if discovered > 0 else "STANDBY"),
+        "Gatekeeper": "OK" if mx_verified > 0 else ("DEGRADED" if discovered > 0 else "STANDBY"),
+        "Strategist": "OK" if staged > 0 else ("ACTIVE" if mx_verified > 0 else "STANDBY"),
+        "Copywriter": "OK" if staged > 0 or sent > 0 else "STANDBY",
+        "Dispatcher": "OK" if sent > 0 else ("ACTIVE" if staged > 0 else "STANDBY"),
+        "Closer": "OK" if inbound > 0 or payment_intents > 0 else "STANDBY",
+        "Settlement": "OK" if ipn_verified > 0 else "STANDBY",
     }
     stages = {
         "stage_1": "COMPLETED" if discovered > 0 else "ACTIVE",
-        "stage_2": "COMPLETED",
+        "stage_2": "COMPLETED" if crawled > 0 or discovered > 0 else "STANDBY",
         "stage_3": "COMPLETED" if mx_verified > 0 else ("ACTIVE" if discovered > 0 else "STANDBY"),
-        "stage_4": "COMPLETED" if discovered > 0 else "STANDBY",
-        "stage_5": "COMPLETED" if discovered > 0 else "STANDBY",
+        "stage_4": "COMPLETED" if staged > 0 else "STANDBY",
+        "stage_5": "COMPLETED" if staged > 0 else "STANDBY",
         "stage_6": "COMPLETED" if staged > 0 else "STANDBY",
-        "stage_7": "COMPLETED" if staged > 0 else "STANDBY",
+        "stage_7": "COMPLETED" if sent > 0 else "STANDBY",
         "stage_8": "COMPLETED" if sent > 0 else "STANDBY",
-        "stage_9": "COMPLETED" if sent > 0 else "STANDBY",
-        "stage_10": "COMPLETED" if closer_handled > 0 else "STANDBY",
-        "stage_11": "COMPLETED" if closer_handled > 0 else "STANDBY",
-        "stage_12": "COMPLETED" if payment_intents > 0 else "STANDBY",
-        "stage_13": "STANDBY",
+        "stage_9": "COMPLETED" if inbound > 0 else "STANDBY",
+        "stage_10": "COMPLETED" if inbound > 0 else "STANDBY",
+        "stage_11": "COMPLETED" if payment_intents > 0 else "STANDBY",
+        "stage_12": "COMPLETED" if ipn_verified > 0 else "STANDBY",
+        "stage_13": "COMPLETED" if ipn_verified > 0 else "STANDBY",
     }
     return agents, stages
-
 
 def run() -> int:
     env = os.environ
