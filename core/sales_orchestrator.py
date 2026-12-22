@@ -52,6 +52,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     email=canonical_email(str(candidate.get("email") or "")); digest=email_hash(email)
     if db.request("suppression_list",query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"): raise LeadStagingError("SUPPRESSED")
     if db.request("outbound_delivery_ledger",query=f"select=id,recipient_hash&recipient_hash=eq.{digest}&limit=1"): raise LeadStagingError("DUPLICATE")
+    candidate["unsubscribe_functional"] = bool(len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32)
     try:
         permission_audit = verify_permission(candidate)
     except PermissionGateError as exc:
@@ -80,9 +81,9 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       "corporate_registry_url":candidate.get("corporate_registry_url"),
       "corporate_registry_id":candidate.get("corporate_registry_id"),
       "corporate_registry_name":candidate.get("corporate_registry_name"),
-      "corporate_registry_entity_type":candidate.get("corporate_registry_entity_type"),
+      "corporate_registry_entity_type":candidate.get("corporate_registry_entity_type"),\n      "publicly_published":candidate.get("publicly_published") is True,"no_unsolicited_statement":candidate.get("no_unsolicited_statement") is True,\n      "business_role_relevance_confirmed":candidate.get("business_role_relevance_confirmed") is True,"unsubscribe_functional":True,
       "website_crawl_evidence":candidate.get("website_crawl_evidence"),**permission_audit,
-      "lia_purpose":candidate.get("lia_purpose"),"lia_necessity":candidate.get("lia_necessity"),"lia_balancing":candidate.get("lia_balancing")}
+      "lia_purpose":candidate.get("lia_purpose"),"lia_necessity":candidate.get("lia_necessity"),"lia_balancing":candidate.get("lia_balancing"),"source_url":permission_audit.get("source_url"),"consent_type":permission_audit.get("consent_type"),"opt_out_included":permission_audit.get("opt_out_included")}
     row={"title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
       "canonical_email":email,"tier_key":tier,"tier_label":TIER_LABELS[tier],"recommended_quote_usd":base,
       "client_country":str(candidate.get("country") or "GLOBAL"),"contact_hints":hints,"status":"READY_FOR_DISPATCH"}

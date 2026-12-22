@@ -84,7 +84,7 @@ def purge_junk_domains(db: Any) -> int:
 def record_gate_decision(db: Any, candidate: dict[str, Any], *,
                          legal_basis: str = "", jurisdiction: str = "",
                          email_type: str = "", lia_recorded: bool = False,
-                         rejection_reason: str = "") -> bool:
+                         rejection_reason: str = "", consent_type: str = "",\n                         source_url: str = "", opt_out_included: bool = False) -> bool:
     reference = str(candidate.get("source_reference") or "").strip()
     if not reference:
         return False
@@ -102,7 +102,7 @@ def record_gate_decision(db: Any, candidate: dict[str, Any], *,
         "lia_purpose": str(candidate.get("lia_purpose") or "")[:1000] or None,
         "lia_necessity": str(candidate.get("lia_necessity") or "")[:1000] or None,
         "lia_balancing": str(candidate.get("lia_balancing") or "")[:1000] or None,
-        "rejection_reason": rejection_reason or None,
+        "rejection_reason": rejection_reason or None,\n        "consent_type": consent_type or candidate.get("consent_type") or None,\n        "source_url": (source_url or candidate.get("source_reference") or candidate.get("public_source_url") or "")[:1000] or None,\n        "opt_out_included": bool(opt_out_included or candidate.get("unsubscribe_functional") is True),
         "last_seen_at": datetime.now(timezone.utc).isoformat(),
     }
     try:
