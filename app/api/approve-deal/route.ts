@@ -64,6 +64,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!token) return htmlPage("Approval link required", '<h1>Approval link required</h1><p class="muted error">This link is missing its approval token. Request a fresh link from the sender.</p>', 400);
   const deal = verifyToken(token);
   if (!deal) return htmlPage("Invalid or expired link", '<h1>Link invalid or expired</h1><p class="muted error">This approval link is invalid, altered, or has expired. No action was taken.</p>', 403);
+  // Signed Stage 4 synthetic tokens are probe fixtures, never UUID-backed
+  // customer deals. Render a confirmation card without any Supabase lookup.
+  if (deal.deal_id.startsWith("STAGE4-SYNTHETIC-") || deal.deal_id.startsWith("STAGE4-")) {
+    return htmlPage("Synthetic pilot verified", '<h1>[PILOT PROBE VERIFIED]</h1><p class="muted">This is a synthetic approval-token check only. No customer deal, database row, or payment was created.</p>');
+  }
   const expiry = new Date(deal.exp * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC");
   const body = `<h1>Review deal approval</h1><p class="muted">Confirm the deal details below. Opening this page does not approve the deal.</p>
 <dl><dt>Deal ID</dt><dd>${escapeHtml(deal.deal_id)}</dd><dt>Company</dt><dd>${escapeHtml(deal.company)}</dd>
