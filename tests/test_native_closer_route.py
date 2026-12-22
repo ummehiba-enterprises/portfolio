@@ -61,6 +61,16 @@ def test_inbound_webhook_defaults_to_local_native_route_with_internal_signature(
     assert "X-Ummehiba-Signature" in source
 
 
+def test_payment_intent_triggers_boss_red_alert_and_48h_approval():
+    source = CLOSER.read_text()
+    assert '"PAYMENT_INTENT"' in source
+    assert "send invoice" in source
+    assert "DISCORD_BOSS_WEBHOOK_URL" in source
+    assert "15158332" in source
+    assert "PAYMENT_DISCUSSED" in source
+    assert "approval_expires_at" in source
+    assert "findLeadByEmail" in source
+
 def test_price_contract_for_requested_sprint_quote():
     source = CLOSER.read_text()
     professional = re.search(r'\{ key: "professional", label: "Autonomous AI Agent Suite", price: (\d+) \}', source)
