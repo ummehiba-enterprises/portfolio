@@ -67,4 +67,4 @@ def test_reject_suppressed_canonical_recipient():
     digest = hashlib.sha256(b"testuser@gmail.com").hexdigest()
     approved, reason = validate_lead_compliance(lead, {digest})
     assert approved is False
-    assert reason == "SUPPRESSED_RECIPIENT"
+    assert reason == "SUPPRESSED"
