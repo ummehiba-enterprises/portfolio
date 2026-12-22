@@ -18,7 +18,8 @@ from urllib.error import URLError, HTTPError
 
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.outbound_dispatcher import canonical_email, email_hash
-from core.prospect_research_queue import (persist_research_prospects, is_blocked_domain,\n    record_gate_decision, purge_junk_domains)
+from core.prospect_research_queue import (persist_research_prospects, is_blocked_domain,
+    record_gate_decision, purge_junk_domains)
 
 QUERIES = (
     "high ticket custom web platform",
