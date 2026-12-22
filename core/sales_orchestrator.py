@@ -85,6 +85,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       "corporate_registry_id":candidate.get("corporate_registry_id"),
       "corporate_registry_name":candidate.get("corporate_registry_name"),
       "corporate_registry_entity_type":candidate.get("corporate_registry_entity_type"),
+      "website_crawl_evidence":candidate.get("website_crawl_evidence"),
       "publicly_published":candidate.get("publicly_published") is True,"no_unsolicited_statement":candidate.get("no_unsolicited_statement") is True,
       "business_role_relevance_confirmed":candidate.get("business_role_relevance_confirmed") is True,
       "business_role_relevance_evidence":candidate.get("business_role_relevance_evidence"),

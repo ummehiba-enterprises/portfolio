@@ -38,7 +38,15 @@ logger = logging.getLogger(__name__)
 
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
-CONTACT_PATHS = ("", "/contact", "/contact-us", "/about", "/about-us", "/team", "/get-in-touch", "/company", "/legal", "/terms", "/privacy", "/imprint", "/registered-office")
+CONTACT_PATHS = ("", "/about", "/about-us", "/company", "/corporate", "/contact", "/contact-us", "/legal", "/terms", "/privacy", "/team", "/get-in-touch", "/imprint", "/registered-office")
+LEGAL_ENTITY_PATTERNS = (
+    re.compile(r"\b(Ltd|Limited|LLC|LLP|PLC|Inc|Corp|Corporation|Pty|GmbH|Pte)\b", re.I),
+    re.compile(r"Company\s*(?:No|Number|Registration)[:\s]*[\w\d-]+", re.I),
+    re.compile(r"Registered\s*(?:in|office|address)", re.I),
+    re.compile(r"ABN[:\s]*\d{2}\s*\d{3}\s*\d{3}\s*\d{3}", re.I),
+    re.compile(r"ACN[:\s]*\d{3}\s*\d{3}\s*\d{3}", re.I),
+    re.compile(r"Company\s*Number[:\s]*\d+", re.I),
+)
 GLOBAL_COMMERCIAL_HUBS = (("New York",40.7128,-74.0060,"US"),("San Francisco",37.7749,-122.4194,"US"),("Austin",30.2672,-97.7431,"US"),("Miami",25.7617,-80.1918,"US"),("London",51.5072,-0.1276,"UK"),("Manchester",53.4808,-2.2426,"UK"),("Berlin",52.5200,13.4050,"DE"),("Amsterdam",52.3676,4.9041,"NL"),("Dubai",25.2048,55.2708,"AE"),("Abu Dhabi",24.4539,54.3773,"AE"),("Riyadh",24.7136,46.6753,"SA"),("Toronto",43.6532,-79.3832,"CA"),("Sydney",-33.8688,151.2093,"AU"),("Singapore",1.3521,103.8198,"SG"))
 
 def _http(url: str, *, timeout: float = 3.5, max_bytes: int = 1_000_000) -> str:
@@ -144,6 +152,8 @@ class DomainContactCrawler:
         legal_entity_markers = set()
         legal_entity_name = ""
         page_evidence = []
+        legal_pattern_matches = set()
+        visible_text_chars = 0
         pages_crawled = 0
         no_unsolicited_statement = True
         publicly_published = False
@@ -161,6 +171,9 @@ class DomainContactCrawler:
                 visible_source = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", visible_source)
                 visible = re.sub(r"<[^>]+>", " ", visible_source)
                 visible = re.sub(r"\s+", " ", visible).strip()
+                visible_text_chars += len(visible)
+                for pattern in LEGAL_ENTITY_PATTERNS:
+                    legal_pattern_matches.update(match.group(0).strip() for match in pattern.finditer(visible))
                 if re.search(r"\b(no unsolicited|no marketing|do not send marketing|do not email|no promotional emails|not accept unsolicited)\b", visible, re.I):
                     no_unsolicited_statement = False
                 page_evidence.append({"url": _safe_log_url(page_url), "kind": "contact" if "contact" in path else "about" if "about" in path else "home", "text": visible[:1200]})
@@ -193,6 +206,9 @@ class DomainContactCrawler:
             "published_emails": sorted(found),
             "no_unsolicited_statement": no_unsolicited_statement and publicly_published and pages_crawled > 0,
             "legal_entity_markers": sorted(legal_entity_markers),
+            "legal_pattern_matches": sorted(legal_pattern_matches)[:30],
+            "evidence_captured": bool(legal_pattern_matches or legal_entity_markers or company_numbers),
+            "visible_text_chars": visible_text_chars,
             "legal_entity_name": legal_entity_name,
             "legal_entity_text_verified": bool(legal_entity_markers and legal_entity_name),
             "contact_page_urls": [item["url"] for item in page_evidence if item["kind"] == "contact"][:3],
@@ -548,7 +564,7 @@ class HunterDiscoveryEngine:
             self.crawler_pages += pages_crawled
             if pages_crawled > 0:
                 self.websites_crawled += 1
-                if crawler.last_evidence.get("proof_urls") or crawler.last_evidence.get("legal_entity_markers"):
+                if crawler.last_evidence.get("evidence_captured"):
                     self.crawler_evidence_count += 1
         direct_emails = (
             [result["email"]]
@@ -702,7 +718,7 @@ class HunterDiscoveryEngine:
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "staged_leads": staged_leads, "rejected_leads": rejected_leads, "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, 
+            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "staged_leads": staged_leads, "rejected_leads": rejected_leads, "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, 
                     "junk_domains_filtered": len(junk_refs),
                     "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                     "passed_consent": passed_bases.count("consent"),
@@ -727,7 +743,7 @@ class HunterDiscoveryEngine:
             else:
                 process(self._catalog_results())
             if len(staged) >= target_count:
-                return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
+                return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                         "junk_domains_filtered": len(junk_refs),
                         "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                         "passed_consent": passed_bases.count("consent"),
@@ -737,7 +753,7 @@ class HunterDiscoveryEngine:
                         "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
-        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
+        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                 "junk_domains_filtered": len(junk_refs),
                 "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                 "passed_consent": passed_bases.count("consent"),
