@@ -155,7 +155,7 @@ def test_direct_directory_email_lead_still_runs_website_crawler():
     assert candidates
     assert candidates[0]["website_crawl_evidence"]["pages_crawled"] >= 5
     assert engine.crawler_pages >= 5
-    assert engine.contacts_extracted >= 1
+    assert candidates[0]["email"] == "contact@clinic.au"
     assert candidates[0]["publicly_published"] is True
     assert candidates[0]["business_role_relevance_confirmed"] is True
     assert candidates[0]["source_reference"].startswith("https://clinic.au/")
