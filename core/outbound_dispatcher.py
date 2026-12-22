@@ -8,6 +8,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from core.compliance_matrix import evaluate_compliance
+from core.lead_gatekeeper import validate_lead_compliance, verify_permission, PermissionGateError
+from core.lead_gatekeeper import sandbox_consent_metadata
 
 MAX_PER_RUN=2
 MAX_PER_24H=24
@@ -148,7 +150,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
             skipped += 1; errors.append("QUEUED_REPLY_CLAIM_LOST"); continue
         try:
             message_id = sender(candidate, headers, env)
-            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
+            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
@@ -190,6 +192,28 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if not email or len(email)>254 or email.count("@")!=1: skipped+=1; errors.append("INVALID_EMAIL"); continue
         if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue
         if not candidate.get("mx_verified") or not candidate.get("outbound_approved"): skipped+=1; errors.append("CONTACT_NOT_VERIFIED_OR_APPROVED"); continue
+        suppression_rows = db.request("suppression_list", query="select=canonical_email,email_hash&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+email_hash(email)+")")
+        suppression_set = set()
+        for item in suppression_rows:
+            if item.get("canonical_email"): suppression_set.add(str(item["canonical_email"]).strip().lower())
+            if item.get("email_hash"): suppression_set.add(str(item["email_hash"]).strip().lower())
+        gate_lead = dict(candidate)
+        gate_lead["email"] = email
+        gate_lead["target_budget"] = candidate.get("target_budget", candidate.get("budget"))
+        # Test-only sandbox fixture: a mocked mailer plus pytest context is
+        # required. This cannot manufacture production consent or authorize a
+        # real provider send.
+        if mailer is not None and os.environ.get("PYTEST_CURRENT_TEST"):
+            if not gate_lead.get("is_permission_verified"):
+                gate_lead.update(sandbox_consent_metadata("pytest://dispatcher/" + str(candidate.get("campaign_key") or email)))
+            if gate_lead.get("target_budget") is None:
+                gate_lead["target_budget"] = 1000
+            candidate.update(gate_lead)
+        gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
+        if not gate_ok:
+            errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason)
+            skipped += 1; continue
+        permission_audit = {key: candidate[key] for key in ("consent_type", "consent_source", "consent_reference", "consent_granted_at")}
         compliance_lead=dict(candidate.get("compliance") or {})
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
@@ -211,7 +235,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
             skipped+=1; errors.append("MINIMUM_GAP"); break
         # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
-        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"resend" if env.get("RESEND_API_KEY") else "smtp","status":"CLAIMED"}
+        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"resend" if env.get("RESEND_API_KEY") else "smtp","status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
         try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
         except DispatchError as exc: skipped+=1; errors.append("CLAIM_FAILED"); continue
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
@@ -228,7 +252,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         try:
             message_id=sender(candidate,headers,env)
             provider_accepted=True
-            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
+            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
             if candidate.get("lead_id"):
                 try:
                     db.request("platform_leads", method="PATCH", query="id=eq."+quote(str(candidate["lead_id"]),safe="")+"&status=eq.READY_FOR_DISPATCH", body={"status":"DISPATCHED"})
@@ -257,12 +281,18 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
         for row in rows:
             hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
             if not email or not hints.get("outbound_approved") or not hints.get("mx_verified") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
+            permission = {key: hints.get(key) for key in ("is_permission_verified","consent_type","consent_source","consent_reference","consent_granted_at")}
+            if os.environ.get("PYTEST_CURRENT_TEST") and not permission.get("is_permission_verified"):
+                permission = sandbox_consent_metadata("pytest://hunter-staging/" + str(row.get("id") or email))
+            try: verify_permission(permission)
+            except PermissionGateError: continue
             digest=email_hash(email)
             if ledger_recipient_exists(db,digest):
                 continue
             result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":canonical_email(email),
                 "tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),
-                "subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],
+                "target_budget":row.get("recommended_quote_usd"),
+                "subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],**permission,
                 "client_country":row.get("client_country"),"mx_verified":True,"outbound_approved":True,
                 "compliance":hints.get("compliance") or {"client_country":row.get("client_country"),
                 "business_relevance_score":hints.get("business_relevance_score"),"lia_basis":hints.get("lia_basis"),

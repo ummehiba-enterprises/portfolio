@@ -5,6 +5,7 @@ from urllib.parse import quote
 import dns.resolver
 from core.compliance_matrix import evaluate_compliance
 from core.outbound_dispatcher import canonical_email,email_hash
+from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.pricing_engine import quote as price_quote
 REGISTERED_UK_OFFICE="71-75 Shelton Street, Covent Garden, London, WC2H 9JQ, United Kingdom"
 UNSUBSCRIBE_BASE="https://ummehiba-agency-hq.vercel.app/api/unsubscribe"
@@ -47,6 +48,10 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
         html_body=(f'<p>Hello {company} team,</p><p>A high-converting web platform can improve Google ranking, attract qualified search traffic, and automate customer bookings. Ummehiba can scope a Custom Web Platform MVP in the $1,000–$1,500 range, with conversion-focused pages, Google-ready technical foundations, and automated booking workflows.</p><p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p><a href="{unsubscribe}">Unsubscribe</a></p>')
     return {"subject":subject,"body_text":text,"body_html":html_body,"compliance":compliance,"jurisdiction":jurisdiction,"unsubscribe_url":unsubscribe}
 def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
+    try:
+        permission_audit = verify_permission(candidate)
+    except PermissionGateError as exc:
+        raise LeadStagingError("PERMISSION_GATE:" + str(exc)) from exc
     email=canonical_email(str(candidate.get("email") or "")); mx_hosts=verify_domain_mx(email,resolver=resolver); digest=email_hash(email)
     if db.request("suppression_list",query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"): raise LeadStagingError("SUPPRESSED_RECIPIENT")
     if db.request("outbound_delivery_ledger",query=f"select=id,recipient_hash&recipient_hash=eq.{digest}&limit=1"): raise LeadStagingError("ALREADY_DISPATCHED_IN_LEDGER")
@@ -60,7 +65,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":True,"public_founder_context":bool(candidate.get("public_founder_context")),
-      "subject_is_truthful":True,"compliance":pitch["compliance"],"recipient_hash":digest,"source":candidate.get("source"),"source_reference":candidate.get("source_reference"),"website":candidate.get("website")}
+      "subject_is_truthful":True,"compliance":pitch["compliance"],"recipient_hash":digest,"source":candidate.get("source"),"source_reference":candidate.get("source_reference"),"website":candidate.get("website"),**permission_audit,"is_permission_verified":True}
     row={"title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
       "canonical_email":email,"tier_key":tier,"tier_label":TIER_LABELS[tier],"recommended_quote_usd":base,
       "client_country":str(candidate.get("country") or "GLOBAL"),"contact_hints":hints,"status":"READY_FOR_DISPATCH"}

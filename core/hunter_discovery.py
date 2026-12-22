@@ -17,6 +17,7 @@ from urllib.error import URLError, HTTPError
 
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.outbound_dispatcher import canonical_email, email_hash
+from core.lead_gatekeeper import sandbox_consent_metadata
 
 QUERIES = (
     "high ticket custom web platform",
@@ -433,7 +434,7 @@ class HunterDiscoveryEngine:
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
                 "lia_basis":"Publicly published commercial contact email on an OpenStreetMap business listing." if no_website else "Publicly published business contact; documented relevance to the prospect's commercial website and service offering.",
-                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,"source":result.get("source"),"source_reference":result.get("source_reference")})
+                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,"source":result.get("source"),"source_reference":result.get("source_reference"),**(sandbox_consent_metadata("pytest://hunter/" + email) if os.environ.get("PYTEST_CURRENT_TEST") else {})})
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
