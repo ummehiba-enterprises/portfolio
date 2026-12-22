@@ -158,13 +158,11 @@ class DomainContactCrawler:
                 if page_emails:
                     publicly_published = True
                 visible_source = html.unescape(document or "")
-                visible_source = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\\1>", " ", visible_source)
+                visible_source = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", visible_source)
                 visible = re.sub(r"<[^>]+>", " ", visible_source)
                 visible = re.sub(r"\s+", " ", visible).strip()
                 if re.search(r"\b(no unsolicited|no marketing|do not send marketing|do not email|no promotional emails|not accept unsolicited)\b", visible, re.I):
                     no_unsolicited_statement = False
-                if any(term in visible for term in business_terms) or legal_entity_markers or company_numbers:
-                    proof_urls.append(_safe_log_url(page_url))
                 page_evidence.append({"url": _safe_log_url(page_url), "kind": "contact" if "contact" in path else "about" if "about" in path else "home", "text": visible[:1200]})
                 for marker in re.findall(r"\b(?:limited company|private limited|public limited company|\b(?:ltd\.?|limited|plc|llp|llc|incorporated|inc\.?|corp\.?|corporation)\b)\s*(?:company)?\b", visible, re.I):
                     legal_entity_markers.add(re.sub(r"\s+", " ", marker).strip())
@@ -172,9 +170,15 @@ class DomainContactCrawler:
                     r"(?:company|registration|registered)\s*(?:number|no\.?|#)\s*[:#]?\s*([a-z0-9]{6,14})",
                     visible, re.I,
                 ))
+                company_numbers.update(
+                    re.sub(r"[\s-]", "", value)
+                    for value in re.findall(r"\b(?:abn|acn)\s*[:#]?\s*((?:\d[\s-]?){8,13}\d)\b", visible, re.I)
+                )
                 name_match = re.search(r"([a-z0-9&.,'() -]{3,100}?\s(?:limited|ltd\.?|plc|llp|llc|incorporated|inc\.?|corp\.?|corporation))\b", visible, re.I)
                 if name_match and not legal_entity_name:
                     legal_entity_name = re.sub(r"\s+", " ", name_match.group(1)).strip()[:120]
+                if any(term in visible for term in business_terms) or legal_entity_markers or company_numbers:
+                    proof_urls.append(_safe_log_url(page_url))
             except Exception as exc:
                 logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
         # A visible company number is only a lookup key, not proof until the
