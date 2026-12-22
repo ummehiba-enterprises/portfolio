@@ -644,6 +644,7 @@ class HunterDiscoveryEngine:
                             "source_url": candidate.get("source_reference"), "email": candidate.get("email"),
                             "jurisdiction": audit.get("jurisdiction") or candidate.get("country"),
                             "legal_basis": audit.get("legal_basis"), "tier": staged_result.get("lead", {}).get("tier_label"),
+                            "crawler_evidence_captured": bool(candidate.get("website_crawl_evidence")),
                             "lead_id": staged_result.get("lead", {}).get("id"),
                         })
                         if len(staged) >= target_count:
