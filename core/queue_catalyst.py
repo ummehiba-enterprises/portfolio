@@ -7,6 +7,17 @@ jurisdiction checks pass. No synthetic or fabricated leads are created.
 """
 from __future__ import annotations
 
+import os
+from core.lead_gatekeeper import sandbox_consent_metadata, PermissionGateError
+
+
+def sandbox_staging_metadata(reference: str) -> dict:
+    """Return isolated test metadata; never synthesize production permission."""
+    try:
+        return sandbox_consent_metadata("pytest://catalyst/" + str(reference))
+    except PermissionGateError:
+        return {}
+
 
 # Isolated authorized internal test recipients only. Never auto-enqueued for
 # production cold outreach. Partner records require their own permission evidence.
