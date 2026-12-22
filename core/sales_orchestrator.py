@@ -26,10 +26,10 @@ def _unsubscribe_url(email:str,secret:str)->str:
     if len(secret.encode())<32: raise LeadStagingError("UNSUBSCRIBE_HMAC_SECRET_TOO_SHORT")
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
     return f"{UNSUBSCRIBE_BASE}?email={quote(canonical_email(email))}&token={token}"
-def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False)->dict:
+def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False,corporate_subscriber_verified:bool=False)->dict:
     canonical=canonical_email(email); unsubscribe=_unsubscribe_url(canonical,secret)
     subject=f"A practical platform improvement idea for {company}"
-    compliance={"email":canonical,"client_country":country,"lia_basis":lia_basis,"legal_basis":legal_basis,"corporate_subscriber_verified":True,"business_relevance_score":relevance,
+    compliance={"email":canonical,"client_country":country,"lia_basis":lia_basis,"legal_basis":legal_basis,"corporate_subscriber_verified":corporate_subscriber_verified,"business_relevance_score":relevance,
       "public_business_context":bool(candidate.get("public_business_context")),"public_founder_context":bool(candidate.get("public_founder_context")),"subject":subject,"subject_is_truthful":True,"unsubscribe_functional":True}
     ok,jurisdiction,_headers,reason=evaluate_compliance(compliance,postal_address=REGISTERED_UK_OFFICE)
     if not ok: raise LeadStagingError(f"COMPLIANCE_BLOCK:{jurisdiction}:{reason}")
@@ -66,7 +66,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       lia_basis=str(candidate.get("lia_purpose") or candidate.get("lia_basis") or ""),
       relevance=float(candidate.get("business_relevance_score",0.9)),pitch_variant=candidate.get("pitch_variant"),
       legal_basis=permission_audit.get("legal_basis", "consent"),
-      transparency_notice=permission_audit.get("email_type") == "corporate_personal")
+      transparency_notice=permission_audit.get("email_type") == "corporate_personal",\n      corporate_subscriber_verified=candidate.get("corporate_subscriber_verified") is True)
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":True,"public_founder_context":bool(candidate.get("public_founder_context")),
