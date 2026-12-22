@@ -44,7 +44,7 @@ def main()->int:
         discovery={"reason":"QUEUE_SUFFICIENT","staged":0}
         if len(leads)<10:
             discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=min(20, max(0, 10-len(leads))))
-            leads=load_candidates(db)
+            leads=load_candidates(db, discover=False)
         result=dispatch_batch(leads[:MAX_PER_RUN],db=db)
         import json
         print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads)},sort_keys=True))

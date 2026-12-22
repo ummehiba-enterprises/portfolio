@@ -71,3 +71,42 @@ def test_corrupt_dispatch_ledger_fails_closed():
                                       recent_dispatches=[{"sent_at": "not-a-timestamp"}],
                                       rate_limit_rows=[])
     assert not ok and reason == "invalid_dispatch_ledger_timestamp"
+
+
+
+def test_scheduler_runs_only_one_explicit_discovery_pass(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    import core.hunter_discovery as hunter
+    import core.outbound_scheduler as scheduler
+
+    calls = {"load": [], "discover": 0, "target": None}
+
+    class FakeDB:
+        def request(self, table, **_kwargs):
+            assert table == "prospect_research_queue"
+            return []
+
+    class FakeHunter:
+        def __init__(self, *, db):
+            self.db = db
+        def discover_and_stage_candidates(self, target_count):
+            calls["discover"] += 1
+            calls["target"] = target_count
+            return {"discovered": 0, "staged": 0, "rejected": 0}
+
+    def fake_load(_db, *, discover=True):
+        calls["load"].append(discover)
+        return []
+
+    monkeypatch.setenv("ENABLE_AUTONOMOUS_OUTREACH", "true")
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-key")
+    monkeypatch.setattr(dispatcher, "SupabaseREST", lambda *_args, **_kwargs: FakeDB())
+    monkeypatch.setattr(dispatcher, "load_candidates", fake_load)
+    monkeypatch.setattr(dispatcher, "dispatch_batch", lambda *_args, **_kwargs: {"cold_sent": 0})
+    monkeypatch.setattr(hunter, "HunterDiscoveryEngine", FakeHunter)
+
+    assert scheduler.main() == 0
+    assert calls["load"] == [False, False]
+    assert calls["discover"] == 1
+    assert calls["target"] == 10

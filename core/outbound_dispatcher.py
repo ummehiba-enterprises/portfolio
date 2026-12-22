@@ -266,7 +266,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     return summary
 
 def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
-    """Load qualified leads; when queue <4, discover and stage additional prospects."""
+    """Load qualified leads; optionally discover only when fewer than two are ready."""
     def convert(rows):
         labels={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
         result=[]

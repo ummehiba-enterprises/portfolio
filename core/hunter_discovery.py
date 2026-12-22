@@ -286,13 +286,18 @@ class OverpassDirectEmailExtractor:
         self.http_post = http_post
         self.endpoints = tuple(endpoints or self.ENDPOINTS)
 
-    def fetch(self, *, region, lat, lon, country, timeout=60.0):
-        """Try up to three public Overpass attempts with bounded ten-second backoff."""
+    def fetch(self, *, region, lat, lon, country, timeout=200.0):
+        """Make up to three 60-second attempts without exceeding the total caller budget."""
         query = self.query_for(lat, lon)
-        attempt_timeout = min(60.0, max(0.05, float(timeout)))
+        started = time.monotonic()
+        budget = min(200.0, max(0.05, float(timeout)))
         endpoints = self.endpoints
         for attempt in range(self.RETRY_ATTEMPTS):
+            remaining = budget - (time.monotonic() - started)
+            if remaining <= 0:
+                break
             endpoint = endpoints[attempt % len(endpoints)]
+            attempt_timeout = min(60.0, remaining)
             try:
                 if self.http_post is not None:
                     payload = self.http_post(endpoint, query, attempt_timeout)
@@ -306,8 +311,10 @@ class OverpassDirectEmailExtractor:
                 return self.parse(data, region=region, country=country)
             except Exception as exc:
                 logger.warning("Overpass attempt %s/%s unavailable (%s)", attempt + 1, self.RETRY_ATTEMPTS, type(exc).__name__)
-                if attempt + 1 < self.RETRY_ATTEMPTS:
-                    time.sleep(self.RETRY_GAP_SECONDS)
+                remaining = budget - (time.monotonic() - started)
+                if attempt + 1 >= self.RETRY_ATTEMPTS or remaining <= self.RETRY_GAP_SECONDS:
+                    break
+                time.sleep(self.RETRY_GAP_SECONDS)
         return []
 
 
