@@ -1,0 +1,74 @@
+name: Outbound Sales Cron
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: outbound-sales-cron
+  cancel-in-progress: false
+jobs:
+  outbound-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+      RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+      DISCORD_BOSS_WEBHOOK_URL: ${{ secrets.DISCORD_BOSS_WEBHOOK_URL }}
+      DISCORD_DEAL_WEBHOOK_URL: ${{ secrets.DISCORD_DEAL_WEBHOOK_URL }}
+      SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+      NOWPAYMENTS_API_KEY: ${{ secrets.NOWPAYMENTS_API_KEY }}
+      NOWPAYMENTS_IPN_SECRET: ${{ secrets.NOWPAYMENTS_IPN_SECRET }}
+      DEAL_APPROVAL_HMAC_SECRET: ${{ secrets.DEAL_APPROVAL_HMAC_SECRET }}
+      ENABLE_AUTONOMOUS_OUTREACH: ${{ vars.ENABLE_AUTONOMOUS_OUTREACH || 'false' }}
+      OUTBOUND_DISPATCHER_READY: ${{ vars.OUTBOUND_DISPATCHER_READY || 'false' }}
+      MIN_GAP_SECONDS: '120'
+      MAX_PER_RUN: '2'
+      MAX_PER_24H: '24'
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      SMTP_FROM_EMAIL: ${{ secrets.SMTP_FROM_EMAIL }}
+      UNSUBSCRIBE_HMAC_SECRET: ${{ secrets.UNSUBSCRIBE_HMAC_SECRET || secrets.DEAL_APPROVAL_HMAC_SECRET }}
+      PUBLIC_SITE_URL: https://ummehiba-agency-hq.vercel.app
+      BUSINESS_POSTAL_ADDRESS: ${{ secrets.BUSINESS_POSTAL_ADDRESS }}
+      MAX_NEW_EMAILS_PER_RUN: '2'
+      MAX_EMAILS_24H: '24'
+      MIN_DISPATCH_INTERVAL_SECONDS: '120'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest dnspython
+      - name: Verify production database schema (read-only)
+        run: python scripts/validate_runtime_secrets.py --schema-only
+      - name: Validate runtime secrets and outbound configuration
+        run: python scripts/validate_runtime_secrets.py
+      - name: Validate outbound interlocks
+        run: |
+          python -m compileall -q core
+          python -m pytest -q tests/test_suppression_and_cron.py tests/test_outbound_dispatcher.py tests/test_closer_engine.py tests/test_queue_consumer_and_dispatch.py tests/test_runtime_secrets_validator.py
+      - name: Execute live sales engine
+        if: github.event_name == 'pull_request'
+        run: echo "SKIPPED: pull_request event is non-production; live engine runs only on push to main, schedule, or workflow_dispatch."
+      - name: Execute live sales engine
+        if: github.event_name != 'pull_request'
+        run: python scripts/run_sales_engine.py
+      - name: Record schedule outcome
+        if: always()
+        run: |
+          echo "scheduled_at=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Schedule: every 2 hours (12 invocations/day)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Limits: max 2/run, max 24/rolling 24h, >=120s between dispatches." >> "$GITHUB_STEP_SUMMARY"
+          echo "Live dispatch runs only on push to main, schedule, or workflow_dispatch; PR events print an explicit SKIPPED reason."
