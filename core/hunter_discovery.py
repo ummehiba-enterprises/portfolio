@@ -17,8 +17,7 @@ from urllib.error import URLError, HTTPError
 
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.outbound_dispatcher import canonical_email, email_hash
-from core.lead_gatekeeper import sandbox_consent_metadata
-from core.prospect_research_queue import persist_research_prospects
+from core.prospect_research_queue import (persist_research_prospects, is_blocked_domain,\n    record_gate_decision, purge_junk_domains)
 
 QUERIES = (
     "high ticket custom web platform",
@@ -115,6 +114,8 @@ class DomainContactCrawler:
             email = canonical_email(value.strip(".,;:()[]{}<>\r\n\t"))
             if not EMAIL_RE.fullmatch(email):
                 continue
+            if is_blocked_domain(email.rsplit("@", 1)[-1]):
+                continue
             if any(email.lower().endswith(ext) for ext in STATIC_ASSET_EXTENSIONS):
                 continue
             clean.append(email)
@@ -128,7 +129,7 @@ class DomainContactCrawler:
             raw = "https://" + raw
         parsed = urlparse(raw)
         host = (parsed.hostname or "").lower().removeprefix("www.")
-        if parsed.scheme not in {"http", "https"} or not host:
+        if parsed.scheme not in {"http", "https"} or not host or is_blocked_domain(host):
             return []
         origin = f"{parsed.scheme}://{host}"
         found = set()
@@ -387,7 +388,7 @@ class HunterDiscoveryEngine:
                     continue
                 if host == seed["directory_domain"] or host.endswith("." + seed["directory_domain"]):
                     continue
-                if host in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS or any(host.endswith("." + x) for x in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS):
+                if is_blocked_domain(host) or host in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS or any(host.endswith("." + x) for x in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS):
                     continue
                 if host in seen_hosts or host.endswith((".gov", ".edu", ".invalid")):
                     continue
@@ -423,7 +424,7 @@ class HunterDiscoveryEngine:
             url = row.get("url", "")
             host = _host(url)
             key = host or ("osm:" + canonical_email(row.get("email", "")))
-            if key and key not in unique and not any(host.endswith(x) for x in (".gov", ".edu")):
+            if key and key not in unique and not is_blocked_domain(host) and not any(host.endswith(x) for x in (".gov", ".edu")): 
                 unique[key] = row
         return list(unique.values())
 
@@ -439,6 +440,7 @@ class HunterDiscoveryEngine:
         for raw in set(emails):
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
+            if is_blocked_domain(domain): continue
             if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}: continue
             public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog","reservoir"})
             no_website=bool(result.get("commercial_without_website"))
@@ -452,8 +454,12 @@ class HunterDiscoveryEngine:
                 "scope_label":"Custom Web Platform MVP" if no_website else None,
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
-                "lia_basis":"Publicly published commercial contact email on an OpenStreetMap business listing." if no_website else "Publicly published business contact; documented relevance to the prospect's commercial website and service offering.",
-                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,"source":result.get("source"),"source_reference":result.get("source_reference"),**(sandbox_consent_metadata("pytest://hunter/" + email) if os.environ.get("PYTEST_CURRENT_TEST") else {})})
+                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,
+                "corporate_subscriber_verified": result.get("corporate_subscriber_verified") is True,
+                "lia_purpose": result.get("lia_purpose"), "lia_necessity": result.get("lia_necessity"),
+                "lia_balancing": result.get("lia_balancing"), "lia_source_url": result.get("lia_source_url") or result.get("source_reference") or url,
+                "transparency_notice_included": result.get("transparency_notice_included") is True,
+                "source":result.get("source"),"source_reference":result.get("source_reference") or url})
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
@@ -470,6 +476,7 @@ class HunterDiscoveryEngine:
             # Queue every grounded business prospect (including no-email/no-website)
             # separately from the strictly gated outbound-ready queue.
             research_saved = persist_research_prospects(self.db, results)
+            purge_junk_domains(self.db)
             for result in results:
                 source = str(result.get("source") or "unknown")
                 source_counts[source] = source_counts.get(source, 0) + 1
@@ -481,17 +488,24 @@ class HunterDiscoveryEngine:
                     seen.add(digest)
                     try:
                         if self.db.request("suppression_list", query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"):
-                            rejected.append("SUPPRESSED_RECIPIENT"); continue
+                            rejected.append("SUPPRESSED"); record_gate_decision(self.db, candidate, rejection_reason="SUPPRESSED"); continue
                         if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
-                            rejected.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
-                        stage_candidate_lead(candidate, db=self.db, env=self.env)
+                            rejected.append("DUPLICATE"); record_gate_decision(self.db, candidate, rejection_reason="DUPLICATE"); continue
+                        staged_result = stage_candidate_lead(candidate, db=self.db, env=self.env)
+                        audit = (staged_result.get("permission_audit") or {})
+                        record_gate_decision(self.db, candidate, legal_basis=audit.get("legal_basis", ""),
+                            jurisdiction=audit.get("jurisdiction", ""), email_type=audit.get("email_type", ""),
+                            lia_recorded=audit.get("lia_recorded") == "true")
                         staged.append(digest)
                         if len(staged) >= target_count:
                             return True
                     except LeadStagingError as exc:
-                        rejected.append(str(exc))
+                        reason = str(exc).split(":")[-1].strip().upper().replace(" ", "_")
+                        rejected.append(reason)
+                        record_gate_decision(self.db, candidate, rejection_reason=reason)
                     except Exception:
                         rejected.append("STAGING_ERROR")
+                        record_gate_decision(self.db, candidate, rejection_reason="STAGING_ERROR")
             return False
 
         # Primary live discovery first; catalog fallback runs if primary sources
