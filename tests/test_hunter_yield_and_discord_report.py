@@ -41,7 +41,7 @@ def test_discord_report_has_thirteen_stage_structure_and_eight_agent_health():
         "run_id": "test-run", "status": "PARTIAL", "discovered": 4, "rejected": 1,
         "staged": 3, "mx_verified": 3, "cold_sent": 0, "replies_sent": 0,
         "suppressed": 0, "duplicates_dropped": 1,
-        "agents": {name: "OK" for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement")},
+        "agents": {name: "OK" for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement","Booster","Catalyst")},
         "stages": {"stage_" + str(i): "HEALTHY" for i in range(1, 14)},
         "payment_events": [{"status": "PAID_CONFIRMED", "amount_usd": 199, "payment_id": "tx-123"}],
     })
@@ -53,9 +53,9 @@ def test_discord_report_has_thirteen_stage_structure_and_eight_agent_health():
     for name in ("🏹 Hunter Discovery", "🛡️ Scraper Gate", "📊 Strategist & Pricing",
                  "✍️ Copywriter & Dispatch", "🤝 Closer & Negotiation", "💰 Settled Revenue"):
         assert name in names
-    assert "8-Agent Health" in names
-    health = next(x["value"] for x in fields if x["name"] == "8-Agent Health")
-    for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement"):
+    assert "10-Agent Health in names
+    health = next(x["value"] for x in fields if x["name"] == "10-Agent Health)
+    for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement","Booster","Catalyst"):
         assert name + ": OK" in health
     assert "UNKNOWN" not in health
     stage_field = next(x["value"] for x in fields if x["name"] == "13-Stage Pipeline")
