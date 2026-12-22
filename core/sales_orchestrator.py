@@ -60,7 +60,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":True,"public_founder_context":bool(candidate.get("public_founder_context")),
-      "subject_is_truthful":True,"compliance":pitch["compliance"],"recipient_hash":digest,"source":candidate.get("source"),"website":candidate.get("website")}
+      "subject_is_truthful":True,"compliance":pitch["compliance"],"recipient_hash":digest,"source":candidate.get("source"),"source_reference":candidate.get("source_reference"),"website":candidate.get("website")}
     row={"title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
       "canonical_email":email,"tier_key":tier,"tier_label":TIER_LABELS[tier],"recommended_quote_usd":base,
       "client_country":str(candidate.get("country") or "GLOBAL"),"contact_hints":hints,"status":"READY_FOR_DISPATCH"}
