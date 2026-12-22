@@ -45,7 +45,7 @@ def test_all_ten_agents_and_thirteen_stages_are_populated_without_unknown():
     assert agents == {
         "Scout": "OK", "Crawler": "OK", "Gatekeeper": "OK",
         "Strategist": "OK", "Copywriter": "OK", "Sentinel": "OK",
-        "Closer": "OK", "Settlement": "STANDBY", "Booster": "ACTIVE", "Catalyst": "STANDBY",
+        "Closer": "OK", "Settlement": "STANDBY", "Booster": "STANDBY", "Catalyst": "STANDBY",
     }
 
 
