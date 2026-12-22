@@ -17,6 +17,7 @@ def permission(email="buyer@example.com"):
         "email": email, "country": "US",
         "source_reference": "https://example.com/contact",
         "public_business_context": True, "corporate_subscriber_verified": True,
+        "business_relevance_score": 0.95,
         "legal_basis": "legitimate_interest",
         "lia_purpose": "B2B software development services outreach",
         "lia_necessity": "Published business email is the available direct professional contact channel",
