@@ -99,6 +99,9 @@ def _counts_from_output(output: str) -> dict:
             "inbound_replies_handled": int(dispatch.get("inbound_replies_handled", 0) or 0),
             "payment_intents": int(dispatch.get("payment_intents", 0) or 0),
             "crawler_pages": int(discovery.get("crawler_pages", 0) or 0),
+            "websites_crawled": int(discovery.get("websites_crawled", 0) or 0),
+            "crawler_evidence_count": int(discovery.get("crawler_evidence_count", 0) or 0),
+            "pending_review_count": int(data.get("pending_review_count", 0) or 0),
             "contacts_extracted": int(discovery.get("contacts_extracted", 0) or 0),
             "payment_ipn_verified": int(dispatch.get("payment_ipn_verified", 0) or 0),
             "catalyst_activated": bool((discovery.get("catalyst") or {}).get("activated")),
@@ -120,7 +123,7 @@ def _counts_from_output(output: str) -> dict:
             "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
             "duplicates_dropped": 0, "source_summary": "Not reported",
             "passed_legitimate_interest": 0, "passed_consent": 0, "rejection_breakdown": {},
-            "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "catalyst_activated": False, "booster_status": "STANDBY", "staged_leads": [], "rejected_leads": [], "queue_diagnostics": {}, "candidate_queue": 0, "research_queue_size": 0, "dispatch_errors": [], "dispatch_reason": "", "resend_message_ids": [], "delivery_statuses": [], "partial": True}
+            "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "websites_crawled": 0, "crawler_evidence_count": 0, "pending_review_count": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "catalyst_activated": False, "booster_status": "STANDBY", "staged_leads": [], "rejected_leads": [], "queue_diagnostics": {}, "candidate_queue": 0, "research_queue_size": 0, "dispatch_errors": [], "dispatch_reason": "", "resend_message_ids": [], "delivery_statuses": [], "partial": True}
 
 
 
