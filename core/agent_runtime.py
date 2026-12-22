@@ -1,4 +1,4 @@
-"""Prompt assembly and event hooks for the five-agent pipeline.
+"""Prompt assembly and event hooks for the eight-agent pipeline.
 
 Memory is consulted only by Strategist and Closer. The remaining agent roles are
 intentionally not given this memory context.
@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any
 from core.institutional_memory import MemoryStore, get_memory_context_for_agent, update_memory_on_event
 
-AGENT_ORDER = ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer")
+AGENT_ORDER = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement")
 
 def build_agent_prompt(agent: str, base_prompt: str, memory_store: MemoryStore | None = None) -> str:
     if agent not in AGENT_ORDER:
