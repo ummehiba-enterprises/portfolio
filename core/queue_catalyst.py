@@ -8,6 +8,7 @@ jurisdiction checks pass. No synthetic or fabricated leads are created.
 from __future__ import annotations
 
 import os
+from core.prospect_research_queue import is_blocked_domain
 
 
 class QueueCatalyst:
@@ -84,6 +85,7 @@ class QueueCatalyst:
             {"url": url, "title": company, "company": company, "country": country,
              "source": "direct_official_site_feed", "public_listing": True}
             for company, url, country in self.DIRECT_B2B_FEED
+            if not is_blocked_domain(url)
         ]
 
     def prime(self, engine, stage_results, *, staged_count=lambda: 0) -> dict:
