@@ -22,7 +22,7 @@ def authorized_lead(**overrides):
         "consent_type": "explicit_opt_in",
         "consent_source": "unit-test",
         "consent_reference": "fixture://consent/001",
-        "consent_granted_at": "2026-01-01T00:00:00Z",
+        "consent_granted_at": "2026-01-01T00:00:00Z",\n        "unsubscribe_functional": True,
     }
     lead.update(overrides)
     return lead
