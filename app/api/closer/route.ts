@@ -74,9 +74,7 @@ async function findLeadByEmail(email: string): Promise<Record<string, unknown> |
 }
 async function notifyDiscord(company: string, intent: Intent, tier: string, amount: number, approvalUrl: string | null) {
   const paymentIntent = intent === "PAYMENT_INTENT";
-  const webhook = paymentIntent
-    ? (process.env.DISCORD_BOSS_WEBHOOK_URL || process.env.DISCORD_DEAL_WEBHOOK_URL)
-    : process.env.DISCORD_DEAL_WEBHOOK_URL;
+  const webhook = paymentIntent ? process.env.DISCORD_BOSS_WEBHOOK_URL : process.env.DISCORD_DEAL_WEBHOOK_URL;
   if (!webhook) return "NOT_CONFIGURED";
   const response = await fetch(webhook, {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -139,6 +137,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const dealId = randomUUID();
   const dealLock = intent === "PAYMENT_INTENT" || Boolean(leadContext.deal_lock);
   const approvalSecret = process.env.DEAL_APPROVAL_HMAC_SECRET;
+  if (intent === "PAYMENT_INTENT" && (!approvalSecret || Buffer.byteLength(approvalSecret) < 32)) return json(503, { ok: false, error: "Payment approval signing is not configured." });
+  if (intent === "PAYMENT_INTENT" && !process.env.DISCORD_BOSS_WEBHOOK_URL) return json(503, { ok: false, error: "Boss payment alert webhook is not configured." });
   const publicUrl = process.env.PUBLIC_SITE_URL ?? (process.env.VERCEL_URL ? "https://" + process.env.VERCEL_URL : request.nextUrl.origin);
   const exp = Math.floor(Date.now() / 1000) + 48 * 3600;
   const approvalToken = dealLock && approvalSecret && Buffer.byteLength(approvalSecret) >= 32
@@ -160,6 +160,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
     if (!deal.ok) throw new Error("deal persistence failed");
 
+    const discord = await notifyDiscord(company, intent, tier.label, amount, approvalUrl);
     const responseSubject = "Your Ummehiba project scope proposal";
     const responseText = [
       "Hello " + company + ",",
@@ -185,7 +186,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
     if (!queued.ok) throw new Error("response email queue persistence failed");
 
-    const discord = await notifyDiscord(company, intent, tier.label, amount, approvalUrl);
     return json(202, { ok: true, intent, status, deal_id: dealId, pricing: { tier: tier.label, base_amount_usd: baseAmount, sprint_amount_usd: sprintAmount, final_amount_usd: amount, sprint, discount_percent: discount }, approval_url: approvalUrl, response_queue: "QUEUED", discord });
   } catch (error) {
     return json(503, { ok: false, error: error instanceof Error ? error.message : "Closer processing failed." });
