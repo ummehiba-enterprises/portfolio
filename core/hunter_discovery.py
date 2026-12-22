@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
-CONTACT_PATHS = ("", "/contact", "/contact-us", "/about", "/about-us", "/team", "/get-in-touch")
+CONTACT_PATHS = ("", "/contact", "/contact-us", "/about", "/about-us", "/team", "/get-in-touch", "/company", "/legal", "/terms", "/privacy", "/imprint", "/registered-office")
 GLOBAL_COMMERCIAL_HUBS = (("New York",40.7128,-74.0060,"US"),("San Francisco",37.7749,-122.4194,"US"),("Austin",30.2672,-97.7431,"US"),("Miami",25.7617,-80.1918,"US"),("London",51.5072,-0.1276,"UK"),("Manchester",53.4808,-2.2426,"UK"),("Berlin",52.5200,13.4050,"DE"),("Amsterdam",52.3676,4.9041,"NL"),("Dubai",25.2048,55.2708,"AE"),("Abu Dhabi",24.4539,54.3773,"AE"),("Riyadh",24.7136,46.6753,"SA"),("Toronto",43.6532,-79.3832,"CA"),("Sydney",-33.8688,151.2093,"AU"),("Singapore",1.3521,103.8198,"SG"))
 
 def _http(url: str, *, timeout: float = 3.5, max_bytes: int = 1_000_000) -> str:
@@ -147,7 +147,7 @@ class DomainContactCrawler:
         pages_crawled = 0
         no_unsolicited_statement = True
         publicly_published = False
-        business_terms = ("services", "products", "solutions", "about us", "our company", "what we do", "contact us", "pricing")
+        business_terms = ("services", "products", "solutions", "about us", "our company", "what we do", "contact us", "pricing", "registered office", "company number", "registration number", "abn", "acn")
         for path in self.PATHS:
             try:
                 page_url = urljoin(origin + "/", path.lstrip("/"))
@@ -157,22 +157,28 @@ class DomainContactCrawler:
                 found.update(page_emails)
                 if page_emails:
                     publicly_published = True
-                visible = re.sub(r"<[^>]+>", " ", html.unescape(document or "")).lower()
-                visible = re.sub(r"\s+", " ", visible)
+                visible_source = html.unescape(document or "")
+                visible_source = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", visible_source)
+                visible = re.sub(r"<[^>]+>", " ", visible_source)
+                visible = re.sub(r"\s+", " ", visible).strip()
                 if re.search(r"\b(no unsolicited|no marketing|do not send marketing|do not email|no promotional emails|not accept unsolicited)\b", visible, re.I):
                     no_unsolicited_statement = False
-                if any(term in visible for term in business_terms):
-                    proof_urls.append(_safe_log_url(page_url))
                 page_evidence.append({"url": _safe_log_url(page_url), "kind": "contact" if "contact" in path else "about" if "about" in path else "home", "text": visible[:1200]})
-                for marker in re.findall(r"\b(?:limited company|private limited|public limited company|\b(?:ltd\.?|limited|plc|llp)\b)\s*(?:company)?\b", visible, re.I):
+                for marker in re.findall(r"\b(?:limited company|private limited|public limited company|\b(?:ltd\.?|limited|plc|llp|llc|incorporated|inc\.?|corp\.?|corporation)\b)\s*(?:company)?\b", visible, re.I):
                     legal_entity_markers.add(re.sub(r"\s+", " ", marker).strip())
                 company_numbers.update(re.findall(
-                    r"(?:company|registration|registered)\s*(?:number|no\.?|#)\s*[:#]?\s*([a-z0-9]{6,10})",
+                    r"(?:company|registration|registered)\s*(?:number|no\.?|#)\s*[:#]?\s*([a-z0-9]{6,14})",
                     visible, re.I,
                 ))
-                name_match = re.search(r"([a-z0-9&.,'() -]{3,100}?\s(?:limited|ltd\.?|plc|llp))\b", visible, re.I)
+                company_numbers.update(
+                    re.sub(r"[\s-]", "", value)
+                    for value in re.findall(r"\b(?:abn|acn)\s*[:#]?\s*((?:\d[\s-]?){8,13}\d)\b", visible, re.I)
+                )
+                name_match = re.search(r"([a-z0-9&.,'() -]{3,100}?\s(?:limited|ltd\.?|plc|llp|llc|incorporated|inc\.?|corp\.?|corporation))\b", visible, re.I)
                 if name_match and not legal_entity_name:
                     legal_entity_name = re.sub(r"\s+", " ", name_match.group(1)).strip()[:120]
+                if any(term in visible for term in business_terms) or legal_entity_markers or company_numbers:
+                    proof_urls.append(_safe_log_url(page_url))
             except Exception as exc:
                 logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
         # A visible company number is only a lookup key, not proof until the
@@ -355,7 +361,7 @@ def _infer_role_relevance(result: dict, website_evidence: dict, *, email: str = 
     known_categories = {
         "medical_dental", "property_real_estate", "logistics_supply_chain",
         "b2b_saas", "ecommerce", "local_services", "it_services",
-        "professional_services", "hospitality",
+        "professional_services", "hospitality", "finance", "financial_services", "health", "healthcare", "technology", "tech", "software", "software_development", "information_technology", "cybersecurity",
     }
     category_match = category in known_categories
     published = email.lower() in {
@@ -596,7 +602,6 @@ class HunterDiscoveryEngine:
                 "transparency_notice_included": result.get("transparency_notice_included") is True,
                 "source":result.get("source"),
                 "source_reference": (website_evidence.get("contact_page_urls") or website_evidence.get("proof_urls") or [result.get("source_reference") or url])[0]})
-        self.contacts_extracted += len(found)
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
@@ -625,7 +630,9 @@ class HunterDiscoveryEngine:
             for result in results:
                 source = str(result.get("source") or "unknown")
                 source_counts[source] = source_counts.get(source, 0) + 1
-                for candidate in self._extract(result):
+                extracted_candidates = self._extract(result)
+                self.contacts_extracted += len(extracted_candidates)
+                for candidate in extracted_candidates:
                     email = canonical_email(candidate["email"])
                     digest = email_hash(email)
                     if digest in seen:
