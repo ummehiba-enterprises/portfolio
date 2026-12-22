@@ -36,26 +36,28 @@ def test_mailto_parser_extracts_clean_addresses_and_removes_query():
     ]
 
 
-def test_discord_report_has_thirteen_stage_structure_and_all_agent_fields():
+def test_discord_report_has_thirteen_stage_structure_and_eight_agent_health():
     report = build_production_sales_cycle_report({
         "run_id": "test-run", "status": "PARTIAL", "discovered": 4, "rejected": 1,
         "staged": 3, "mx_verified": 3, "cold_sent": 0, "replies_sent": 0,
         "suppressed": 0, "duplicates_dropped": 1,
-        "agents": {name: "OK" for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer")},
+        "agents": {name: "OK" for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement")},
         "stages": {"stage_" + str(i): "HEALTHY" for i in range(1, 14)},
         "payment_events": [{"status": "PAID_CONFIRMED", "amount_usd": 199, "payment_id": "tx-123"}],
     })
     embed = report["embeds"][0]
     assert embed["title"] == "📊 [PRODUCTION SALES CYCLE REPORT]"
     fields = embed["fields"]
-    assert len(fields) == 15
+    assert len(fields) == 10
     names = {field["name"] for field in fields}
     for name in ("🏹 Hunter Discovery", "🛡️ Scraper Gate", "📊 Strategist & Pricing",
                  "✍️ Copywriter & Dispatch", "🤝 Closer & Negotiation", "💰 Settled Revenue"):
         assert name in names
-    assert "🩺 5-Agent Health" in names
-    for name in ("Hunter", "Scraper", "Strategist", "Copywriter", "Closer"):
-        assert "Agent — " + name in names
+    assert "8-Agent Health" in names
+    health = next(x["value"] for x in fields if x["name"] == "8-Agent Health")
+    for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement"):
+        assert name + ": OK" in health
+    assert "UNKNOWN" not in health
     stage_field = next(x["value"] for x in fields if x["name"] == "13-Stage Pipeline")
     assert all("Stage {0:02d}: HEALTHY".format(i) in stage_field for i in range(1, 14))
     revenue = next(x["value"] for x in fields if x["name"] == "💰 Settled Revenue")
