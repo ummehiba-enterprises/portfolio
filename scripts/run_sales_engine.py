@@ -89,6 +89,7 @@ def _counts_from_output(output: str) -> dict:
             "passed_legitimate_interest": int(discovery.get("passed_legitimate_interest", 0) or 0),
             "passed_consent": int(discovery.get("passed_consent", 0) or 0),
             "rejection_breakdown": dict(discovery.get("rejection_breakdown") or {}),
+            "junk_domains_filtered": int(discovery.get("junk_domains_filtered", 0) or 0),
             "cold_sent": int(dispatch.get("cold_sent", 0) or 0),
             "replies_sent": int(dispatch.get("replies_sent", 0) or 0),
             "mx_verified": int(discovery.get("mx_verified", discovery.get("staged", 0)) or 0),
