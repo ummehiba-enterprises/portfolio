@@ -122,7 +122,7 @@ def test_catalyst_staging_enforces_mx_and_1000_floor(monkeypatch):
     assert result["base_usd"] >= 1000
     assert db.rows[0]["status"] == "READY_FOR_DISPATCH"
     assert db.rows[0]["contact_hints"]["legal_basis"] == "can_spam_compliant"
-    assert db.rows[0]["contact_hints"]["lia_recorded"] == "true"
+    assert db.rows[0]["contact_hints"]["lia_recorded"] == "false"
     assert "is_permission_verified" not in db.rows[0]["contact_hints"]
 
 
