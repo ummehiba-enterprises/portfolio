@@ -74,7 +74,8 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":bool(candidate.get("public_business_context")),"public_founder_context":bool(candidate.get("public_founder_context")),
       "subject_is_truthful":True,"compliance":pitch["compliance"],"recipient_hash":digest,"source":candidate.get("source"),"source_reference":candidate.get("source_reference"),"website":candidate.get("website"),
-      "business_type":candidate.get("business_type") or candidate.get("entity_type"),\n      "corporate_subscriber_verified":candidate.get("corporate_subscriber_verified") is True,**permission_audit,
+      "business_type":candidate.get("business_type") or candidate.get("entity_type"),
+      "corporate_subscriber_verified":candidate.get("corporate_subscriber_verified") is True,**permission_audit,
       "lia_purpose":candidate.get("lia_purpose"),"lia_necessity":candidate.get("lia_necessity"),"lia_balancing":candidate.get("lia_balancing")}
     row={"title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
       "canonical_email":email,"tier_key":tier,"tier_label":TIER_LABELS[tier],"recommended_quote_usd":base,
