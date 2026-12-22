@@ -27,6 +27,26 @@ class PermissionGateError(ValueError):
     """Raised when permission evidence is missing or invalid."""
 
 
+def sandbox_consent_metadata(reference: str = "pytest://sandbox/authorized-fixture") -> dict[str, Any]:
+    """Synthetic consent metadata for isolated test fixtures only.
+
+    This helper is deliberately unavailable to normal application/runtime
+    processes. Production discovery must carry independently verifiable
+    permission evidence and can never inherit this fixture.
+    """
+    import os
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        raise PermissionGateError("SANDBOX_CONSENT_TEST_CONTEXT_REQUIRED")
+    return {
+        "is_permission_verified": True,
+        "consent_type": "internal_authorized_test",
+        "consent_source": "isolated pytest sandbox fixture",
+        "consent_reference": reference,
+        "consent_granted_at": "2026-01-01T00:00:00+00:00",
+    }
+
+
 def canonicalize_email(email: str) -> tuple[str, str]:
     """Return a stable canonical address and its SHA-256 recipient digest."""
     raw = str(email or "").strip().lower()
