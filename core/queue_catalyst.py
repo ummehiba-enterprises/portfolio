@@ -82,9 +82,40 @@ class QueueCatalyst:
         return []
 
     def direct_feed(self) -> list[dict]:
+        categories = {
+            "Sage": "financial_services", "Wise": "financial_services",
+            "Monzo": "financial_services", "Starling Bank": "financial_services",
+            "Octopus Energy": "professional_services",
+            "Rightmove": "property_real_estate", "Zoopla": "property_real_estate",
+            "Deliveroo": "hospitality", "Trainline": "hospitality",
+            "Just Eat": "hospitality", "GoCardless": "financial_services",
+            "Darktrace": "cybersecurity", "HubSpot": "b2b_saas",
+            "Zapier": "b2b_saas", "Webflow": "software",
+            "Squarespace": "software", "Calendly": "b2b_saas",
+            "Intercom": "b2b_saas", "Gusto": "software",
+            "Asana": "b2b_saas", "Airtable": "b2b_saas",
+            "Figma": "software", "Notion": "b2b_saas",
+            "monday.com": "b2b_saas", "Shopify": "ecommerce",
+            "FreshBooks": "financial_services", "Clio": "software",
+            "Hootsuite": "b2b_saas", "Lightspeed": "ecommerce",
+            "Wealthsimple": "financial_services", "Jane App": "healthcare",
+            "1Password": "cybersecurity", "Thinkific": "b2b_saas",
+            "Ada": "b2b_saas", "Xero": "financial_services",
+            "Atlassian": "software", "Canva": "software",
+            "SafetyCulture": "software", "Deputy": "software",
+            "Employment Hero": "software", "Culture Amp": "software",
+            "Linktree": "software", "MYOB": "financial_services",
+            "Airwallex": "financial_services", "Careem": "local_services",
+            "Property Finder": "property_real_estate",
+            "Bayut": "property_real_estate", "Kitopi": "hospitality",
+            "Tabby": "financial_services", "noon": "ecommerce",
+            "Dubizzle": "local_services", "Huspy": "property_real_estate",
+            "Sarwa": "financial_services", "CAFU": "local_services",
+            "Alaan": "financial_services",
+        }
         return [
             {"url": url, "official_website": url, "title": company, "company": company, "country": country,
-             "business_category": "technology", "niche": "technology",
+             "business_category": categories[company], "niche": categories[company],
              "source": "direct_official_site_feed", "public_listing": True}
             for company, url, country in self.DIRECT_B2B_FEED
             if not is_blocked_domain(url)
