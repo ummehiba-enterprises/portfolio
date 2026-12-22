@@ -17,7 +17,7 @@ def test_catalyst_batch_rotates_twenty_official_site_targets_without_fabricated_
     second = get_catalyst_batch(run_index=1, batch_size=20)
 
     assert len(first) == len(second) == 20
-    assert len({row["url"] for row in first}) == 5
+    assert len({row["url"] for row in first}) == 20
     assert {row["url"] for row in first}.isdisjoint({row["url"] for row in second})
     assert all(row["source"] == "direct_official_site_feed" for row in first + second)
     assert all("email" not in row and "consent_type" not in row
@@ -48,7 +48,7 @@ def test_serpapi_429_opens_per_run_circuit_and_never_retries():
     assert len(calls) == 1
 
 
-def test_overpass_query_declares_three_second_server_timeout():
+def test_overpass_query_declares_sixty_second_server_timeout():
     query = OverpassDirectEmailExtractor.query_for(51.5072, -0.1276)
     assert "[timeout:60]" in query
 

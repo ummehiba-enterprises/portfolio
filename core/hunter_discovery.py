@@ -322,7 +322,7 @@ class HunterDiscoveryEngine:
             value = str(self.env.get(name, "")).strip()
             if value and re.fullmatch(r"[A-Za-z0-9_-]{20,}", value):
                 keys.append(value)
-        keys.extend(value.strip() for value in re.split(r"[,;\\s]+", str(self.env.get("SERPAPI_API_KEYS", "")))
+        keys.extend(value.strip() for value in re.split(r"[,;\s]+", str(self.env.get("SERPAPI_API_KEYS", "")))
                     if value.strip() and re.fullmatch(r"[A-Za-z0-9_-]{20,}", value.strip()))
         keys = list(dict.fromkeys(keys))
         if not keys:
