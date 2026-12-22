@@ -26,6 +26,8 @@ class QueueCatalyst:
         ("Deliveroo", "https://deliveroo.co.uk", "UK"),
         ("Trainline", "https://www.thetrainline.com", "UK"),
         ("Just Eat", "https://www.just-eat.co.uk", "UK"),
+        ("GoCardless", "https://gocardless.com", "UK"),
+        ("Darktrace", "https://www.darktrace.com", "UK"),
         ("HubSpot", "https://www.hubspot.com", "US"),
         ("Zapier", "https://zapier.com", "US"),
         ("Webflow", "https://webflow.com", "US"),
@@ -35,6 +37,8 @@ class QueueCatalyst:
         ("Gusto", "https://gusto.com", "US"),
         ("Asana", "https://asana.com", "US"),
         ("Airtable", "https://www.airtable.com", "US"),
+        ("Figma", "https://www.figma.com", "US"),
+        ("Notion", "https://www.notion.so", "US"),
         ("monday.com", "https://monday.com", "US"),
         ("Shopify", "https://www.shopify.com", "CA"),
         ("FreshBooks", "https://www.freshbooks.com", "CA"),
@@ -66,6 +70,7 @@ class QueueCatalyst:
         ("Huspy", "https://www.huspy.com", "AE"),
         ("Sarwa", "https://www.sarwa.co", "AE"),
         ("CAFU", "https://www.cafu.com", "AE"),
+        ("Alaan", "https://www.alaan.com", "AE"),
     )
 
     def direct_feed(self) -> list[dict]:
