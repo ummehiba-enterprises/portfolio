@@ -146,7 +146,7 @@ class QueueCatalyst:
                     stage_results(direct_contacts)
             except Exception as exc:
                 errors.append("OVERPASS_" + type(exc).__name__)
-            for target in self.direct_feed():
+            for target in batch:
                 if int(staged_count()) >= goal:
                     break
                 targets_seen += 1
@@ -162,6 +162,7 @@ class QueueCatalyst:
             return {"activated": True, "targets_seen": targets_seen,
                     "staged": max(0, after - before),
                     "direct_feed_size": len(self.DIRECT_B2B_FEED),
+                    "batch_size": len(batch), "batch_index": run_index % len(self.DIRECT_B2B_FEED),
                     "minimum_met": after >= goal,
                     **({"errors": errors[:5]} if errors else {})}
         except Exception as exc:
@@ -171,3 +172,19 @@ class QueueCatalyst:
                     "direct_feed_size": len(self.DIRECT_B2B_FEED),
                     "minimum_met": after >= goal,
                     "error": type(exc).__name__}
+
+
+def get_catalyst_batch(run_index: int = 0, batch_size: int = 5) -> list[dict]:
+    """Rotate official-site crawl targets; never invent mailbox or consent data.
+
+    Returned rows are discovery targets only. A lead must still be extracted from
+    the official site and pass MX, permission, suppression, jurisdiction and price
+    checks before it can be staged or dispatched.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    feed = QueueCatalyst().direct_feed()
+    if not feed:
+        return []
+    start = (int(run_index) * int(batch_size)) % len(feed)
+    return [dict(feed[(start + offset) % len(feed)]) for offset in range(min(batch_size, len(feed)))]
