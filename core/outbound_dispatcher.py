@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from core.compliance_matrix import evaluate_compliance
-from core.lead_gatekeeper import validate_lead_compliance
+from core.lead_gatekeeper import validate_lead_compliance, verify_permission, PermissionGateError
 
 MAX_PER_RUN=2
 MAX_PER_24H=24
@@ -241,7 +241,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         try:
             message_id=sender(candidate,headers,env)
             provider_accepted=True
-            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
+            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
             if candidate.get("lead_id"):
                 try:
                     db.request("platform_leads", method="PATCH", query="id=eq."+quote(str(candidate["lead_id"]),safe="")+"&status=eq.READY_FOR_DISPATCH", body={"status":"DISPATCHED"})
