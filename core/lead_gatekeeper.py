@@ -176,7 +176,7 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     if candidate.get("unsubscribe_functional") is not True:
         raise PermissionGateError("OPT_OUT_NOT_VERIFIED")
     if email_type == "sole_trader" and candidate.get("is_permission_verified") is not True:
-        raise PermissionGateError("PERSONAL_EMAIL_PROVIDER_OR_INDIVIDUAL_REQUIRES_PERMISSION")
+        raise PermissionGateError("CONSENT_REQUIRED_SOLE_TRADER")
 
     # Explicit permission remains a separate, fully evidenced route.
     if candidate.get("is_permission_verified") is True:
