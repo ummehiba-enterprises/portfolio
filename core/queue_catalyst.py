@@ -86,8 +86,7 @@ class QueueCatalyst:
                     break
                 targets_seen += 1
                 try:
-                    if stage_results([target]):
-                        break
+                    stage_results([target])
                 except Exception as exc:
                     errors.append(type(exc).__name__)
             if int(staged_count()) < goal:
