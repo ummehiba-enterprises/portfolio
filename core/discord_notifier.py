@@ -97,7 +97,7 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     # Per-lead fields use Discord markdown links so the website/source open on click.
     staged_leads = list(event.get("staged_leads") or [])
     rejected_leads = list(event.get("rejected_leads") or [])
-    for index, lead in enumerate(staged_leads[:5], 1):
+    for index, lead in enumerate(staged_leads[:10], 1):
         website = str(lead.get("website") or "").strip()
         source_url = str(lead.get("source_url") or "").strip()
         website_value = f"[{_safe(website, 180)}]({website})" if website.startswith(("https://", "http://")) else "Not available"
@@ -113,14 +113,18 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
             f"📎 Source: {source_value}"
         )
         fields.append({"name": f"🟢 STAGED LEAD #{index}", "value": value[:1024], "inline": False})
-    for index, lead in enumerate(rejected_leads[:5], 1):
+    rejected_lines = []
+    for lead in rejected_leads[:10]:
         website = str(lead.get("website") or "").strip()
-        website_value = f"[{_safe(website, 180)}]({website})" if website.startswith(("https://", "http://")) else "Not available"
-        fields.append({
-            "name": f"🔴 REJECTED LEAD #{index}",
-            "value": f"🏢 Business: {_safe(lead.get('business'), 180)}\\n🌐 Website: {website_value}\\nReason: {_safe(lead.get('reason'), 240)}"[:1024],
-            "inline": False,
-        })
+        website_value = f"[{_safe(website, 120)}]({website})" if website.startswith(("https://", "http://")) else "No website"
+        rejected_lines.append(
+            f"• {_safe(lead.get('business'), 90)} | {website_value} | {_safe(lead.get('reason'), 100)}"
+        )
+    fields.append({
+        "name": "🔴 REJECTED LEADS (first 10)",
+        "value": ("\\n".join(rejected_lines) or "None")[:1024],
+        "inline": False,
+    })
     queue_diagnostics = event.get("queue_diagnostics") or {}
     evidence_count = sum(1 for lead in staged_leads if lead.get("crawler_evidence_captured"))
     fields.append({
