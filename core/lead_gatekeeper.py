@@ -14,7 +14,7 @@ import dns.resolver
 from core.compliance_matrix import detect_jurisdiction
 
 VALID_CONSENT_TYPES = frozenset({
-    "explicit_opt_in", "direct_business_inquiry", "written_permission",
+    "explicit_opt_in", "written_permission",
 })
 PERSONAL_EMAIL_DOMAINS = frozenset({
     "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "outlook.com",
@@ -81,7 +81,10 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     """Return audited consent or jurisdiction-eligible LIA metadata; otherwise reject."""
     email = str(candidate.get("email") or "").strip().lower()
     email_type = classify_email_type(email)
-    jurisdiction = detect_jurisdiction(candidate)
+    jurisdiction_input = dict(candidate)
+    if not jurisdiction_input.get("domain"):
+        jurisdiction_input["domain"] = candidate.get("website") or (email.rsplit("@", 1)[-1] if "@" in email else "")
+    jurisdiction = detect_jurisdiction(jurisdiction_input)
 
     # Explicit, auditable consent is an independent route.
     if candidate.get("is_permission_verified") is True:
