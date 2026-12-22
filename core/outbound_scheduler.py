@@ -36,6 +36,10 @@ def main()->int:
         from core.outbound_dispatcher import SupabaseREST,load_candidates,dispatch_batch
         from core.hunter_discovery import HunterDiscoveryEngine
         db=SupabaseREST(os.getenv("SUPABASE_URL",""),os.getenv("SUPABASE_SERVICE_ROLE_KEY",""))
+        try:
+            db.request("prospect_research_queue", query="select=id&limit=1")
+        except Exception as schema_exc:
+            raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
         leads=load_candidates(db, discover=False)
         discovery={"reason":"QUEUE_SUFFICIENT","staged":0}
         if len(leads)<4:
