@@ -116,3 +116,22 @@ def test_official_site_crawler_captures_business_content_and_company_number():
     assert crawler.last_evidence["business_content_verified"] is True
     assert crawler.last_evidence["company_number"] == "12345678"
     assert crawler.last_evidence["pages_crawled"] == len(crawler.PATHS)
+
+
+
+def test_overpass_total_budget_limits_retries(monkeypatch):
+    import core.hunter_discovery as discovery
+
+    calls = []
+    def unavailable(request, timeout):
+        calls.append(timeout)
+        raise TimeoutError("simulated unavailable mirror")
+
+    monkeypatch.setattr(discovery, "urlopen", unavailable)
+    monkeypatch.setattr(discovery.time, "sleep", lambda _seconds: None)
+    extractor = OverpassDirectEmailExtractor(
+        endpoints=("https://primary.example/api", "https://fallback.example/api")
+    )
+    extractor.fetch(region="London", lat=51.5, lon=-0.1, country="UK", timeout=5)
+    assert len(calls) == 1
+    assert calls[0] <= 5
