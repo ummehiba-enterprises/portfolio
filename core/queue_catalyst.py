@@ -83,7 +83,8 @@ class QueueCatalyst:
 
     def direct_feed(self) -> list[dict]:
         return [
-            {"url": url, "title": company, "company": company, "country": country,
+            {"url": url, "official_website": url, "title": company, "company": company, "country": country,
+             "business_category": "technology", "niche": "technology",
              "source": "direct_official_site_feed", "public_listing": True}
             for company, url, country in self.DIRECT_B2B_FEED
             if not is_blocked_domain(url)
