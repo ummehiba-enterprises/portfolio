@@ -391,7 +391,7 @@ class HunterDiscoveryEngine:
         region, lat, lon, country = OverpassDirectEmailExtractor.HUBS[
             int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
         ]
-        remaining = 3.0 if self.deadline is None else min(3.0, max(0.05, self.deadline-time.monotonic()))
+        remaining = 200.0 if self.deadline is None else min(200.0, max(0.05, self.deadline-time.monotonic()))
         return OverpassDirectEmailExtractor().fetch(
             region=region, lat=lat, lon=lon, country=country, timeout=remaining
         )
