@@ -191,6 +191,8 @@ class GlobalCommercialSeedCatalog:
         for city, country in cls.CITIES:
             for niche, domains in cls.DIRECTORY_DOMAINS.items():
                 for domain in domains[:2]:
+                    if is_blocked_domain(domain):
+                        continue
                     if domain == "yelp.com":
                         url = f"https://www.yelp.com/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"
                     elif domain == "yelp.co.uk":
