@@ -22,6 +22,7 @@ def test_crawler_extracts_contact_about_and_legal_entity_evidence_for_five_sites
         assert f"info@{domain}" in emails
         assert evidence["pages_crawled"] >= 5
         assert evidence["publicly_published"] is True
+        assert f"info@{domain}" in evidence["published_emails"]
         assert evidence["legal_entity_text_verified"] is True
         assert evidence["registration_numbers"]
         assert evidence["contact_page_urls"]
@@ -31,6 +32,8 @@ def test_crawler_extracts_contact_about_and_legal_entity_evidence_for_five_sites
 def test_role_relevance_requires_published_contact_and_no_objection_evidence():
     ok, evidence = _infer_role_relevance(
         {"url": "https://clinic.example/contact", "niche": "medical_dental"},
+        email="contact@clinic.example",
+        email="contact@clinic.example",
         {
             "domain": "clinic.example",
             "contact_page_urls": ["https://clinic.example/contact"],
