@@ -391,6 +391,9 @@ class HunterDiscoveryEngine:
         self.clock = clock
         self.deadline = None
         self.serpapi_circuit_open = False
+        self.crawler_pages = 0
+        self.contacts_extracted = 0
+        self.mx_verified = 0
 
     def _fetch(self, url):
         if self.deadline is not None and time.monotonic() >= self.deadline:
@@ -532,6 +535,8 @@ class HunterDiscoveryEngine:
         title=result.get("title") or host or "Local commercial business"
         crawler = DomainContactCrawler(self._fetch, deadline=self.deadline) if url else None
         crawled_emails = crawler.crawl(url) if crawler else []
+        if crawler:
+            self.crawler_pages += int(crawler.last_evidence.get("pages_crawled", 0) or 0)
         direct_emails = (
             [result["email"]]
             if result.get("source") in {"overpass", "overpass_direct"} and result.get("email")
@@ -584,6 +589,7 @@ class HunterDiscoveryEngine:
                 "transparency_notice_included": result.get("transparency_notice_included") is True,
                 "source":result.get("source"),
                 "source_reference": (website_evidence.get("contact_page_urls") or website_evidence.get("proof_urls") or [result.get("source_reference") or url])[0]})
+        self.contacts_extracted += len(found)
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
@@ -594,7 +600,7 @@ class HunterDiscoveryEngine:
         self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
-            return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
+            return {"discovered": 0, "staged": 0, "rejected": 0, "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, "reason": "OUTREACH_DISABLED"}
 
         def process(results):
             # Queue every grounded business prospect (including no-email/no-website)
@@ -623,6 +629,7 @@ class HunterDiscoveryEngine:
                         if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
                             rejected.append("DUPLICATE"); record_gate_decision(self.db, candidate, rejection_reason="DUPLICATE"); continue
                         staged_result = stage_candidate_lead(candidate, db=self.db, env=self.env)
+                        self.mx_verified += 1
                         audit = (staged_result.get("permission_audit") or {})
                         record_gate_decision(self.db, candidate, legal_basis=audit.get("legal_basis", ""),
                             jurisdiction=audit.get("jurisdiction", ""), email_type=audit.get("email_type", ""),
@@ -666,7 +673,7 @@ class HunterDiscoveryEngine:
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, 
                     "junk_domains_filtered": len(junk_refs),
                     "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                     "passed_consent": passed_bases.count("consent"),
