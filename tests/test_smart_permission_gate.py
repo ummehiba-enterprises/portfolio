@@ -198,3 +198,13 @@ def test_companies_house_inactive_entity_does_not_pass(monkeypatch):
                         corporate_registry_url="")
     ok, _reason = lead_gatekeeper.verify_corporate_subscriber(row)
     assert ok is False
+
+
+
+def test_us_business_lia_does_not_require_uk_corporate_subscriber_registry():
+    row = corporate_lia("info@example.com", country="US")
+    row.update(corporate_registry_verified=False, corporate_registry_url="",
+               corporate_registry_id="", corporate_registry_name="")
+    audit = verify_permission(row)
+    assert audit["legal_basis"] == "legitimate_interest"
+    assert audit["jurisdiction"] == "US"
