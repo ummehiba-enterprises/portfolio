@@ -94,7 +94,7 @@ def test_scheduler_runs_only_one_explicit_discovery_pass(monkeypatch):
             calls["target"] = target_count
             return {"discovered": 0, "staged": 0, "rejected": 0}
 
-    def fake_load(_db, *, discover=True):
+    def fake_load(_db, *, discover=True, diagnostics=None):
         calls["load"].append(discover)
         return []
 
