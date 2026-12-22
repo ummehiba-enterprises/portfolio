@@ -176,7 +176,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if env.get("OUTBOUND_DISPATCHER_READY","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"DISPATCHER_NOT_READY"}
     if not env.get("PUBLIC_SITE_URL") or not env.get("UNSUBSCRIBE_HMAC_SECRET"): raise DispatchError("public URL and unsubscribe signing secret required")
     if len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) < 32: raise DispatchError("unsubscribe signing secret must be at least 32 bytes")
-    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]
+    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]
     _trace_agent_phases(run_id)
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
