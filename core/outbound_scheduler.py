@@ -43,7 +43,19 @@ def main()->int:
             raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
         queue_diagnostics = {}
         leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
-        discovery={"reason":"QUEUE_SUFFICIENT","staged":0,"staged_leads":[],"rejected_leads":[]}
+        discovery={
+            "reason": "QUEUE_SUFFICIENT",
+            "discovered": len(leads),
+            "staged": len(leads),
+            "rejected": 0,
+            "mx_verified": len(leads),
+            "staged_leads": list(queue_diagnostics.get("eligible_leads") or []),
+            "rejected_leads": [],
+            "crawler_pages": 0,
+            "websites_crawled": 0,
+            "crawler_evidence_count": 0,
+            "contacts_extracted": 0,
+        }
         if len(leads)<10:
             discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=min(20, max(0, 10-len(leads))))
             queue_diagnostics = {}
