@@ -94,6 +94,54 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     ]
     agent_names = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement", "Booster", "Catalyst")
     safe_agents = {name: ("OK" if str(agents.get(name, "STANDBY")).upper() == "HEALTHY" else str(agents.get(name, "STANDBY")).upper() if str(agents.get(name, "STANDBY")).upper() in {"OK", "ACTIVE", "STANDBY"} else "DEGRADED") for name in agent_names}
+    # Per-lead fields use Discord markdown links so the website/source open on click.
+    staged_leads = list(event.get("staged_leads") or [])
+    rejected_leads = list(event.get("rejected_leads") or [])
+    for index, lead in enumerate(staged_leads[:5], 1):
+        website = str(lead.get("website") or "").strip()
+        source_url = str(lead.get("source_url") or "").strip()
+        website_value = f"[{_safe(website, 180)}]({website})" if website.startswith(("https://", "http://")) else "Not available"
+        source_value = f"[Open source]({source_url})" if source_url.startswith(("https://", "http://")) else "Not available"
+        email = str(lead.get("email") or "Not available").replace("\\n", "")[:180]
+        value = (
+            f"🏢 Business: {_safe(lead.get('business'), 160)}\\n"
+            f"🌐 Website: {website_value}\\n"
+            f"📧 Email: {email}\\n"
+            f"📍 Jurisdiction: {_safe(lead.get('jurisdiction'), 100)}\\n"
+            f"⚖️ Legal Basis: {_safe(lead.get('legal_basis'), 100)}\\n"
+            f"💰 Tier: {_safe(lead.get('tier'), 140)}\\n"
+            f"📎 Source: {source_value}"
+        )
+        fields.append({"name": f"🟢 STAGED LEAD #{index}", "value": value[:1024], "inline": False})
+    for index, lead in enumerate(rejected_leads[:5], 1):
+        website = str(lead.get("website") or "").strip()
+        website_value = f"[{_safe(website, 180)}]({website})" if website.startswith(("https://", "http://")) else "Not available"
+        fields.append({
+            "name": f"🔴 REJECTED LEAD #{index}",
+            "value": f"🏢 Business: {_safe(lead.get('business'), 180)}\\n🌐 Website: {website_value}\\nReason: {_safe(lead.get('reason'), 240)}"[:1024],
+            "inline": False,
+        })
+    queue_diagnostics = event.get("queue_diagnostics") or {}
+    evidence_count = sum(1 for lead in staged_leads if lead.get("crawler_evidence_captured"))
+    fields.append({
+        "name": "📊 RESEARCH QUEUE",
+        "value": (
+            f"Total records: {int(event.get('research_queue_size', 0) or 0)}\\n"
+            f"Websites crawled: {int(event.get('crawler_pages', 0) or 0)} pages\\n"
+            f"Contacts extracted: {int(event.get('contacts_extracted', 0) or 0)}\\n"
+            f"Evidence captured: {evidence_count} staged leads\\n"
+            f"Dispatch candidates: {int(event.get('candidate_queue', 0) or 0)}\\n"
+            f"Pending review: {int(queue_diagnostics.get('permission_rejected', 0) or 0) + int(queue_diagnostics.get('missing_copy_or_approval', 0) or 0)}"
+        ),
+        "inline": False,
+    })
+    dispatch_errors = list(event.get("dispatch_errors") or [])
+    dispatch_reason = str(event.get("dispatch_reason") or "")
+    fields.append({
+        "name": "🚦 Dispatch diagnostics",
+        "value": f"Reason: {_safe(dispatch_reason or 'Not reported', 200)}\\nQueue eligible: {int((event.get('queue_diagnostics') or {}).get('eligible', 0) or 0)}\\nErrors: {_safe(', '.join(dispatch_errors) or 'None', 700)}\\nResend IDs: {_safe(', '.join(event.get('resend_message_ids') or []) or 'None', 300)}",
+        "inline": False,
+    })
     fields.append({"name": "10-Agent Health", "value": " | ".join(name + ": " + safe_agents[name] for name in agent_names), "inline": False})
     stage_lines = ["Stage {0:02d}: {1}".format(i, _safe(stages.get("stage_" + str(i), "UNKNOWN"), 80)) for i in range(1, 14)]
     fields.append({"name": "13-Stage Pipeline", "value": "\n".join(stage_lines), "inline": False})
