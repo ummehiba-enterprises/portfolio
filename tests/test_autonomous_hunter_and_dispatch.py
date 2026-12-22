@@ -98,13 +98,13 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
                         lambda self: [{"url": "https://domain.com", "title": "Domain Co", "source": "serpapi"}])
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_extract",
                         lambda self, result: [{"email": "contact@domain.com", "company": "Domain Co",
-                            "website": "https://domain.com", "country": "GLOBAL", "tier_key": "professional",
+                            "website": "https://domain.com", "country": "US", "tier_key": "professional",
                             "business_relevance_score": 0.9, "lia_basis": "Public commercial website",
                             "public_business_context": True, "source": "serpapi"}])
 
     def stage(candidate, *, db, env):
         row = {"id": "lead-1", "title": candidate["company"], "canonical_email": candidate["email"],
-               "tier_key": "professional", "tier_label": "Autonomous AI Agent Suite",
+               "tier_key": "professional", "tier_label": "Autonomous AI Agent Suite", "client_country": "US",
                "recommended_quote_usd": 2500, "status": "READY_FOR_DISPATCH",
                "contact_hints": {"email": candidate["email"], "mx_verified": True, "outbound_approved": True,
                    "subject": "A relevant platform idea", "body_text": "Hello", "body_html": "<p>Hello</p>",
