@@ -94,6 +94,59 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     ]
     agent_names = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement", "Booster", "Catalyst")
     safe_agents = {name: ("OK" if str(agents.get(name, "STANDBY")).upper() == "HEALTHY" else str(agents.get(name, "STANDBY")).upper() if str(agents.get(name, "STANDBY")).upper() in {"OK", "ACTIVE", "STANDBY"} else "DEGRADED") for name in agent_names}
+    # Per-lead fields use Discord markdown links so the website/source open on click.
+    staged_leads = list(event.get("staged_leads") or [])
+    rejected_leads = list(event.get("rejected_leads") or [])
+    for index, lead in enumerate(staged_leads[:10], 1):
+        website = str(lead.get("website") or "").strip()
+        source_url = str(lead.get("source_url") or "").strip()
+        website_value = f"[{_safe(website, 180)}]({website})" if website.startswith(("https://", "http://")) else "Not available"
+        source_value = f"[Open source]({source_url})" if source_url.startswith(("https://", "http://")) else "Not available"
+        email = str(lead.get("email") or "Not available").replace("\n", "")[:180]
+        value = (
+            f"🏢 Business: {_safe(lead.get('business'), 160)}\n"
+            f"🌐 Website: {website_value}\n"
+            f"📧 Email: {email}\n"
+            f"📍 Jurisdiction: {_safe(lead.get('jurisdiction'), 100)}\n"
+            f"⚖️ Legal Basis: {_safe(lead.get('legal_basis'), 100)}\n"
+            f"💰 Tier: {_safe(lead.get('tier'), 140)}\n"
+            f"📎 Source: {source_value}"
+        )
+        fields.append({"name": f"🟢 STAGED LEAD #{index}", "value": value[:1024], "inline": False})
+    rejected_lines = []
+    for lead in rejected_leads[:10]:
+        website = str(lead.get("website") or "").strip()
+        website_value = f"[{_safe(website, 120)}]({website})" if website.startswith(("https://", "http://")) else "No website"
+        rejected_lines.append(
+            f"• {_safe(lead.get('business'), 90)} | {website_value} | {_safe(lead.get('reason'), 100)}"
+        )
+    fields.append({
+        "name": "🔴 REJECTED LEADS (first 10)",
+        "value": ("\n".join(rejected_lines) or "None")[:1024],
+        "inline": False,
+    })
+    queue_diagnostics = event.get("queue_diagnostics") or {}
+    evidence_count = sum(1 for lead in staged_leads if lead.get("crawler_evidence_captured"))
+    fields.append({
+        "name": "📊 RESEARCH QUEUE",
+        "value": (
+            f"Total records: {int(event.get('research_queue_size', 0) or 0)}\n"
+            f"Websites crawled: {int(event.get('websites_crawled', 0) or 0)}\n"
+            f"Crawler pages: {int(event.get('crawler_pages', 0) or 0)}\n"
+            f"Contacts extracted: {int(event.get('contacts_extracted', 0) or 0)}\n"
+            f"Evidence captured: {int(event.get('crawler_evidence_count', evidence_count) or 0)}\n"
+            f"Dispatch candidates: {int(event.get('candidate_queue', 0) or 0)}\n"
+            f"Pending review: {int(event.get('pending_review_count', 0) or 0)}"
+        ),
+        "inline": False,
+    })
+    dispatch_errors = list(event.get("dispatch_errors") or [])
+    dispatch_reason = str(event.get("dispatch_reason") or "")
+    fields.append({
+        "name": "🚦 Dispatch diagnostics",
+        "value": f"Reason: {_safe(dispatch_reason or 'Not reported', 200)}\nQueue eligible: {int((event.get('queue_diagnostics') or {}).get('eligible', 0) or 0)}\nErrors: {_safe(', '.join(dispatch_errors) or 'None', 700)}\nResend IDs: {_safe(', '.join(event.get('resend_message_ids') or []) or 'None', 300)}\nDelivery: {_safe(', '.join(str(item.get('message_id')) + '=' + str(item.get('status')) for item in (event.get('delivery_statuses') or [])) or 'Awaiting provider webhook', 300)}",
+        "inline": False,
+    })
     fields.append({"name": "10-Agent Health", "value": " | ".join(name + ": " + safe_agents[name] for name in agent_names), "inline": False})
     stage_lines = ["Stage {0:02d}: {1}".format(i, _safe(stages.get("stage_" + str(i), "UNKNOWN"), 80)) for i in range(1, 14)]
     fields.append({"name": "13-Stage Pipeline", "value": "\n".join(stage_lines), "inline": False})

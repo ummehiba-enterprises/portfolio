@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from datetime import datetime,timezone
 from typing import Any,Mapping
+from urllib.parse import quote
 MAX_PER_RUN=2
 MAX_PER_24H=24
 MIN_GAP_SECONDS=120
@@ -40,14 +41,41 @@ def main()->int:
             db.request("prospect_research_queue", query="select=id&limit=1")
         except Exception as schema_exc:
             raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
-        leads=load_candidates(db, discover=False)
-        discovery={"reason":"QUEUE_SUFFICIENT","staged":0}
+        queue_diagnostics = {}
+        leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
+        discovery={
+            "reason": "QUEUE_SUFFICIENT",
+            "discovered": len(leads),
+            "staged": len(leads),
+            "rejected": 0,
+            "mx_verified": len(leads),
+            "staged_leads": list(queue_diagnostics.get("eligible_leads") or []),
+            "rejected_leads": [],
+            "crawler_pages": 0,
+            "websites_crawled": 0,
+            "crawler_evidence_count": 0,
+            "contacts_extracted": 0,
+        }
         if len(leads)<10:
             discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=min(20, max(0, 10-len(leads))))
-            leads=load_candidates(db, discover=False)
+            queue_diagnostics = {}
+            leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
         result=dispatch_batch(leads[:MAX_PER_RUN],db=db)
+        delivery_statuses = []
+        for message_id in result.get("resend_message_ids", []):
+            rows = db.request(
+                "outbound_delivery_ledger",
+                query="select=provider_message_id,status&provider_message_id=eq." + quote(str(message_id), safe="") + "&limit=1",
+            )
+            delivery_statuses.append({
+                "message_id": message_id,
+                "status": str(rows[0].get("status") or "SENT") if rows else "SENT",
+            })
+        result["delivery_statuses"] = delivery_statuses
+        research_queue_size = len(db.request("prospect_research_queue", query="select=id&limit=1000"))
+        pending_review_count = len(db.request("prospect_research_queue", query="select=id&status=eq.RESEARCHED&limit=1000"))
         import json
-        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads)},sort_keys=True))
+        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads),"queue_diagnostics":queue_diagnostics,"research_queue_size":research_queue_size,"pending_review_count":pending_review_count},sort_keys=True))
         return 0
     except Exception as exc:
         # Do not leak provider credentials or raw response bodies into Actions logs.

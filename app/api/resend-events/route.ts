@@ -36,6 +36,19 @@ export async function POST(req:NextRequest):Promise<NextResponse>{
    const suppressed=await fetch(`${base}/rest/v1/suppression_list`,{method:"POST",headers,body:JSON.stringify({canonical_email:email,email_hash:digest,reason:status,source:"resend_provider_webhook"}),cache:"no-store"});
    if(!suppressed.ok)throw new Error("suppression write failed");
   }
+  const bossWebhook=process.env.DISCORD_BOSS_WEBHOOK_URL||process.env.DISCORD_BOSS_WEBHOOK||"";
+  if(bossWebhook){
+   try{
+    await fetch(bossWebhook,{method:"POST",headers:{"Content-Type":"application/json","User-Agent":"UmmeHiba-Resend-Delivery-Reporter/1.0"},body:JSON.stringify({
+     content:"",
+     embeds:[{title:"Resend delivery update",color:status==="DELIVERED"?3066993:15158332,fields:[
+      {name:"Delivery status",value:status,inline:true},
+      {name:"Recipient",value:email||"Not supplied",inline:true},
+      {name:"Resend message ID",value:messageId,inline:false},
+     ]}],
+    }),cache:"no-store"});
+   }catch{/* Discord reporting must not block verified provider-event persistence. */}
+  }
   return NextResponse.json({ok:true,status});
  }catch{return NextResponse.json({ok:false,error:"Provider event could not be persisted"},{status:502});}
 }

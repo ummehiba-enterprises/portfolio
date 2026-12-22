@@ -176,7 +176,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if env.get("OUTBOUND_DISPATCHER_READY","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"DISPATCHER_NOT_READY"}
     if not env.get("PUBLIC_SITE_URL") or not env.get("UNSUBSCRIBE_HMAC_SECRET"): raise DispatchError("public URL and unsubscribe signing secret required")
     if len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) < 32: raise DispatchError("unsubscribe signing secret must be at least 32 bytes")
-    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]
+    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]
     _trace_agent_phases(run_id)
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
@@ -246,6 +246,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         try:
             message_id=sender(candidate,headers,env)
             provider_accepted=True
+            resend_ids.append(message_id)
             db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
             if candidate.get("lead_id"):
                 try:
@@ -263,18 +264,28 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent<MAX_PER_RUN and len(candidates)>sent:
             sleep(MIN_GAP_SECONDS)
             current=_now()
-    summary={"sent":sent,"skipped":skipped,"errors":errors,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY"}
+    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY"}
     _emit_dispatch_telemetry(summary, env)
     return summary
 
-def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
+def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|None=None)->list[dict]:
     """Load qualified leads; optionally discover only when fewer than two are ready."""
     def convert(rows):
         labels={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
         result=[]
+        stats = diagnostics if diagnostics is not None else {}
+        stats["rows_seen"] = stats.get("rows_seen", 0) + len(rows)
         for row in rows:
             hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
-            if not email or not hints.get("outbound_approved") or not hints.get("mx_verified") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
+            missing = [key for key, value in (
+                ("email", email), ("outbound_approved", hints.get("outbound_approved")),
+                ("mx_verified", hints.get("mx_verified")), ("subject", hints.get("subject")),
+                ("body_text", hints.get("body_text")), ("body_html", hints.get("body_html")),
+            ) if not value]
+            if missing:
+                stats["missing_copy_or_approval"] = stats.get("missing_copy_or_approval", 0) + 1
+                stats.setdefault("reasons", []).append({"business": row.get("title"), "website": hints.get("website"), "reason": "MISSING_" + ",".join(missing)})
+                continue
             permission = {key: hints.get(key) for key in (
                 "is_permission_verified", "consent_type", "consent_source", "consent_reference",
                 "consent_granted_at", "legal_basis", "jurisdiction", "email_type", "lia_recorded",
@@ -292,10 +303,20 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
                 verify_permission(permission)
             except PermissionGateError as exc:
                 record_gate_decision(db, permission, rejection_reason=str(exc))
+                stats["permission_rejected"] = stats.get("permission_rejected", 0) + 1
+                stats.setdefault("reasons", []).append({"business": row.get("title"), "website": hints.get("website"), "reason": str(exc)})
                 continue
             digest=email_hash(email)
             if ledger_recipient_exists(db,digest):
                 continue
+            stats["eligible"] = stats.get("eligible", 0) + 1
+            stats.setdefault("eligible_leads", []).append({
+                "lead_id": row.get("id"), "business": row.get("title"),
+                "website": permission.get("website"), "source_url": permission.get("source_reference") or permission.get("source_url"),
+                "email": canonical_email(email), "jurisdiction": permission.get("jurisdiction") or row.get("client_country"),
+                "legal_basis": permission.get("legal_basis"), "tier": labels.get(str(row.get("tier_key") or "").lower(), row.get("tier_label")),
+                "crawler_evidence_captured": bool(permission.get("website_crawl_evidence")),
+            })
             result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":canonical_email(email),
                 "tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),
                 "target_budget":row.get("recommended_quote_usd"),
