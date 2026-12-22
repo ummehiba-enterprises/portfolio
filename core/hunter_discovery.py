@@ -198,6 +198,79 @@ class GlobalCommercialSeedCatalog:
         return rows
 
 
+class OverpassDirectEmailExtractor:
+    """Read explicitly published commercial email tags from OSM JSON metadata."""
+    HUBS = (
+        ("London", 51.5072, -0.1276, "UK"),
+        ("New York", 40.7128, -74.0060, "US"),
+        ("Toronto", 43.6532, -79.3832, "CA"),
+        ("Sydney", -33.8688, 151.2093, "AU"),
+        ("Dubai", 25.2048, 55.2708, "AE"),
+        ("Berlin", 52.5200, 13.4050, "DE"),
+    )
+    ENDPOINTS = ("https://overpass-api.de/api/interpreter",
+                 "https://overpass.kumi.systems/api/interpreter")
+
+    @staticmethod
+    def query_for(lat, lon, radius=25000):
+        return (f'[out:json][timeout:25];('
+            f'nwr(around:{radius},{lat},{lon})[amenity~"^(clinic|dentist|doctors|hospital)$"]["contact:email"];'
+            f'nwr(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics|it)$"]["email"];'
+            f'nwr(around:{radius},{lat},{lon})[shop~"^(beauty|car_repair|furniture)$"]["contact:email"];'
+            f');out center tags 120;')
+
+    @staticmethod
+    def parse(data, *, region, country):
+        output = []
+        for element in data.get("elements", []):
+            tags = element.get("tags") or {}
+            raw = tags.get("contact:email") or tags.get("email") or ""
+            if not isinstance(raw, str):
+                continue
+            for item in re.split(r"[;,]", raw):
+                email = canonical_email(item.strip())
+                if not EMAIL_RE.fullmatch(email):
+                    continue
+                kind, element_id = element.get("type"), element.get("id")
+                if kind not in {"node", "way", "relation"} or not element_id:
+                    continue
+                name = tags.get("name") or tags.get("brand")
+                if not name:
+                    continue
+                website = tags.get("contact:website") or tags.get("website") or ""
+                output.append({
+                    "url": website, "email": email, "title": str(name)[:160],
+                    "snippet": f"Public OSM commercial metadata in {region}",
+                    "source": "overpass_direct", "public_listing": True,
+                    "country": country, "region": region,
+                    "commercial_without_website": not bool(website),
+                    "source_reference": f"https://www.openstreetmap.org/{kind}/{element_id}",
+                })
+        return output
+
+    def __init__(self, *, http_post=None, endpoints=None):
+        self.http_post = http_post
+        self.endpoints = tuple(endpoints or self.ENDPOINTS)
+
+    def fetch(self, *, region, lat, lon, country, timeout=8.0):
+        query = self.query_for(lat, lon)
+        if self.http_post is not None:
+            payload = self.http_post(self.endpoints[0], query, timeout)
+            data = payload if isinstance(payload, dict) else json.loads(payload)
+            return self.parse(data, region=region, country=country)
+        for endpoint in self.endpoints:
+            try:
+                request = Request(endpoint, data=query.encode(),
+                    headers={"Content-Type": "application/x-www-form-urlencoded",
+                             "User-Agent": "UmmehibaB2BResearch/1.0"}, method="POST")
+                with urlopen(request, timeout=timeout) as response:
+                    data = json.loads(response.read(3000000))
+                return self.parse(data, region=region, country=country)
+            except Exception as exc:
+                logger.warning("Overpass endpoint unavailable (%s)", type(exc).__name__)
+        return []
+
+
 class HunterDiscoveryEngine:
     REQUEST_TIMEOUT_SECONDS = 3.5
     CATALOG_BUDGET_SECONDS = 45.0
