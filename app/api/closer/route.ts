@@ -29,7 +29,7 @@ function canonicalEmail(value: unknown): string | null {
 }
 function classify(text: string): Intent {
   if (/\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\b/i.test(text)) return "OPT_OUT";
-  if (/\b(send invoice|invoice please|how (?:can|do) i pay|payment method|bank details|payment link|ready to pay|where to transfer|ready to proceed with payment|usdt|crypto payment|let.?s start and pay)\b/i.test(text)) return "PAYMENT_INTENT";
+  if (/\b(payment|invoice|pay|billing|bank details|transfer|deposit|usdt|crypto)\b/i.test(text)) return "PAYMENT_INTENT";
   if (/\b(scope|deliverable|requirements|specification|what is included)\b/i.test(text)) return "SCOPE_REQUEST";
   if (/\b(price|pricing|budget|discount|cheaper|cost|quote|afford|sprint)\b/i.test(text)) return "PRICING_NEGOTIATION";
   if (/\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\b/i.test(text)) return "TECHNICAL_OBJECTION";
