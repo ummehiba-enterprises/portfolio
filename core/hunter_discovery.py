@@ -393,6 +393,8 @@ class HunterDiscoveryEngine:
         self.serpapi_circuit_open = False
         self.crawler_pages = 0
         self.contacts_extracted = 0
+        self.websites_crawled = 0
+        self.crawler_evidence_count = 0
         self.mx_verified = 0
 
     def _fetch(self, url):
@@ -536,7 +538,12 @@ class HunterDiscoveryEngine:
         crawler = DomainContactCrawler(self._fetch, deadline=self.deadline) if url else None
         crawled_emails = crawler.crawl(url) if crawler else []
         if crawler:
-            self.crawler_pages += int(crawler.last_evidence.get("pages_crawled", 0) or 0)
+            pages_crawled = int(crawler.last_evidence.get("pages_crawled", 0) or 0)
+            self.crawler_pages += pages_crawled
+            if pages_crawled > 0:
+                self.websites_crawled += 1
+                if crawler.last_evidence.get("proof_urls") or crawler.last_evidence.get("legal_entity_markers"):
+                    self.crawler_evidence_count += 1
         direct_emails = (
             [result["email"]]
             if result.get("source") in {"overpass", "overpass_direct"} and result.get("email")
@@ -601,7 +608,7 @@ class HunterDiscoveryEngine:
         self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
-            return {"discovered": 0, "staged": 0, "rejected": 0, "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, "reason": "OUTREACH_DISABLED"}
+            return {"discovered": 0, "staged": 0, "rejected": 0, "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, "reason": "OUTREACH_DISABLED"}
 
         def process(results):
             # Queue every grounded business prospect (including no-email/no-website)
