@@ -121,7 +121,7 @@ def validate_lead_compliance(
 
     normalized_suppression = {str(item).strip().lower() for item in suppression_set}
     if recipient_hash.lower() in normalized_suppression or canonical in normalized_suppression:
-        return False, "SUPPRESSED_RECIPIENT"
+        return False, "SUPPRESSED"
 
     domain = canonical.rsplit("@", 1)[1]
     if not check_dns_mx(domain):
