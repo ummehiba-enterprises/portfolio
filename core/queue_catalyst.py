@@ -116,6 +116,15 @@ class QueueCatalyst:
         ("Alaan", "https://www.alaan.com", "AE"),
     )
 
+    def authorized_test_seeds(self) -> list[dict]:
+        """Expose do-not-dispatch internal fixtures only inside pytest."""
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            return []
+        return [
+            {**seed, **sandbox_staging_metadata(seed["email"])}
+            for seed in VERIFIED_CONSENT_SEEDS
+        ]
+
     def direct_feed(self) -> list[dict]:
         return [
             {"url": url, "title": company, "company": company, "country": country,
