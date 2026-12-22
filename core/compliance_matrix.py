@@ -22,6 +22,15 @@ COUNTRY_ALIASES = {
     "UNITED KINGDOM": "UK", "GREAT BRITAIN": "UK", "ENGLAND": "UK",
     "SCOTLAND": "UK", "WALES": "UK", "NORTHERN IRELAND": "UK",
     "CANADA": "CA", "AUSTRALIA": "AU", "GERMANY": "DE",
+    "NETHERLANDS": "NL", "SWEDEN": "SE", "DENMARK": "DK",
+    "FINLAND": "FI", "IRELAND": "IE", "FRANCE": "FR",
+    "ITALY": "IT", "SPAIN": "ES", "POLAND": "PL",
+    "AUSTRIA": "AT", "BELGIUM": "BE", "BULGARIA": "BG",
+    "CROATIA": "HR", "CYPRUS": "CY", "CZECHIA": "CZ",
+    "CZECH REPUBLIC": "CZ", "ESTONIA": "EE", "GREECE": "GR",
+    "HUNGARY": "HU", "LATVIA": "LV", "LITHUANIA": "LT",
+    "LUXEMBOURG": "LU", "MALTA": "MT", "PORTUGAL": "PT",
+    "ROMANIA": "RO", "SLOVAKIA": "SK", "SLOVENIA": "SI",
 }
 # Operational default blocklist; maintain against current official sanctions lists.
 DEFAULT_RESTRICTED = {
@@ -48,23 +57,42 @@ def _domain(lead: Mapping[str, Any]) -> str:
             return value
     return ""
 
-def detect_jurisdiction(lead: Mapping[str, Any]) -> str:
+def detect_country_code(lead: Mapping[str, Any]) -> str:
+    """Resolve a country from explicit seed/address metadata and country-code TLDs.
+
+    Conflicting explicit country metadata and a country-code domain fail closed.
+    UK is always distinct from EU, including .co.uk and .uk domains.
+    """
     domain = _domain(lead)
-    declared_country = _country(lead.get("client_country"))
-    country = declared_country if declared_country not in {"", "GLOBAL", "UNKNOWN"} else _country(lead.get("country") or lead.get("website_country") or lead.get("address_country"))
+    tld_country = {
+        ".co.uk": "UK", ".uk": "UK", ".de": "DE", ".nl": "NL",
+        ".se": "SE", ".dk": "DK", ".fi": "FI", ".ie": "IE",
+        ".fr": "FR", ".it": "IT", ".es": "ES", ".pl": "PL",
+        ".at": "AT", ".be": "BE", ".bg": "BG", ".hr": "HR",
+        ".cy": "CY", ".cz": "CZ", ".ee": "EE", ".gr": "GR",
+        ".hu": "HU", ".lv": "LV", ".lt": "LT", ".lu": "LU",
+        ".mt": "MT", ".pt": "PT", ".ro": "RO", ".sk": "SK",
+        ".si": "SI",
+    }
+    tld_match = next((code for suffix, code in sorted(tld_country.items(), key=lambda item: -len(item[0])) if domain.endswith(suffix)), "")
+    declared = ""
+    for value in (lead.get("client_country"), lead.get("country"), lead.get("website_country"), lead.get("address_country")):
+        candidate_country = _country(value)
+        if candidate_country not in {"", "GLOBAL", "UNKNOWN"}:
+            declared = candidate_country
+            break
     geo = lead.get("geographic_metadata") or lead.get("geo") or {}
     if isinstance(geo, Mapping):
-        country = _country(geo.get("country_code") or geo.get("country") or country)
-    if domain.endswith(".co.uk") or domain.endswith(".uk"):
-        return "UK"
-    if domain.endswith(".de"):
-        return "EU"
-    if domain.endswith(".ca"):
-        return "CA"
-    if domain.endswith(".us"):
-        return "US"
-    if domain.endswith(".au"):
-        return "AU"
+        geo_country = _country(geo.get("country_code") or geo.get("country"))
+        if geo_country not in {"", "GLOBAL", "UNKNOWN"}:
+            declared = geo_country
+    if tld_match and declared and declared != tld_match:
+        return "UNKNOWN"
+    return tld_match or declared
+
+
+def detect_jurisdiction(lead: Mapping[str, Any]) -> str:
+    country = detect_country_code(lead)
     if country in {"US", "UK", "CA", "AU"}:
         return country
     if country in EU_COUNTRIES:
@@ -121,6 +149,41 @@ def evaluate_compliance(
         if lead.get("right_to_be_forgotten"):
             return False, jurisdiction, headers, "SUPPRESS_COMPLIANCE_BLOCKED: right to be forgotten"
         legal_basis = str(lead.get("legal_basis") or "").strip().lower()
+        if jurisdiction == "EU":
+            country_code = detect_country_code(lead)
+            evidence_url = str(lead.get("eu_exception_evidence_url") or lead.get("eu_marketing_exception_evidence_url") or lead.get("eu_soft_opt_in_evidence_url") or "").strip()
+            if country_code == "DE" and legal_basis == "de_uwg7_case_specific_presumed_consent":
+                if (lead.get("eu_de_uwg7_presumed_consent_verified") is not True
+                        or lead.get("corporate_subscriber_verified") is not True
+                        or lead.get("business_role_relevance_confirmed") is not True
+                        or not evidence_url.startswith(("https://", "http://"))):
+                    return False, jurisdiction, headers, "Germany UWG §7 case-specific evidence is incomplete"
+                try:
+                    if float(lead.get("business_relevance_score", 0)) < 0.5:
+                        return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+                except (TypeError, ValueError):
+                    return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+                if not lead.get("unsubscribe_functional", False):
+                    return False, jurisdiction, headers, "Functional unsubscribe mechanism is required"
+                return True, jurisdiction, headers, ""
+            if country_code in {"NL", "SE", "DK", "FI", "IE"} and legal_basis == "eu_existing_customer_soft_opt_in":
+                if (lead.get("eu_soft_opt_in_verified") is not True
+                        or lead.get("eu_existing_customer") is not True
+                        or lead.get("eu_similar_products_or_services") is not True
+                        or not evidence_url.startswith(("https://", "http://"))):
+                    return False, jurisdiction, headers, "Existing-customer soft-opt-in evidence is incomplete"
+                try:
+                    if float(lead.get("business_relevance_score", 0)) < 0.5:
+                        return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+                except (TypeError, ValueError):
+                    return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+                if not lead.get("unsubscribe_functional", False):
+                    return False, jurisdiction, headers, "Functional unsubscribe mechanism is required"
+                return True, jurisdiction, headers, ""
+            if country_code in {"FR", "IT", "ES", "PL"} and legal_basis != "consent":
+                return False, jurisdiction, headers, "Explicit consent is required for this EU country"
+            if country_code not in {"DE", "NL", "SE", "DK", "FI", "IE", "FR", "IT", "ES", "PL"} and legal_basis != "consent":
+                return False, jurisdiction, headers, "EU country-specific review is required"
         if legal_basis != "consent":
             lia = str(lead.get("lia_basis") or lead.get("lia_documentation") or "").strip()
             if not lia:
