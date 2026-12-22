@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
-CONTACT_PATHS = ("", "/contact", "/about")
+CONTACT_PATHS = ("", "/contact", "/contact-us", "/about", "/about-us", "/team", "/get-in-touch")
 GLOBAL_COMMERCIAL_HUBS = (("New York",40.7128,-74.0060,"US"),("San Francisco",37.7749,-122.4194,"US"),("Austin",30.2672,-97.7431,"US"),("Miami",25.7617,-80.1918,"US"),("London",51.5072,-0.1276,"UK"),("Manchester",53.4808,-2.2426,"UK"),("Berlin",52.5200,13.4050,"DE"),("Amsterdam",52.3676,4.9041,"NL"),("Dubai",25.2048,55.2708,"AE"),("Abu Dhabi",24.4539,54.3773,"AE"),("Riyadh",24.7136,46.6753,"SA"),("Toronto",43.6532,-79.3832,"CA"),("Sydney",-33.8688,151.2093,"AU"),("Singapore",1.3521,103.8198,"SG"))
 
 def _http(url: str, *, timeout: float = 3.5, max_bytes: int = 1_000_000) -> str:
@@ -95,7 +95,7 @@ class DomainContactCrawler:
     def _get(self, url):
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise TimeoutError("catalog crawl budget exhausted")
-        remaining = 3.5 if self.deadline is None else min(3.5, max(0.05, self.deadline - time.monotonic()))
+        remaining = 1.5 if self.deadline is None else min(1.5, max(0.05, self.deadline - time.monotonic()))
         try:
             return self.http_get(url, timeout=remaining)
         except TypeError as exc:
