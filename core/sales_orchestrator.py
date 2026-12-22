@@ -47,7 +47,10 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
         text=(f"Hello {company} team,\n\nYour business could benefit from a high-converting web platform that improves Google search visibility, ranks for relevant local services, and lets customers book automatically without manual back-and-forth. Ummehiba can scope a Custom Web Platform MVP in the $1,000–$1,500 range, including conversion-focused pages, Google-ready technical foundations, and automated booking workflows.\n\n"
               f"Ummehiba Enterprises\nRegistered UK Office: {REGISTERED_UK_OFFICE}\nReply STOP to unsubscribe.\nUnsubscribe: {unsubscribe}")
         html_body=(f'<p>Hello {company} team,</p><p>A high-converting web platform can improve Google ranking, attract qualified search traffic, and automate customer bookings. Ummehiba can scope a Custom Web Platform MVP in the $1,000–$1,500 range, with conversion-focused pages, Google-ready technical foundations, and automated booking workflows.</p><p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p>Reply STOP to unsubscribe. <a href="{unsubscribe}">Unsubscribe</a></p>')
-    if legal_basis == "can_spam_compliant":\n        text += "\\n\\nThis is a commercial message."\n        html_body += "<p>This is a commercial message.</p>"\n    return {"subject":subject,"body_text":text,"body_html":html_body,"compliance":compliance,"jurisdiction":jurisdiction,"unsubscribe_url":unsubscribe}
+    if legal_basis == "can_spam_compliant":
+        text += "\n\nThis is a commercial message."
+        html_body += "<p>This is a commercial message.</p>"
+    return {"subject":subject,"body_text":text,"body_html":html_body,"compliance":compliance,"jurisdiction":jurisdiction,"unsubscribe_url":unsubscribe}
 def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     email=canonical_email(str(candidate.get("email") or "")); digest=email_hash(email)
     if db.request("suppression_list",query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"): raise LeadStagingError("SUPPRESSED")
