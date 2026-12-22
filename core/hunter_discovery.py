@@ -207,7 +207,7 @@ class DomainContactCrawler:
             "no_unsolicited_statement": no_unsolicited_statement and publicly_published and pages_crawled > 0,
             "legal_entity_markers": sorted(legal_entity_markers),
             "legal_pattern_matches": sorted(legal_pattern_matches)[:30],
-            "evidence_captured": bool(legal_pattern_matches or proof_urls or legal_entity_markers),
+            "evidence_captured": bool(legal_pattern_matches or legal_entity_markers or company_numbers),
             "visible_text_chars": visible_text_chars,
             "legal_entity_name": legal_entity_name,
             "legal_entity_text_verified": bool(legal_entity_markers and legal_entity_name),
