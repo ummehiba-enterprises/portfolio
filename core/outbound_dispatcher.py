@@ -9,6 +9,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from core.compliance_matrix import evaluate_compliance
 from core.lead_gatekeeper import validate_lead_compliance, verify_permission, PermissionGateError
+from core.prospect_research_queue import record_gate_decision
 
 MAX_PER_RUN=2
 MAX_PER_24H=24
@@ -201,6 +202,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         gate_lead["target_budget"] = candidate.get("target_budget", candidate.get("budget"))
         gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
         if not gate_ok:
+            record_gate_decision(db, gate_lead, rejection_reason=gate_reason)
             errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason)
             skipped += 1; continue
         permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "consent_type", "consent_source", "consent_reference", "consent_granted_at") if key in candidate}
@@ -279,8 +281,11 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
                 "source_reference", "business_relevance_score", "transparency_notice_included",
             )}
             permission.update({"email": canonical_email(email), "country": row.get("client_country")})
-            try: verify_permission(permission)
-            except PermissionGateError: continue
+            try:
+                verify_permission(permission)
+            except PermissionGateError as exc:
+                record_gate_decision(db, permission, rejection_reason=str(exc))
+                continue
             digest=email_hash(email)
             if ledger_recipient_exists(db,digest):
                 continue
