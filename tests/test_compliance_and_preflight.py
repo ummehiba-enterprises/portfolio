@@ -30,7 +30,7 @@ def test_us_requires_postal_address_truthful_subject_and_unsubscribe():
 def test_uk_eu_require_lia_and_public_context_for_private_mailboxes(country, domain, jurisdiction):
     lead = {"client_country": country, "domain": domain, "email": "founder@gmail.com",
             "lia_basis": "Documented B2B LIA reference: public company role and relevance",
-            "business_relevance_score": 0.9, "unsubscribe_functional": True}
+            "business_relevance_score": 0.9, "unsubscribe_functional": True, "corporate_subscriber_verified": True}
     assert not evaluate_compliance(lead)[0]
     lead["public_founder_context"] = "Public founder profile at company site"
     result = evaluate_compliance(lead)

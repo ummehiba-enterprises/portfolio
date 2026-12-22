@@ -1,6 +1,11 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import pytest
+
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
+
 from core.outbound_dispatcher import dispatch_batch, DispatchError, email_hash
 
 class FakeDB:
@@ -22,8 +27,13 @@ class FakeDB:
 def candidate(email="buyer@example.com"):
     return {"lead_id":"lead-1","campaign_key":"lead-1","email":email,"tier_label":"Custom Web Platform MVP",
       "target_budget":1250,"subject":"Website platform proposal","text":"A relevant business proposal.","html":"<p>A relevant business proposal.</p>",
-      "mx_verified":True,"outbound_approved":True,"is_permission_verified":True,"consent_type":"authorized_seed_test","consent_source":"unit-test-fixture","consent_reference":"fixture://authorized-test/001","consent_granted_at":"2026-01-01T00:00:00+00:00",
-      "compliance":{"client_country":"US","business_relevance_score":0.9,"subject_is_truthful":True}}
+      "mx_verified":True,"outbound_approved":True,"country":"US","source_reference":"https://example.com/contact",
+      "public_business_context":True,"corporate_subscriber_verified":True,"legal_basis":"legitimate_interest",
+      "lia_purpose":"B2B software development services outreach",
+      "lia_necessity":"Published business email is the available direct professional contact channel",
+      "lia_balancing":"One personalized message, opt-out included, no sensitive data",
+      "compliance":{"client_country":"US","legal_basis":"legitimate_interest","corporate_subscriber_verified":True,
+        "business_relevance_score":0.9,"subject_is_truthful":True}}
 
 def env(**overrides):
     value={"ENABLE_AUTONOMOUS_OUTREACH":"true","OUTBOUND_DISPATCHER_READY":"true",
@@ -54,7 +64,7 @@ def test_only_verified_and_approved_candidates_dispatch():
 def test_compliance_failure_prevents_send():
     lead=candidate();lead["compliance"]={"client_country":"UK","business_relevance_score":0.1}
     result=dispatch_batch([lead],db=FakeDB(),env=env(),mailer=lambda *a:"id")
-    assert result["sent"]==0 and any(x.startswith("COMPLIANCE_BLOCK") for x in result["errors"])
+    assert result["sent"]==0 and "LEAD_GATE:BUSINESS_RELEVANCE_TOO_LOW" in result["errors"]
 
 def test_success_records_provider_message_id_and_hash():
     db=FakeDB(); captured=[]

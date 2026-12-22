@@ -1,6 +1,13 @@
 from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote
 
+import pytest
+
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
+
+
 import core.outbound_dispatcher as dispatcher
 from core.outbound_dispatcher import dispatch_batch, email_hash
 
@@ -8,12 +15,17 @@ from core.outbound_dispatcher import dispatch_batch, email_hash
 def _lead(email):
     return {
         "lead_id": email, "campaign_key": email, "email": email,
-        "tier_label": "Custom Web Platform MVP",
+        "tier_label": "Custom Web Platform MVP", "target_budget": 1500, "country": "US",
+        "source_reference": "https://example.com/contact", "public_business_context": True,
+        "corporate_subscriber_verified": True, "legal_basis": "legitimate_interest",
+        "lia_purpose": "B2B software development services outreach",
+        "lia_necessity": "Published business email is the available direct professional contact channel",
+        "lia_balancing": "One personalized message, opt-out included, no sensitive data",
         "subject": "Relevant website platform proposal",
         "text": "A concise, relevant business proposal.",
         "html": "<p>A concise, relevant business proposal.</p>",
         "mx_verified": True, "outbound_approved": True,
-        "compliance": {"client_country": "US", "business_relevance_score": 0.9, "subject_is_truthful": True},
+        "compliance": {"client_country": "US", "legal_basis": "legitimate_interest", "corporate_subscriber_verified": True, "business_relevance_score": 0.9, "subject_is_truthful": True},
     }
 
 

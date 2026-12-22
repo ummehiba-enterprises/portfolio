@@ -3,6 +3,11 @@ from datetime import datetime, timedelta, timezone
 import dns.resolver
 import pytest
 
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
+
+
 from core import hunter_discovery, outbound_dispatcher
 from core.closer_engine import process_inbound_reply
 from core.outbound_dispatcher import email_hash, load_candidates, dispatch_batch
@@ -98,17 +103,25 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
                         lambda self: [{"url": "https://domain.com", "title": "Domain Co", "source": "serpapi"}])
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_extract",
                         lambda self, result: [{"email": "contact@domain.com", "company": "Domain Co",
-                            "website": "https://domain.com", "country": "GLOBAL", "tier_key": "professional",
+                            "website": "https://domain.com", "country": "US", "tier_key": "professional",
                             "business_relevance_score": 0.9, "lia_basis": "Public commercial website",
                             "public_business_context": True, "source": "serpapi"}])
 
     def stage(candidate, *, db, env):
         row = {"id": "lead-1", "title": candidate["company"], "canonical_email": candidate["email"],
-               "tier_key": "professional", "tier_label": "Autonomous AI Agent Suite",
+               "tier_key": "professional", "tier_label": "Autonomous AI Agent Suite", "client_country": "US",
                "recommended_quote_usd": 2500, "status": "READY_FOR_DISPATCH",
                "contact_hints": {"email": candidate["email"], "mx_verified": True, "outbound_approved": True,
                    "subject": "A relevant platform idea", "body_text": "Hello", "body_html": "<p>Hello</p>",
-                   "compliance": {"client_country": "GLOBAL", "business_relevance_score": 0.9,
+                   "source_reference": "https://domain.com/contact", "legal_basis": "legitimate_interest",
+                   "jurisdiction": "US", "email_type": "corporate_generic", "lia_recorded": True,
+                   "lia_source_url": "https://domain.com/contact", "lia_purpose": "B2B software development services outreach",
+                   "lia_necessity": "Published business email is the available direct professional contact channel",
+                   "lia_balancing": "One personalized message, opt-out included, no sensitive data",
+                   "corporate_subscriber_verified": True, "public_business_context": True,
+                   "business_relevance_score": 0.9,
+                   "compliance": {"client_country": "US", "legal_basis": "legitimate_interest",
+                       "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
                        "unsubscribe_functional": True}}}
         db.leads.append(row)
         return {"lead": row}
@@ -159,10 +172,16 @@ def test_sandbox_dispatch_ledger_assertions(monkeypatch):
     candidates = []
     for index in range(2):
         candidates.append({"email": f"buyer{index}@example.com", "tier_label": "Custom Web Platform MVP",
+            "target_budget": 1500, "country": "US", "source_reference": "https://example.com/contact",
+            "public_business_context": True, "corporate_subscriber_verified": True,
+            "legal_basis": "legitimate_interest",
+            "lia_purpose": "B2B software development services outreach",
+            "lia_necessity": "Published business email is the available direct professional contact channel",
+            "lia_balancing": "One personalized message, opt-out included, no sensitive data",
             "subject": "A relevant platform improvement idea", "text": "Hello, relevant business offer.",
             "html": "<p>Hello, relevant business offer.</p>", "mx_verified": True, "outbound_approved": True,
-            "campaign_key": f"campaign-{index}", "client_country": "GLOBAL",
-            "compliance": {"client_country": "GLOBAL", "business_relevance_score": 0.9,
+            "campaign_key": f"campaign-{index}", "client_country": "US",
+            "compliance": {"client_country": "US", "legal_basis": "legitimate_interest", "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
                 "unsubscribe_functional": True, "subject_is_truthful": True}})
     sent_calls = []
     result = dispatch_batch(candidates, db=db, env=env, sleep=lambda _seconds: None,

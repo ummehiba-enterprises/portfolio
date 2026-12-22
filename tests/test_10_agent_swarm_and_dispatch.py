@@ -1,5 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
+
+
 import dns.resolver
 
 from core.agent_runtime import AGENT_ORDER
@@ -117,12 +124,18 @@ def test_booster_dispatches_two_mock_resend_messages_with_120_second_gap(monkeyp
     candidates = [
         {
             "lead_id": f"lead-{i}", "campaign_key": f"campaign-{i}",
-            "email": f"buyer{i}@example.com", "tier_label": dispatcher.TIERS[0],
+            "email": f"buyer{i}@example.com", "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
+            "country": "US", "source_reference": "https://example.com/contact",
+            "public_business_context": True, "corporate_subscriber_verified": True,
+            "legal_basis": "legitimate_interest",
+            "lia_purpose": "B2B software development services outreach",
+            "lia_necessity": "Published business email is the available direct professional contact channel",
+            "lia_balancing": "One personalized message, opt-out included, no sensitive data",
             "subject": "Relevant business platform idea", "text": "A short relevant note.",
             "html": "<p>A short relevant note.</p>", "mx_verified": True,
             "outbound_approved": True,
             "compliance": {
-                "client_country": "US", "business_relevance_score": 0.9,
+                "client_country": "US", "legal_basis": "legitimate_interest", "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
                 "lia_basis": "Publicly published business contact relevant to the service.",
                 "public_business_context": True, "subject_is_truthful": True,
             },

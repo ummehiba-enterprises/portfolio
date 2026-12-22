@@ -1,7 +1,7 @@
-"""Compliance and validation gatekeeper for outbound B2B leads.
+"""Fail-closed B2B permission and lawful-basis gate.
 
-Enforces email syntax, DNS MX, canonical SHA-256 suppression, auditable
-permission metadata, and the USD 1,000 minimum pricing floor.
+Consent and legitimate-interest evidence are distinct. Public availability alone
+never creates consent or proves a corporate subscriber / LIA.
 """
 from __future__ import annotations
 
@@ -11,40 +11,37 @@ from datetime import datetime, timezone
 from typing import Any
 
 import dns.resolver
+from core.compliance_matrix import detect_jurisdiction
 
-# Legitimate interest is a separate legal basis, not a consent type. It must
-# be assessed by the jurisdiction-specific compliance matrix, not this gate.
 VALID_CONSENT_TYPES = frozenset({
-    "explicit_opt_in",
-    "direct_business_inquiry",
-    "written_permission",
-    "authorized_seed_test",
-    "internal_authorized_test",
+    "explicit_opt_in", "written_permission",
 })
+PERSONAL_EMAIL_DOMAINS = frozenset({
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "outlook.com",
+    "hotmail.com", "live.com", "icloud.com", "proton.me", "protonmail.com",
+    "aol.com", "mail.com", "gmx.com", "yandex.com",
+})
+GENERIC_MAILBOXES = frozenset({"info", "hello", "contact", "sales", "team", "enquiries", "support", "office"})
+SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "freelance", "self_employed", "self-employed", "individual"})
 
 
 class PermissionGateError(ValueError):
-    """Raised when permission evidence is missing or invalid."""
+    """Raised when permission or lawful-basis evidence is missing or invalid."""
 
 
-def sandbox_consent_metadata(reference: str = "pytest://sandbox/authorized-fixture") -> dict[str, Any]:
-    """Synthetic consent metadata for isolated test fixtures only.
-
-    This helper is deliberately unavailable to normal application/runtime
-    processes. Production discovery must carry independently verifiable
-    permission evidence and can never inherit this fixture.
-    """
-    import os
-
-    if not os.environ.get("PYTEST_CURRENT_TEST"):
-        raise PermissionGateError("SANDBOX_CONSENT_TEST_CONTEXT_REQUIRED")
-    return {
-        "is_permission_verified": True,
-        "consent_type": "internal_authorized_test",
-        "consent_source": "isolated pytest sandbox fixture",
-        "consent_reference": reference,
-        "consent_granted_at": "2026-01-01T00:00:00+00:00",
-    }
+def classify_email_type(email: str, business_type: str | None = None) -> str:
+    declared_type = str(business_type or "").strip().lower().replace("-", "_")
+    if declared_type in SOLE_TRADER_LABELS or declared_type.replace("_", " ") in SOLE_TRADER_LABELS:
+        return "sole_trader"
+    raw = str(email or "").strip().lower()
+    if raw.count("@") != 1:
+        return "unknown"
+    local, domain = raw.rsplit("@", 1)
+    if domain in PERSONAL_EMAIL_DOMAINS:
+        return "sole_trader"
+    if local.split("+", 1)[0] in GENERIC_MAILBOXES:
+        return "corporate_generic"
+    return "corporate_personal"
 
 
 def canonicalize_email(email: str) -> tuple[str, str]:
@@ -67,7 +64,6 @@ def canonicalize_email(email: str) -> tuple[str, str]:
 
 
 def check_dns_mx(domain: str) -> bool:
-    """Return true only when the domain publishes at least one MX record."""
     try:
         answers = dns.resolver.resolve(domain.rstrip("."), "MX", lifetime=3.5)
         return len(answers) > 0
@@ -75,70 +71,104 @@ def check_dns_mx(domain: str) -> bool:
         return False
 
 
-def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
-    """Validate permission evidence and return normalized audit metadata."""
-    if candidate.get("is_permission_verified") is not True:
-        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
-
-    consent_type = str(candidate.get("consent_type") or "").strip().lower()
-    if consent_type not in VALID_CONSENT_TYPES:
-        raise PermissionGateError("INVALID_CONSENT_TYPE")
-
-    source = str(candidate.get("consent_source") or "").strip()
-    reference = str(candidate.get("consent_reference") or "").strip()
-    granted_at = str(candidate.get("consent_granted_at") or "").strip()
-    if not source or not reference or not granted_at:
-        raise PermissionGateError("CONSENT_AUDIT_METADATA_INCOMPLETE")
-
+def _valid_timestamp(value: str) -> str:
     try:
-        stamp = datetime.fromisoformat(granted_at.replace("Z", "+00:00"))
-        if stamp.tzinfo is None or stamp.utcoffset() is None:
-            raise ValueError("timezone required")
-        if stamp > datetime.now(timezone.utc):
-            raise ValueError("future timestamp")
-    except ValueError as exc:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo is None or stamp.utcoffset() is None or stamp > datetime.now(timezone.utc):
+            raise ValueError("invalid timestamp")
+        return stamp.astimezone(timezone.utc).isoformat()
+    except (TypeError, ValueError) as exc:
         raise PermissionGateError("INVALID_CONSENT_TIMESTAMP") from exc
 
+
+def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
+    """Return audited consent or jurisdiction-eligible LIA metadata; otherwise reject."""
+    email = str(candidate.get("email") or "").strip().lower()
+    email_type = classify_email_type(email, candidate.get("business_type") or candidate.get("entity_type"))
+    jurisdiction_input = dict(candidate)
+    if not jurisdiction_input.get("domain"):
+        jurisdiction_input["domain"] = candidate.get("website") or (email.rsplit("@", 1)[-1] if "@" in email else "")
+    jurisdiction = detect_jurisdiction(jurisdiction_input)
+
+    # Explicit, auditable consent is an independent route.
+    if candidate.get("is_permission_verified") is True:
+        consent_type = str(candidate.get("consent_type") or "").strip().lower()
+        source = str(candidate.get("consent_source") or "").strip()
+        reference = str(candidate.get("consent_reference") or "").strip()
+        granted_at = str(candidate.get("consent_granted_at") or "").strip()
+        if consent_type not in VALID_CONSENT_TYPES:
+            raise PermissionGateError("INVALID_CONSENT_TYPE")
+        if not source or not reference or not granted_at:
+            raise PermissionGateError("CONSENT_AUDIT_METADATA_INCOMPLETE")
+        return {
+            "legal_basis": "consent", "consent_type": consent_type,
+            "consent_source": source, "consent_reference": reference,
+            "consent_granted_at": _valid_timestamp(granted_at),
+            "jurisdiction": jurisdiction, "email_type": email_type,
+            "lia_recorded": "false", "transparency_notice_required": "false",
+        }
+
+    if email_type == "sole_trader":
+        raise PermissionGateError("CONSENT_REQUIRED_SOLE_TRADER")
+
+    source_url = str(candidate.get("source_reference") or candidate.get("public_source_url") or "").strip()
+    if not source_url.startswith(("https://", "http://")):
+        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
+    if candidate.get("public_business_context") is not True:
+        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
+    # A mailbox/domain pattern cannot establish the legal form of the recipient.
+    if candidate.get("corporate_subscriber_verified") is not True:
+        raise PermissionGateError("CORPORATE_SUBSCRIBER_NOT_VERIFIED")
+
+    # Canada (CASL), Australia, and EU ePrivacy rules are not equivalent to
+    # CAN-SPAM / UK PECR. No blanket global LIA permission is inferred here.
+    if jurisdiction == "CA":
+        raise PermissionGateError("CONSENT_REQUIRED_CASL")
+    if jurisdiction == "AU":
+        raise PermissionGateError("CONSENT_REQUIRED_SPAM_ACT")
+    if jurisdiction == "EU":
+        raise PermissionGateError("EU_EPRIVACY_REVIEW_REQUIRED")
+    if jurisdiction not in {"UK", "US"}:
+        raise PermissionGateError("JURISDICTION_REVIEW_REQUIRED")
+
+    purpose = str(candidate.get("lia_purpose") or "").strip()
+    necessity = str(candidate.get("lia_necessity") or "").strip()
+    balancing = str(candidate.get("lia_balancing") or "").strip()
+    lia_source = str(candidate.get("lia_source_url") or source_url).strip()
+    if not purpose or not necessity or not balancing or not lia_source.startswith(("https://", "http://")):
+        raise PermissionGateError("LIA_DOCUMENTATION_INCOMPLETE")
+    if float(candidate.get("business_relevance_score") or (candidate.get("compliance") or {}).get("business_relevance_score") or 0) < 0.5:
+        raise PermissionGateError("BUSINESS_RELEVANCE_TOO_LOW")
     return {
-        "consent_type": consent_type,
-        "consent_source": source,
-        "consent_reference": reference,
-        "consent_granted_at": stamp.astimezone(timezone.utc).isoformat(),
+        "legal_basis": "legitimate_interest", "jurisdiction": jurisdiction,
+        "email_type": email_type, "lia_purpose": purpose[:1000],
+        "lia_necessity": necessity[:1000], "lia_balancing": balancing[:1000],
+        "lia_source_url": lia_source[:1000], "lia_recorded": "true",
+        "transparency_notice_required": "true" if email_type == "corporate_personal" else "false",
     }
 
 
-def validate_lead_compliance(
-    lead: dict[str, Any], suppression_set: set[str]
-) -> tuple[bool, str]:
-    """Validate one lead; return (approved, stable reason code)."""
+def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) -> tuple[bool, str]:
     email = str(lead.get("email") or "")
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()):
         return False, "INVALID_EMAIL_SYNTAX"
-
     canonical, recipient_hash = canonicalize_email(email)
     if not canonical:
         return False, "INVALID_EMAIL_SYNTAX"
-
-    normalized_suppression = {str(item).strip().lower() for item in suppression_set}
-    if recipient_hash.lower() in normalized_suppression or canonical in normalized_suppression:
+    normalized = {str(item).strip().lower() for item in suppression_set}
+    if recipient_hash in normalized or canonical in normalized:
         return False, "SUPPRESSED"
-
     domain = canonical.rsplit("@", 1)[1]
     if not check_dns_mx(domain):
-        return False, "DNS_MX_FAILED"
-
-    price = lead.get("target_budget")
-    if price is None:
-        price = lead.get("budget")
+        return False, "INVALID_MX"
+    price = lead.get("target_budget", lead.get("budget"))
     try:
         if price is None or float(price) < 1000:
             return False, "SUB_FLOOR_PRICE"
     except (TypeError, ValueError):
         return False, "SUB_FLOOR_PRICE"
-
     try:
         verify_permission(lead)
-    except PermissionGateError:
-        return False, "CONSENT_UNVERIFIED"
-
+    except PermissionGateError as exc:
+        return False, str(exc)
     return True, "APPROVED"

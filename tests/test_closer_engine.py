@@ -50,6 +50,8 @@ def test_stop_reply_persists_suppression_and_event():
     db=FakeDB();suppression=FakeSuppression()
     result=handle_reply("STOP",provider_event_id="evt-1",email="buyer@example.com",db=db,suppression=suppression)
     assert result["intent"]=="OPT_OUT" and suppression.values==["buyer@example.com"]
+    assert db.tables["suppression_list"][0]["canonical_email"]=="buyer@example.com"
+    assert db.tables["suppression_list"][0]["reason"]=="STOP_REPLY"
     assert db.tables["closer_reply_events"][0]["provider_event_id"]=="evt-1"
 
 def test_interested_reply_routes_to_closer_without_suppression():

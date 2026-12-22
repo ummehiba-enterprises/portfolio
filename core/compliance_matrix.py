@@ -50,7 +50,8 @@ def _domain(lead: Mapping[str, Any]) -> str:
 
 def detect_jurisdiction(lead: Mapping[str, Any]) -> str:
     domain = _domain(lead)
-    country = _country(lead.get("client_country") or lead.get("country"))
+    declared_country = _country(lead.get("client_country"))
+    country = declared_country if declared_country not in {"", "GLOBAL", "UNKNOWN"} else _country(lead.get("country"))
     geo = lead.get("geographic_metadata") or lead.get("geo") or {}
     if isinstance(geo, Mapping):
         country = _country(geo.get("country_code") or geo.get("country") or country)
@@ -117,12 +118,16 @@ def evaluate_compliance(
     if jurisdiction in {"UK", "EU"}:
         if lead.get("right_to_be_forgotten"):
             return False, jurisdiction, headers, "SUPPRESS_COMPLIANCE_BLOCKED: right to be forgotten"
-        lia = str(lead.get("lia_basis") or lead.get("lia_documentation") or "").strip()
-        if not lia:
-            return False, jurisdiction, headers, "Documented B2B Legitimate Interest Assessment (LIA) is required"
+        legal_basis = str(lead.get("legal_basis") or "").strip().lower()
+        if legal_basis != "consent":
+            lia = str(lead.get("lia_basis") or lead.get("lia_documentation") or "").strip()
+            if not lia:
+                return False, jurisdiction, headers, "Documented B2B Legitimate Interest Assessment (LIA) is required"
+            if lead.get("corporate_subscriber_verified") is not True:
+                return False, jurisdiction, headers, "Verified corporate subscriber evidence is required for LIA outreach"
         email = str(lead.get("email") or "").strip().lower()
         founder_context = bool(lead.get("public_founder_context") or lead.get("public_business_context"))
-        if email and _private_mailbox(email) and not founder_context:
+        if email and _private_mailbox(email) and not founder_context and legal_basis != "consent":
             return False, jurisdiction, headers, "Private consumer mailbox lacks documented public founder/business context"
         if not lead.get("business_relevance_score") or float(lead.get("business_relevance_score", 0)) < 0.5:
             return False, jurisdiction, headers, "Business relevance score must be at least 0.5"

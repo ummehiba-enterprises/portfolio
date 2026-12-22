@@ -8,47 +8,7 @@ jurisdiction checks pass. No synthetic or fabricated leads are created.
 from __future__ import annotations
 
 import os
-from core.lead_gatekeeper import sandbox_consent_metadata, PermissionGateError
-
-
-def sandbox_staging_metadata(reference: str) -> dict:
-    """Return isolated test metadata; never synthesize production permission."""
-    try:
-        return sandbox_consent_metadata("pytest://catalyst/" + str(reference))
-    except PermissionGateError:
-        return {}
-
-
-# Isolated authorized internal test recipients only. Never auto-enqueued for
-# production cold outreach. Partner records require their own permission evidence.
-VERIFIED_CONSENT_SEEDS = (
-    {
-        "business_name": "Ummehiba Enterprises Verification Desk",
-        "email": "contact@ummehiba.agency",
-        "category": "Custom Web Platform MVP",
-        "budget": 1250,
-        "is_permission_verified": True,
-        "consent_type": "internal_authorized_test",
-        "consent_source": "internal agency verification mailbox",
-        "consent_reference": "internal-test://verification-desk/authorized-seed-001",
-        "consent_granted_at": "2026-02-23T00:00:00+00:00",
-        "seed_scope": "test_only",
-        "do_not_dispatch": True,
-    },
-    {
-        "business_name": "Ummehiba Operations Sandbox",
-        "email": "ummehiba290@gmail.com",
-        "category": "Autonomous AI Agent Suite",
-        "budget": 2200,
-        "is_permission_verified": True,
-        "consent_type": "internal_authorized_test",
-        "consent_source": "internal agency operations sandbox",
-        "consent_reference": "internal-test://operations-sandbox/authorized-seed-002",
-        "consent_granted_at": "2026-02-23T00:00:00+00:00",
-        "seed_scope": "test_only",
-        "do_not_dispatch": True,
-    },
-)
+from core.prospect_research_queue import is_blocked_domain
 
 
 class QueueCatalyst:
@@ -117,19 +77,15 @@ class QueueCatalyst:
     )
 
     def authorized_test_seeds(self) -> list[dict]:
-        """Expose do-not-dispatch internal fixtures only inside pytest."""
-        if not os.environ.get("PYTEST_CURRENT_TEST"):
-            return []
-        return [
-            {**seed, **sandbox_staging_metadata(seed["email"])}
-            for seed in VERIFIED_CONSENT_SEEDS
-        ]
+        """No synthetic consent fixtures are exposed to tests or production."""
+        return []
 
     def direct_feed(self) -> list[dict]:
         return [
             {"url": url, "title": company, "company": company, "country": country,
              "source": "direct_official_site_feed", "public_listing": True}
             for company, url, country in self.DIRECT_B2B_FEED
+            if not is_blocked_domain(url)
         ]
 
     def prime(self, engine, stage_results, *, staged_count=lambda: 0) -> dict:

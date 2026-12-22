@@ -7,7 +7,6 @@ import pytest
 from core.sales_orchestrator import LeadStagingError, stage_candidate_lead
 from core.outbound_dispatcher import dispatch_batch, email_hash
 from core import lead_gatekeeper
-from core.lead_gatekeeper import sandbox_consent_metadata
 
 
 @pytest.fixture(autouse=True)
@@ -60,7 +59,11 @@ def test_stages_mx_verified_priced_compliant_candidate():
     result = stage_candidate_lead(
         {"email": "Pilot@Example.test", "company": "Global Tech Pilot", "country": "US",
          "tier_key": "professional", "business_relevance_score": 0.9,
-         **sandbox_consent_metadata("pytest://lead-staging/approved")},
+         "source_reference": "https://example.test/contact", "public_business_context": True,
+         "corporate_subscriber_verified": True,
+         "lia_purpose": "B2B software development services outreach",
+         "lia_necessity": "Published business email is the available direct professional contact channel",
+         "lia_balancing": "One personalized message, opt-out included, no sensitive data"},
         db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40}, resolver=FakeResolver(),
     )
     row = result["lead"]
@@ -78,11 +81,10 @@ def test_suppression_blocks_staging_before_insert():
     db = FakeDB()
     digest = email_hash("pilot@example.test")
     db.suppression = [{"email_hash": digest}]
-    with pytest.raises(LeadStagingError, match="SUPPRESSED_RECIPIENT"):
+    with pytest.raises(LeadStagingError, match="SUPPRESSED"):
         stage_candidate_lead(
             {"email": "pilot@example.test", "company": "Global Tech Pilot", "country": "US",
-             "business_relevance_score": 0.9,
-             **sandbox_consent_metadata("pytest://lead-staging/suppressed")},
+             "business_relevance_score": 0.9},
             db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40}, resolver=FakeResolver(),
         )
     assert not db.leads
@@ -101,9 +103,16 @@ def test_duplicate_hash_claim_blocks_second_send():
     db = FakeDB()
     lead = {"lead_id": "lead-1", "campaign_key": "same-campaign",
             "email": "pilot@example.test", "tier_label": "Autonomous AI Agent Suite",
+            "target_budget": 2500, "country": "US", "source_reference": "https://example.test/contact",
+            "public_business_context": True, "corporate_subscriber_verified": True,
+            "legal_basis": "legitimate_interest",
+            "lia_purpose": "B2B software development services outreach",
+            "lia_necessity": "Published business email is the available direct professional contact channel",
+            "lia_balancing": "One personalized message, opt-out included, no sensitive data",
             "subject": "A truthful B2B proposal", "text": "Relevant proposal.",
             "html": "<p>Relevant proposal.</p>", "mx_verified": True, "outbound_approved": True,
-            "compliance": {"client_country": "US", "business_relevance_score": 0.9,
+            "compliance": {"client_country": "US", "legal_basis": "legitimate_interest",
+                           "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
                            "subject_is_truthful": True}}
     env = {"ENABLE_AUTONOMOUS_OUTREACH": "true", "OUTBOUND_DISPATCHER_READY": "true",
            "PUBLIC_SITE_URL": "https://ummehiba-agency-hq.vercel.app",

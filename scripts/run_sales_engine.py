@@ -86,6 +86,10 @@ def _counts_from_output(output: str) -> dict:
             "discovered": int(discovery.get("discovered", 0) or 0),
             "rejected": int(discovery.get("rejected", 0) or 0),
             "staged": int(discovery.get("staged", 0) or 0),
+            "passed_legitimate_interest": int(discovery.get("passed_legitimate_interest", 0) or 0),
+            "passed_consent": int(discovery.get("passed_consent", 0) or 0),
+            "rejection_breakdown": dict(discovery.get("rejection_breakdown") or {}),
+            "junk_domains_filtered": int(discovery.get("junk_domains_filtered", 0) or 0),
             "cold_sent": int(dispatch.get("cold_sent", 0) or 0),
             "replies_sent": int(dispatch.get("replies_sent", 0) or 0),
             "mx_verified": int(discovery.get("mx_verified", discovery.get("staged", 0)) or 0),
@@ -103,8 +107,10 @@ def _counts_from_output(output: str) -> dict:
                         or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }
     return {"discovered": 0, "rejected": 0, "staged": 0,
+            "passed_legitimate_interest": 0, "passed_consent": 0, "rejection_breakdown": {},
             "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
             "duplicates_dropped": 0, "source_summary": "Not reported",
+            "passed_legitimate_interest": 0, "passed_consent": 0, "rejection_breakdown": {},
             "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "catalyst_activated": False, "booster_status": "STANDBY", "partial": True}
 
 
