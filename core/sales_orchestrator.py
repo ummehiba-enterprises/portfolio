@@ -87,9 +87,14 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       "corporate_registry_entity_type":candidate.get("corporate_registry_entity_type"),
       "publicly_published":candidate.get("publicly_published") is True,"no_unsolicited_statement":candidate.get("no_unsolicited_statement") is True,
       "business_role_relevance_confirmed":candidate.get("business_role_relevance_confirmed") is True,"unsubscribe_functional":True,
-      "website_crawl_evidence":candidate.get("website_crawl_evidence"),**permission_audit,
+      "website_crawl_evidence":candidate.get("website_crawl_evidence"),
+      "business_category": candidate.get("business_category"),
+      "business_role_relevance_evidence": candidate.get("business_role_relevance_evidence"),
+      **permission_audit,
       "lia_purpose":candidate.get("lia_purpose"),"lia_necessity":candidate.get("lia_necessity"),"lia_balancing":candidate.get("lia_balancing"),"source_url":permission_audit.get("source_url"),"consent_type":permission_audit.get("consent_type"),"opt_out_included":permission_audit.get("opt_out_included")}
-    row={"title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
+    row={"platform": "b2b_outreach",
+      "job_id": str(env.get("GITHUB_RUN_ID") or env.get("GITHUB_RUN_NUMBER") or "manual"),
+      "title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
       "canonical_email":email,"tier_key":tier,"tier_label":TIER_LABELS[tier],"recommended_quote_usd":base,
       "client_country":str(candidate.get("country") or "GLOBAL"),"contact_hints":hints,"status":"READY_FOR_DISPATCH"}
     inserted=db.request("platform_leads",method="POST",body=row,prefer="return=representation")
