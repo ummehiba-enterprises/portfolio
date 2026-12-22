@@ -40,14 +40,17 @@ def main()->int:
             db.request("prospect_research_queue", query="select=id&limit=1")
         except Exception as schema_exc:
             raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
-        leads=load_candidates(db, discover=False)
-        discovery={"reason":"QUEUE_SUFFICIENT","staged":0}
+        queue_diagnostics = {}
+        leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
+        discovery={"reason":"QUEUE_SUFFICIENT","staged":0,"staged_leads":[],"rejected_leads":[]}
         if len(leads)<10:
             discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=min(20, max(0, 10-len(leads))))
-            leads=load_candidates(db, discover=False)
+            queue_diagnostics = {}
+            leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
         result=dispatch_batch(leads[:MAX_PER_RUN],db=db)
+        research_queue_size = len(db.request("prospect_research_queue", query="select=id&limit=1000"))
         import json
-        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads)},sort_keys=True))
+        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads),"queue_diagnostics":queue_diagnostics,"research_queue_size":research_queue_size},sort_keys=True))
         return 0
     except Exception as exc:
         # Do not leak provider credentials or raw response bodies into Actions logs.
