@@ -92,9 +92,6 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       "corporate_evidence_type":candidate.get("corporate_evidence_type"),
       "corporate_evidence_source_url":candidate.get("corporate_evidence_source_url"),
       "unsubscribe_functional":True,
-      "website_crawl_evidence":candidate.get("website_crawl_evidence"),
-      "business_category": candidate.get("business_category"),
-      "business_role_relevance_evidence": candidate.get("business_role_relevance_evidence"),
       **permission_audit,
       "lia_purpose":candidate.get("lia_purpose"),"lia_necessity":candidate.get("lia_necessity"),"lia_balancing":candidate.get("lia_balancing"),"source_url":permission_audit.get("source_url"),"consent_type":permission_audit.get("consent_type"),"opt_out_included":permission_audit.get("opt_out_included")}
     row={"platform": "b2b_outreach",
