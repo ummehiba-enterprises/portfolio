@@ -247,8 +247,7 @@ class GlobalCommercialSeedCatalog:
                     if is_blocked_domain(domain):
                         continue
                     if domain == "yelp.com":
-                        url = f"https://www.yelp.com/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"
-                    elif domain == "yelp.co.uk":
+                        url = f"https://www.yelp.com/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"                    elif domain == "yelp.co.uk":
                         url = f"https://www.yelp.co.uk/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"
                     else:
                         url = f"https://{domain}/"
@@ -346,7 +345,9 @@ class OverpassDirectEmailExtractor:
 
 def _infer_role_relevance(result: dict, website_evidence: dict) -> tuple[bool, dict]:
     """Infer category relevance only from a published official-business source."""
-    source_url = str(result.get("url") or result.get("source_reference") or "").strip()
+    source_url = str(
+        (website_evidence.get("contact_page_urls") or website_evidence.get("proof_urls") or [result.get("url") or result.get("source_reference") or ""])[0]
+    ).strip()
     category = str(result.get("business_category") or result.get("niche") or "").strip().lower()
     known_categories = {
         "medical_dental", "property_real_estate", "logistics_supply_chain",
@@ -355,7 +356,12 @@ def _infer_role_relevance(result: dict, website_evidence: dict) -> tuple[bool, d
     }
     category_match = category in known_categories
     published = website_evidence.get("publicly_published") is True
-    same_site = bool(source_url.startswith(("https://", "http://")) and website_evidence.get("domain"))
+    source_host = _host(source_url) if source_url else ""
+    same_site = bool(
+        source_url.startswith(("https://", "http://"))
+        and website_evidence.get("domain")
+        and source_host == str(website_evidence.get("domain")).lower().removeprefix("www.")
+    )
     # Industry relevance is evidence of message relevance, not permission by itself.
     # AU/CASL still require publication and no anti-solicitation statement.
     confirmed = bool(category_match and published and same_site and website_evidence.get("no_unsolicited_statement") is True)
@@ -566,7 +572,8 @@ class HunterDiscoveryEngine:
                 "lia_purpose": result.get("lia_purpose"), "lia_necessity": result.get("lia_necessity"),
                 "lia_balancing": result.get("lia_balancing"), "lia_source_url": result.get("lia_source_url") or result.get("source_reference") or url,
                 "transparency_notice_included": result.get("transparency_notice_included") is True,
-                "source":result.get("source"),"source_reference":result.get("source_reference") or url})
+                "source":result.get("source"),
+                "source_reference": (website_evidence.get("contact_page_urls") or website_evidence.get("proof_urls") or [result.get("source_reference") or url])[0]})
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
