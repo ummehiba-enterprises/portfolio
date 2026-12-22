@@ -139,6 +139,7 @@ class DomainContactCrawler:
         origin = f"{parsed.scheme}://{host}"
         found = set()
         proof_urls = []
+        company_numbers = set()
         pages_crawled = 0
         business_terms = ("services", "products", "solutions", "about us", "our company", "what we do", "contact us", "pricing")
         for path in self.PATHS:
@@ -150,18 +151,20 @@ class DomainContactCrawler:
                 visible = re.sub(r"<[^>]+>", " ", html.unescape(document or "")).lower()
                 if any(term in visible for term in business_terms):
                     proof_urls.append(_safe_log_url(page_url))
+                company_numbers.update(re.findall(
+                    r"(?:company|registration|registered)\\s*(?:number|no\\.?|#)\\s*[:#]?\\s*([a-z0-9]{6,10})",
+                    visible, re.I,
+                ))
             except Exception as exc:
                 logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
-        visible_company_number = ""
-        for path_url in proof_urls:
-            pass
-        # Company numbers are extracted only from fetched official-site page text.
-        # A number is not accepted as proof until the Companies House API confirms it.
+        # A visible company number is only a lookup key, not proof until the
+        # official Companies House API confirms that the entity is active.
         self.last_evidence = {
             "business_content_verified": len(proof_urls) >= 2,
             "pages_crawled": pages_crawled,
             "proof_urls": proof_urls[:5],
             "domain": host,
+            "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
         }
         return sorted(found)
 
@@ -487,8 +490,12 @@ class HunterDiscoveryEngine:
                 "corporate_subscriber_verified": result.get("corporate_registry_verified") is True,
                 "corporate_registry_verified": result.get("corporate_registry_verified") is True,
                 "corporate_registry_url": result.get("corporate_registry_url"),
-                "corporate_registry_id": result.get("corporate_registry_id"),
-                "corporate_registry_name": result.get("corporate_registry_name"),
+                "corporate_registry_id": result.get("corporate_registry_id") or website_evidence.get("company_number"),
+                "corporate_registry_name": result.get("corporate_registry_name") or title,
+                "corporate_registry_url": result.get("corporate_registry_url") or (
+                    "https://find-and-update.company-information.service.gov.uk/company/" + website_evidence.get("company_number")
+                    if website_evidence.get("company_number") else None
+                ),
                 "corporate_registry_entity_type": result.get("corporate_registry_entity_type"),
                 "website_crawl_evidence": website_evidence if website_evidence.get("business_content_verified") else None,
                 "corporate_review_required": not bool(result.get("corporate_registry_verified") is True),
