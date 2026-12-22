@@ -123,7 +123,7 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
                    "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
                    "corporate_registry_id": "12345678", "corporate_registry_name": "Domain Co Ltd",
                    "corporate_registry_entity_type": "limited_company",
-                   "public_business_context": True, "business_relevance_score": 0.9,
+                   "public_business_context": True, "business_relevance_score": 0.9, "unsubscribe_functional": True,
                    "compliance": {"client_country": "US", "legal_basis": "legitimate_interest",
                        "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
                        "unsubscribe_functional": True}}}

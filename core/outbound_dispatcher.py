@@ -199,7 +199,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             if item.get("email_hash"): suppression_set.add(str(item["email_hash"]).strip().lower())
         gate_lead = dict(candidate)
         gate_lead["email"] = email
-        gate_lead["target_budget"] = candidate.get("target_budget", candidate.get("budget"))
+        gate_lead["target_budget"] = candidate.get("target_budget", candidate.get("budget"))\n        gate_lead["unsubscribe_functional"] = len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32
         gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
         if not gate_ok:
             record_gate_decision(db, gate_lead, rejection_reason=gate_reason)
