@@ -5,6 +5,8 @@ import hashlib
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote, urlparse
+from core.compliance_matrix import detect_jurisdiction
+from core.lead_gatekeeper import classify_email_type
 
 BLOCKED_DOMAINS = (
     "pinterest.com", "doubleclick.net", "googleadservices.com", "googletagmanager.com",
@@ -34,14 +36,48 @@ def _source_reference(row: dict[str, Any]) -> str:
     return value[:1000] if value else ""
 
 
-def purge_junk_domains(db: Any) -> int:
-    """Remove known tracking/platform domains from Queue A; return deleted rows."""
-    deleted = 0
+def _blocked_filter() -> str:
+    clauses = []
     for domain in BLOCKED_DOMAINS:
-        rows = db.request("prospect_research_queue", method="DELETE",
-                          query="or=(domain.eq." + quote(domain, safe=".-") + ",domain.like.*." + quote(domain, safe=".-") + ")")
-        deleted += len(rows or []) if isinstance(rows, list) else 0
-    return deleted
+        safe = quote(domain, safe=".-")
+        clauses.extend(("domain.eq." + safe, "domain.like.*." + safe))
+    return "or=(" + ",".join(clauses) + ")"
+
+
+def record_junk_rejection(db: Any, row: dict[str, Any]) -> bool:
+    reference = _source_reference(row)
+    if not reference:
+        return False
+    domain = normalize_domain(str(row.get("website") or row.get("url") or reference))
+    digest = hashlib.sha256(reference.lower().encode("utf-8")).hexdigest()
+    try:
+        db.request("prospect_rejection_audit", method="POST", body={
+            "source_hash": digest, "source_reference": reference,
+            "business_name": str(row.get("company") or row.get("title") or "")[:200] or None,
+            "domain": domain or None, "email": str(row.get("email") or "")[:320] or None,
+            "rejection_reason": "JUNK_DOMAIN",
+        }, prefer="resolution=ignore-duplicates,return=minimal")
+        return True
+    except Exception:
+        return False
+
+
+def purge_junk_domains(db: Any) -> int:
+    """Archive a durable rejection record, then remove blocked domains from Queue A."""
+    filter_query = _blocked_filter()
+    try:
+        rows = db.request("prospect_research_queue",
+                          query="select=source_hash,source_reference,business_name,domain,email&" + filter_query)
+        for row in rows or []:
+            record_junk_rejection(db, {
+                "source_reference": row.get("source_reference"),
+                "company": row.get("business_name"), "website": row.get("domain"),
+                "email": row.get("email"),
+            })
+        deleted = db.request("prospect_research_queue", method="DELETE", query=filter_query)
+        return len(deleted or []) if isinstance(deleted, list) else 0
+    except Exception:
+        return 0
 
 
 def record_gate_decision(db: Any, candidate: dict[str, Any], *,
@@ -52,9 +88,15 @@ def record_gate_decision(db: Any, candidate: dict[str, Any], *,
     if not reference:
         return False
     digest = hashlib.sha256(reference.lower().encode("utf-8")).hexdigest()
+    candidate_email = str(candidate.get("email") or "")
+    if not email_type:
+        email_type = classify_email_type(candidate_email)
+    if not jurisdiction:
+        jurisdiction = detect_jurisdiction(candidate)
     row = {
-        "email": str(candidate.get("email") or "")[:320] or None,
-        "legal_basis": legal_basis or None, "jurisdiction": jurisdiction or None,
+        "email": candidate_email[:320] or None,
+        "legal_basis": legal_basis or candidate.get("legal_basis") or None,
+        "jurisdiction": jurisdiction or None,
         "email_type": email_type or None, "lia_recorded": bool(lia_recorded),
         "lia_purpose": str(candidate.get("lia_purpose") or "")[:1000] or None,
         "lia_necessity": str(candidate.get("lia_necessity") or "")[:1000] or None,
@@ -79,7 +121,10 @@ def persist_research_prospects(db: Any, results: list[dict[str, Any]]) -> int:
         name = str(result.get("company") or result.get("title") or "").strip()[:200]
         website = str(result.get("website") or result.get("url") or "").strip()[:1000]
         domain = normalize_domain(website or reference)
-        if not reference or not name or is_blocked_domain(domain):
+        if not reference or not name:
+            continue
+        if is_blocked_domain(domain):
+            record_junk_rejection(db, result)
             continue
         digest = hashlib.sha256(reference.lower().encode("utf-8")).hexdigest()
         row = {
