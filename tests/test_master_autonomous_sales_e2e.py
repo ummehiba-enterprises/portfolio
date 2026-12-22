@@ -42,7 +42,7 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
         "deal_lock": True,
         "compliance": {
             "client_country": "US",
-            "business_relevance_score": 0.95,
+            "business_relevance_score": 0.95, "legal_basis": "legitimate_interest", "corporate_subscriber_verified": True,
             "subject_is_truthful": True,
         },
     }
@@ -52,13 +52,18 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
         "lead_id": "pilot-lead-1",
         "campaign_key": "pilot-campaign-1",
         "email": lead["email"],
-        "tier_label": "Autonomous AI Agent Suite",
+        "tier_label": "Autonomous AI Agent Suite", "target_budget": 2500, "country": "US",
+        "source_reference": "https://example.com/contact", "public_business_context": True,
+        "corporate_subscriber_verified": True, "legal_basis": "legitimate_interest",
+        "lia_purpose": "B2B software development services outreach",
+        "lia_necessity": "Published business email is the available direct professional contact channel",
+        "lia_balancing": "One personalized message, opt-out included, no sensitive data",
         "subject": "Relevant project proposal",
         "text": "A tailored proposal for your business.",
         "html": "<p>A tailored proposal for your business.</p>",
         "mx_verified": True,
         "outbound_approved": True,
-        "compliance": lead["compliance"],
+        "compliance": {**lead["compliance"], "legal_basis": "legitimate_interest", "corporate_subscriber_verified": True},
     }
     environment = {
         "ENABLE_AUTONOMOUS_OUTREACH": "true",
