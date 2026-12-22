@@ -3,6 +3,11 @@ from datetime import datetime, timedelta, timezone
 import dns.resolver
 import pytest
 
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
+
+
 from core import hunter_discovery, outbound_dispatcher
 from core.closer_engine import process_inbound_reply
 from core.outbound_dispatcher import email_hash, load_candidates, dispatch_batch
