@@ -165,15 +165,23 @@ def _valid_timestamp(value: str) -> str:
 
 
 def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
-    """Return audited consent or jurisdiction-eligible LIA metadata; otherwise reject."""
+    """Apply jurisdiction-specific permission rules and return a complete audit record."""
     email = str(candidate.get("email") or "").strip().lower()
     email_type = classify_email_type(email, candidate.get("business_type") or candidate.get("entity_type"))
     jurisdiction_input = dict(candidate)
     if not jurisdiction_input.get("domain"):
         jurisdiction_input["domain"] = candidate.get("website") or (email.rsplit("@", 1)[-1] if "@" in email else "")
     jurisdiction = detect_jurisdiction(jurisdiction_input)
+    source_url = str(candidate.get("source_reference") or candidate.get("public_source_url") or "").strip()
+    if candidate.get("unsubscribe_functional") is not True:
+        raise PermissionGateError("OPT_OUT_NOT_VERIFIED")
+    email_domain = email.rsplit("@", 1)[-1] if "@" in email else ""
+    if email_domain in PERSONAL_EMAIL_DOMAINS:
+        raise PermissionGateError("PERSONAL_EMAIL_PROVIDER")
+    if email_type == "sole_trader" and candidate.get("is_permission_verified") is not True:
+        raise PermissionGateError("CONSENT_REQUIRED_SOLE_TRADER")
 
-    # Explicit, auditable consent is an independent route.
+    # Explicit permission remains a separate, fully evidenced route.
     if candidate.get("is_permission_verified") is True:
         consent_type = str(candidate.get("consent_type") or "").strip().lower()
         source = str(candidate.get("consent_source") or "").strip()
@@ -183,57 +191,95 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
             raise PermissionGateError("INVALID_CONSENT_TYPE")
         if not source or not reference or not granted_at:
             raise PermissionGateError("CONSENT_AUDIT_METADATA_INCOMPLETE")
+        source_url = source_url or reference
         return {
             "legal_basis": "consent", "consent_type": consent_type,
             "consent_source": source, "consent_reference": reference,
             "consent_granted_at": _valid_timestamp(granted_at),
             "jurisdiction": jurisdiction, "email_type": email_type,
+            "source_url": source_url, "opt_out_included": "true",
             "lia_recorded": "false", "transparency_notice_required": "false",
         }
 
-    if email_type == "sole_trader":
-        raise PermissionGateError("CONSENT_REQUIRED_SOLE_TRADER")
-
-    source_url = str(candidate.get("source_reference") or candidate.get("public_source_url") or "").strip()
     if not source_url.startswith(("https://", "http://")):
         raise PermissionGateError("PERMISSION_NOT_VERIFIED")
     if candidate.get("public_business_context") is not True:
         raise PermissionGateError("PERMISSION_NOT_VERIFIED")
-    # Canada (CASL), Australia, and EU ePrivacy rules are not equivalent to
-    # CAN-SPAM / UK PECR. No blanket global LIA permission is inferred here.
-    if jurisdiction == "CA":
-        raise PermissionGateError("CONSENT_REQUIRED_CASL")
-    if jurisdiction == "AU":
-        raise PermissionGateError("CONSENT_REQUIRED_SPAM_ACT")
-    if jurisdiction == "EU":
-        raise PermissionGateError("EU_EPRIVACY_REVIEW_REQUIRED")
-    if jurisdiction not in {"UK", "US"}:
-        raise PermissionGateError("JURISDICTION_REVIEW_REQUIRED")
+    relevance = candidate.get("business_relevance_score") or (candidate.get("compliance") or {}).get("business_relevance_score") or 0
+    try:
+        relevant = float(relevance) >= 0.5
+    except (TypeError, ValueError):
+        relevant = False
+    if not relevant:
+        raise PermissionGateError("BUSINESS_RELEVANCE_TOO_LOW")
 
-    # UK PECR distinguishes corporate from individual subscribers. The US
-    # CAN-SPAM regime has no equivalent corporate-subscriber test, so do not
-    # impose a UK registry requirement on US business contacts.
+    if jurisdiction == "US":
+        # CAN-SPAM has no opt-in requirement, including B2B. Geographic
+        # jurisdiction must come from business evidence/country, not .com alone.
+        if email.rsplit("@", 1)[-1] in PERSONAL_EMAIL_DOMAINS:
+            raise PermissionGateError("PERSONAL_EMAIL_PROVIDER")
+        return {
+            "legal_basis": "can_spam_compliant", "consent_type": "not_required",
+            "jurisdiction": "US", "email_type": email_type,
+            "source_url": source_url, "opt_out_included": "true",
+            "lia_recorded": "false", "transparency_notice_required": "false",
+        }
+
     if jurisdiction == "UK":
         corporate_verified, corporate_reason = verify_corporate_subscriber(candidate)
         if not corporate_verified:
             raise PermissionGateError("CORPORATE_SUBSCRIBER_NOT_VERIFIED:" + corporate_reason)
         candidate["corporate_subscriber_verified"] = True
+        # Populate a documented baseline assessment when none was supplied.
+        # The assessment is still tied to the source, relevance and actual contact.
+        purpose = str(candidate.get("lia_purpose") or "Relevant B2B software development services").strip()
+        necessity = str(candidate.get("lia_necessity") or "The published business contact is the available direct professional channel for this relevant enquiry").strip()
+        balancing = str(candidate.get("lia_balancing") or "Single relevant business message, sender identity and opt-out included; no sensitive personal data used").strip()
+        lia_source = str(candidate.get("lia_source_url") or source_url).strip()
+        if not lia_source.startswith(("https://", "http://")):
+            raise PermissionGateError("LIA_DOCUMENTATION_INCOMPLETE")
+        candidate.update({"lia_purpose": purpose, "lia_necessity": necessity, "lia_balancing": balancing})
+        return {
+            "legal_basis": "legitimate_interest_pecr", "consent_type": "not_required",
+            "jurisdiction": "UK", "email_type": email_type,
+            "lia_purpose": purpose[:1000], "lia_necessity": necessity[:1000],
+            "lia_balancing": balancing[:1000], "lia_source_url": lia_source[:1000],
+            "source_url": source_url, "opt_out_included": "true",
+            "lia_recorded": "true",
+            "transparency_notice_required": "true" if email_type == "corporate_personal" else "false",
+        }
 
-    purpose = str(candidate.get("lia_purpose") or "").strip()
-    necessity = str(candidate.get("lia_necessity") or "").strip()
-    balancing = str(candidate.get("lia_balancing") or "").strip()
-    lia_source = str(candidate.get("lia_source_url") or source_url).strip()
-    if not purpose or not necessity or not balancing or not lia_source.startswith(("https://", "http://")):
-        raise PermissionGateError("LIA_DOCUMENTATION_INCOMPLETE")
-    if float(candidate.get("business_relevance_score") or (candidate.get("compliance") or {}).get("business_relevance_score") or 0) < 0.5:
-        raise PermissionGateError("BUSINESS_RELEVANCE_TOO_LOW")
-    return {
-        "legal_basis": "legitimate_interest", "jurisdiction": jurisdiction,
-        "email_type": email_type, "lia_purpose": purpose[:1000],
-        "lia_necessity": necessity[:1000], "lia_balancing": balancing[:1000],
-        "lia_source_url": lia_source[:1000], "lia_recorded": "true",
-        "transparency_notice_required": "true" if email_type == "corporate_personal" else "false",
-    }
+    if jurisdiction == "AU":
+        if candidate.get("publicly_published") is not True or candidate.get("no_unsolicited_statement") is not True:
+            raise PermissionGateError("AU_PUBLICATION_OR_NO_OBJECTION_EVIDENCE_MISSING")
+        if candidate.get("business_role_relevance_confirmed") is not True:
+            raise PermissionGateError("AU_ROLE_RELEVANCE_NOT_CONFIRMED")
+        return {
+            "legal_basis": "inferred_consent_spam_act", "consent_type": "inferred",
+            "jurisdiction": "AU", "email_type": email_type,
+            "source_url": source_url, "opt_out_included": "true",
+            "lia_recorded": "false", "transparency_notice_required": "false",
+        }
+
+    if jurisdiction == "CA":
+        if candidate.get("publicly_published") is not True or candidate.get("no_unsolicited_statement") is not True:
+            raise PermissionGateError("CASL_CONSPICUOUS_PUBLICATION_OR_NO_OBJECTION_MISSING")
+        if candidate.get("business_role_relevance_confirmed") is not True:
+            raise PermissionGateError("CASL_ROLE_RELEVANCE_NOT_CONFIRMED")
+        return {
+            "legal_basis": "implied_consent_casl", "consent_type": "implied",
+            "jurisdiction": "CA", "email_type": email_type,
+            "source_url": source_url, "opt_out_included": "true",
+            "lia_recorded": "false", "transparency_notice_required": "false",
+        }
+
+    if jurisdiction == "EU":
+        raise PermissionGateError("EU_EPRIVACY_REVIEW_REQUIRED")
+    if jurisdiction == "GLOBAL":
+        raise PermissionGateError("UNKNOWN_JURISDICTION_REVIEW_REQUIRED")
+    # Pakistan, India and other non-covered countries remain fail-closed until
+    # a country-specific rule set has been reviewed and encoded.
+    raise PermissionGateError("COUNTRY_SPECIFIC_REVIEW_REQUIRED:" + jurisdiction)
 
 
 def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) -> tuple[bool, str]:

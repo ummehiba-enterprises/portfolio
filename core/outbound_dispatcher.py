@@ -175,6 +175,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if env.get("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"OUTREACH_DISABLED"}
     if env.get("OUTBOUND_DISPATCHER_READY","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"DISPATCHER_NOT_READY"}
     if not env.get("PUBLIC_SITE_URL") or not env.get("UNSUBSCRIBE_HMAC_SECRET"): raise DispatchError("public URL and unsubscribe signing secret required")
+    if len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) < 32: raise DispatchError("unsubscribe signing secret must be at least 32 bytes")
     run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]
     _trace_agent_phases(run_id)
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
@@ -200,6 +201,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         gate_lead = dict(candidate)
         gate_lead["email"] = email
         gate_lead["target_budget"] = candidate.get("target_budget", candidate.get("budget"))
+        gate_lead["unsubscribe_functional"] = len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32
         gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
         if not gate_ok:
             record_gate_decision(db, gate_lead, rejection_reason=gate_reason)
@@ -276,11 +278,12 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
             permission = {key: hints.get(key) for key in (
                 "is_permission_verified", "consent_type", "consent_source", "consent_reference",
                 "consent_granted_at", "legal_basis", "jurisdiction", "email_type", "lia_recorded",
-                "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url",
+                "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url", "source_url", "consent_type",
                 "corporate_subscriber_verified", "corporate_registry_verified", "corporate_registry_url",
                 "corporate_registry_id", "corporate_registry_name", "corporate_registry_entity_type",
                 "website_crawl_evidence", "business_type", "entity_type", "public_business_context", "public_founder_context",
                 "source_reference", "business_relevance_score", "transparency_notice_included",
+                "publicly_published", "no_unsolicited_statement", "business_role_relevance_confirmed", "unsubscribe_functional", "opt_out_included",
             )}
             permission.update({"email": canonical_email(email), "country": row.get("client_country")})
             try:

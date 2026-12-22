@@ -17,7 +17,7 @@ def mock_mx(monkeypatch):
 
 def corporate_lia(email="info@example.co.uk", **overrides):
     row = {
-        "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact",
+        "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact", "unsubscribe_functional": True,
         "public_business_context": True, "corporate_subscriber_verified": True,
         "corporate_registry_verified": True,
         "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
@@ -41,7 +41,7 @@ def test_classifies_generic_and_personal_corporate_mailboxes():
 
 def test_legitimate_interest_requires_public_corporate_evidence_and_lia():
     audit = verify_permission(corporate_lia())
-    assert audit["legal_basis"] == "legitimate_interest"
+    assert audit["legal_basis"] == "legitimate_interest_pecr"
     assert audit["jurisdiction"] == "UK"
     assert audit["email_type"] == "corporate_generic"
     assert audit["lia_recorded"] == "true"
@@ -54,7 +54,7 @@ def test_named_corporate_email_requires_transparency_notice_in_audit():
 
 
 def test_personal_mailbox_requires_explicit_consent():
-    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+    with pytest.raises(PermissionGateError, match="PERSONAL_EMAIL_PROVIDER"):
         verify_permission(corporate_lia("owner@gmail.com"))
 
 
@@ -65,7 +65,7 @@ def test_declared_freelancer_with_business_domain_still_requires_consent():
 
 
 def test_canada_does_not_get_blanket_legitimate_interest_route():
-    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_CASL"):
+    with pytest.raises(PermissionGateError, match="CASL_CONSPICUOUS_PUBLICATION"):
         verify_permission(corporate_lia("info@example.ca", country="CA",
             source_reference="https://example.ca/contact"))
 
@@ -79,14 +79,14 @@ def test_unverified_public_source_or_corporate_status_fails_closed():
 
 def test_explicit_consent_is_independent_from_lia():
     row = {
-        "email": "person@gmail.com", "is_permission_verified": True,
+        "email": "person@business.example", "is_permission_verified": True, "unsubscribe_functional": True,
         "consent_type": "explicit_opt_in", "consent_source": "signed opt-in form",
         "consent_reference": "https://example.test/consent/1",
         "consent_granted_at": "2026-01-01T00:00:00Z",
     }
     audit = verify_permission(row)
     assert audit["legal_basis"] == "consent"
-    assert audit["email_type"] == "sole_trader"
+    assert audit["email_type"] == "corporate_personal"
     assert audit["lia_recorded"] == "false"
 
 
@@ -137,7 +137,7 @@ def test_website_business_content_requires_entity_review_without_registry():
 def test_personal_email_provider_never_counts_as_corporate_subscriber():
     row = corporate_lia("person@gmail.com")
     row.update(corporate_registry_verified=True)
-    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+    with pytest.raises(PermissionGateError, match="PERSONAL_EMAIL_PROVIDER"):
         verify_permission(row)
 
 
@@ -208,5 +208,5 @@ def test_us_business_lia_does_not_require_uk_corporate_subscriber_registry():
     row.update(corporate_registry_verified=False, corporate_registry_url="",
                corporate_registry_id="", corporate_registry_name="")
     audit = verify_permission(row)
-    assert audit["legal_basis"] == "legitimate_interest"
+    assert audit["legal_basis"] == "can_spam_compliant"
     assert audit["jurisdiction"] == "US"
