@@ -480,6 +480,9 @@ class HunterDiscoveryEngine:
             # Queue every grounded business prospect (including no-email/no-website)
             # separately from the strictly gated outbound-ready queue.
             research_saved = persist_research_prospects(self.db, results)
+            junk_results = [row for row in results
+                            if is_blocked_domain(str(row.get("website") or row.get("url") or row.get("source_reference") or ""))]
+            rejected.extend(["JUNK_DOMAIN"] * len(junk_results))
             purge_junk_domains(self.db)
             for result in results:
                 source = str(result.get("source") or "unknown")
