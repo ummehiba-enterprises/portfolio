@@ -110,7 +110,7 @@ def test_gatekeeper_mx_and_canonical_hash_duplicate_suppression():
         )
         assert False, "Previously contacted canonical recipient must be rejected"
     except sales_orchestrator.LeadStagingError as exc:
-        assert str(exc) == "ALREADY_DISPATCHED_IN_LEDGER"
+        assert str(exc) == "DUPLICATE"
 
 
 def test_staging_enforces_scope_tier_and_minimum_price(monkeypatch):
