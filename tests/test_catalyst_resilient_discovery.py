@@ -69,3 +69,28 @@ def test_catalyst_batch_is_the_same_batch_used_by_prime(monkeypatch):
     expected = get_catalyst_batch(run_index=1, batch_size=5)
     assert result["batch_size"] == 5
     assert [row["url"] for row in seen] == [row["url"] for row in expected]
+
+
+def test_overpass_timeout_fails_over_to_second_endpoint_within_budget(monkeypatch):
+    from contextlib import contextmanager
+    import core.hunter_discovery as discovery
+
+    calls = []
+    @contextmanager
+    def response():
+        yield io.BytesIO(b'{"elements": []}')
+
+    def fake_urlopen(request, timeout):
+        calls.append((request.full_url, timeout))
+        if len(calls) == 1:
+            raise TimeoutError("primary endpoint timed out")
+        return response()
+
+    monkeypatch.setattr(discovery, "urlopen", fake_urlopen)
+    extractor = OverpassDirectEmailExtractor(
+        endpoints=("https://primary.example/api", "https://fallback.example/api")
+    )
+    assert extractor.fetch(region="London", lat=51.5, lon=-0.1, country="UK") == []
+    assert len(calls) == 2
+    assert calls[0][1] <= 1.5
+    assert calls[1][0] == "https://fallback.example/api"
