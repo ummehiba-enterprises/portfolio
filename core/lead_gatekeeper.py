@@ -199,12 +199,6 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         raise PermissionGateError("PERMISSION_NOT_VERIFIED")
     if candidate.get("public_business_context") is not True:
         raise PermissionGateError("PERMISSION_NOT_VERIFIED")
-    # A mailbox/domain pattern cannot establish the legal form of the recipient.
-    corporate_verified, corporate_reason = verify_corporate_subscriber(candidate)
-    if not corporate_verified:
-        raise PermissionGateError("CORPORATE_SUBSCRIBER_NOT_VERIFIED:" + corporate_reason)
-    candidate["corporate_subscriber_verified"] = True
-
     # Canada (CASL), Australia, and EU ePrivacy rules are not equivalent to
     # CAN-SPAM / UK PECR. No blanket global LIA permission is inferred here.
     if jurisdiction == "CA":
@@ -215,6 +209,15 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         raise PermissionGateError("EU_EPRIVACY_REVIEW_REQUIRED")
     if jurisdiction not in {"UK", "US"}:
         raise PermissionGateError("JURISDICTION_REVIEW_REQUIRED")
+
+    # UK PECR distinguishes corporate from individual subscribers. The US
+    # CAN-SPAM regime has no equivalent corporate-subscriber test, so do not
+    # impose a UK registry requirement on US business contacts.
+    if jurisdiction == "UK":
+        corporate_verified, corporate_reason = verify_corporate_subscriber(candidate)
+        if not corporate_verified:
+            raise PermissionGateError("CORPORATE_SUBSCRIBER_NOT_VERIFIED:" + corporate_reason)
+        candidate["corporate_subscriber_verified"] = True
 
     purpose = str(candidate.get("lia_purpose") or "").strip()
     necessity = str(candidate.get("lia_necessity") or "").strip()
