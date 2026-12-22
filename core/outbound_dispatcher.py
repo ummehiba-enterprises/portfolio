@@ -277,7 +277,7 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
                 "is_permission_verified", "consent_type", "consent_source", "consent_reference",
                 "consent_granted_at", "legal_basis", "jurisdiction", "email_type", "lia_recorded",
                 "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url",
-                "corporate_subscriber_verified", "public_business_context", "public_founder_context",
+                "corporate_subscriber_verified", "business_type", "entity_type", "public_business_context", "public_founder_context",
                 "source_reference", "business_relevance_score", "transparency_notice_included",
             )}
             permission.update({"email": canonical_email(email), "country": row.get("client_country")})
