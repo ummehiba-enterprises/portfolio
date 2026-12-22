@@ -184,6 +184,7 @@ class DomainContactCrawler:
             "domain": host,
             "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
             "publicly_published": publicly_published,
+            "published_emails": sorted(found),
             "no_unsolicited_statement": no_unsolicited_statement and publicly_published and pages_crawled > 0,
             "legal_entity_markers": sorted(legal_entity_markers),
             "legal_entity_name": legal_entity_name,
@@ -345,7 +346,7 @@ class OverpassDirectEmailExtractor:
         return []
 
 
-def _infer_role_relevance(result: dict, website_evidence: dict) -> tuple[bool, dict]:
+def _infer_role_relevance(result: dict, website_evidence: dict, *, email: str = "") -> tuple[bool, dict]:
     """Infer category relevance only from a published official-business source."""
     source_url = str(
         (website_evidence.get("contact_page_urls") or website_evidence.get("proof_urls") or [result.get("url") or result.get("source_reference") or ""])[0]
@@ -357,7 +358,9 @@ def _infer_role_relevance(result: dict, website_evidence: dict) -> tuple[bool, d
         "professional_services", "hospitality",
     }
     category_match = category in known_categories
-    published = website_evidence.get("publicly_published") is True
+    published = email.lower() in {
+        str(item).lower() for item in (website_evidence.get("published_emails") or [])
+    }
     source_host = _host(source_url) if source_url else ""
     same_site = bool(
         source_url.startswith(("https://", "http://"))
@@ -536,7 +539,6 @@ class HunterDiscoveryEngine:
         )
         emails = sorted(set(crawled_emails + direct_emails))
         website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": [], "publicly_published": False}
-        role_relevance, role_evidence = _infer_role_relevance(result, website_evidence)
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
@@ -549,6 +551,7 @@ class HunterDiscoveryEngine:
                 if result.get("source")!="overpass" or not result.get("public_listing"): continue
             elif not _business_domain_context(email,url,public_listing): continue
             if email.startswith(("privacy@","abuse@","postmaster@","security@")): continue
+            role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
             found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
                 "tier_key":"starter" if no_website else "professional",
                 "pitch_variant":"custom_web_platform_mvp" if no_website else None,
@@ -556,7 +559,9 @@ class HunterDiscoveryEngine:
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
                 "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,
-                "publicly_published":website_evidence.get("publicly_published") is True,
+                "publicly_published": email in {
+                    str(item).lower() for item in (website_evidence.get("published_emails") or [])
+                },
                 "no_unsolicited_statement":website_evidence.get("no_unsolicited_statement") is True,
                 "business_role_relevance_confirmed": role_relevance,
                 "business_role_relevance_evidence": role_evidence,
