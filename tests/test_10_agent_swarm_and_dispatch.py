@@ -1,5 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
+
+
 import dns.resolver
 
 from core.agent_runtime import AGENT_ORDER
