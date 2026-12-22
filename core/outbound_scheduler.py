@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from datetime import datetime,timezone
 from typing import Any,Mapping
+from urllib.parse import quote
 MAX_PER_RUN=2
 MAX_PER_24H=24
 MIN_GAP_SECONDS=120
@@ -52,7 +53,7 @@ def main()->int:
         for message_id in result.get("resend_message_ids", []):
             rows = db.request(
                 "outbound_delivery_ledger",
-                query="select=provider_message_id,status&provider_message_id=eq." + __import__("urllib.parse", fromlist=["quote"]).quote(str(message_id), safe="") + "&limit=1",
+                query="select=provider_message_id,status&provider_message_id=eq." + quote(str(message_id), safe="") + "&limit=1",
             )
             delivery_statuses.append({
                 "message_id": message_id,
