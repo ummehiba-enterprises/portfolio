@@ -1,6 +1,11 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import pytest
+
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
+
 from core.outbound_dispatcher import dispatch_batch, DispatchError, email_hash
 
 class FakeDB:
