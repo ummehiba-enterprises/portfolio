@@ -154,6 +154,8 @@ def test_direct_directory_email_lead_still_runs_website_crawler():
     )
     assert candidates
     assert candidates[0]["website_crawl_evidence"]["pages_crawled"] >= 5
+    assert engine.crawler_pages >= 5
+    assert engine.contacts_extracted >= 1
     assert candidates[0]["publicly_published"] is True
     assert candidates[0]["business_role_relevance_confirmed"] is True
     assert candidates[0]["source_reference"].startswith("https://clinic.au/")
@@ -184,3 +186,37 @@ def test_uk_website_entity_evidence_requires_domain_and_company_name_match(monke
     candidate["website"] = "https://unrelated.co.uk"
     ok, _ = verify_corporate_subscriber(candidate)
     assert ok is False
+
+
+def test_discovery_result_reports_mx_verified_successes(monkeypatch):
+    import core.hunter_discovery as hunter
+
+    class FakeDB:
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            return []
+
+    engine = hunter.HunterDiscoveryEngine(
+        db=FakeDB(),
+        env={"ENABLE_AUTONOMOUS_OUTREACH": "true"},
+    )
+    candidate = {
+        "email": "sales@example.com",
+        "company": "Example",
+        "source": "unit_test",
+        "source_reference": "https://example.com/contact",
+    }
+    monkeypatch.setattr(engine, "_sources", lambda: [{"url": "https://example.com", "source": "unit_test"}])
+    monkeypatch.setattr(engine, "_extract", lambda result: [candidate])
+    monkeypatch.setattr(hunter, "persist_research_prospects", lambda db, rows: 0)
+    monkeypatch.setattr(hunter, "purge_junk_domains", lambda db: 0)
+    monkeypatch.setattr(hunter, "record_gate_decision", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        hunter, "stage_candidate_lead",
+        lambda *args, **kwargs: {"permission_audit": {"legal_basis": "can_spam_compliant"}},
+    )
+
+    result = engine.discover_and_stage_candidates(target_count=1)
+    assert result["staged"] == 1
+    assert result["mx_verified"] == 1
+    assert result["crawler_pages"] == 0
+    assert result["contacts_extracted"] == 1
