@@ -596,6 +596,7 @@ class HunterDiscoveryEngine:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
         staged, rejected, seen, passed_bases, junk_refs = [], [], set(), [], set()
+        staged_leads, rejected_leads = [], []
         source_counts = {}
         self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
@@ -638,6 +639,13 @@ class HunterDiscoveryEngine:
                             opt_out_included=audit.get("opt_out_included") == "true")
                         staged.append(digest)
                         passed_bases.append(audit.get("legal_basis", "unknown"))
+                        staged_leads.append({
+                            "business": candidate.get("company"), "website": candidate.get("website"),
+                            "source_url": candidate.get("source_reference"), "email": candidate.get("email"),
+                            "jurisdiction": audit.get("jurisdiction") or candidate.get("country"),
+                            "legal_basis": audit.get("legal_basis"), "tier": staged_result.get("lead", {}).get("tier_label"),
+                            "lead_id": staged_result.get("lead", {}).get("id"),
+                        })
                         if len(staged) >= target_count:
                             return True
                     except LeadStagingError as exc:
@@ -645,6 +653,7 @@ class HunterDiscoveryEngine:
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                             reason = "INVALID_MX"
                         rejected.append(reason)
+                        rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": reason})
                         try:
                             audit = verify_permission(candidate)
                         except PermissionGateError:
@@ -664,6 +673,7 @@ class HunterDiscoveryEngine:
                             type(exc).__name__, str(exc)[:1000],
                         )
                         rejected.append("STAGING_ERROR")
+                        rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": "STAGING_ERROR"})
                         record_gate_decision(
                             self.db, candidate,
                             rejection_reason="STAGING_ERROR:" + type(exc).__name__ + ":" + str(exc)[:500],
@@ -673,7 +683,7 @@ class HunterDiscoveryEngine:
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, 
+            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "staged_leads": staged_leads, "rejected_leads": rejected_leads, "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, 
                     "junk_domains_filtered": len(junk_refs),
                     "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                     "passed_consent": passed_bases.count("consent"),
