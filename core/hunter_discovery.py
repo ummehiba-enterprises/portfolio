@@ -217,12 +217,12 @@ class OverpassDirectEmailExtractor:
         ("Dubai", 25.2048, 55.2708, "AE"),
         ("Berlin", 52.5200, 13.4050, "DE"),
     )
-    ENDPOINTS = ("https://overpass-api.de/api/interpreter",
-                 "https://overpass.kumi.systems/api/interpreter")
+    ENDPOINTS = ("https://overpass.kumi.systems/api/interpreter",
+                 "https://overpass-api.de/api/interpreter")
 
     @staticmethod
     def query_for(lat, lon, radius=25000):
-        return (f'[out:json][timeout:3];('
+        return (f'[out:json][timeout:60];('
             f'nwr(around:{radius},{lat},{lon})[amenity~"^(clinic|dentist|doctors|hospital)$"]["contact:email"];'
             f'nwr(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics|it)$"]["email"];'
             f'nwr(around:{radius},{lat},{lon})[shop~"^(beauty|car_repair|furniture)$"]["contact:email"];'
@@ -261,19 +261,17 @@ class OverpassDirectEmailExtractor:
         self.http_post = http_post
         self.endpoints = tuple(endpoints or self.ENDPOINTS)
 
-    def fetch(self, *, region, lat, lon, country, timeout=3.0):
-        """Try endpoints within one strict three-second total query budget."""
+    def fetch(self, *, region, lat, lon, country, timeout=200.0):
+        """Try the preferred mirror and fallback up to three times with bounded waits."""
         query = self.query_for(lat, lon)
         started = time.monotonic()
-        budget = min(3.0, max(0.05, float(timeout)))
-        endpoints = self.endpoints[:1] if self.http_post is not None else self.endpoints
-        for index, endpoint in enumerate(endpoints):
+        budget = min(200.0, max(0.05, float(timeout)))
+        for attempt in range(3):
             remaining = budget - (time.monotonic() - started)
             if remaining <= 0:
                 break
-            # Reserve time for the alternate endpoint instead of letting the
-            # first endpoint consume the entire three-second failover window.
-            attempt_timeout = min(remaining, budget / len(endpoints))
+            endpoint = self.endpoints[attempt % len(self.endpoints)]
+            attempt_timeout = min(60.0, remaining)
             try:
                 if self.http_post is not None:
                     payload = self.http_post(endpoint, query, attempt_timeout)
@@ -286,13 +284,15 @@ class OverpassDirectEmailExtractor:
                         data = json.loads(response.read(3000000))
                 return self.parse(data, region=region, country=country)
             except Exception as exc:
-                logger.warning("Overpass endpoint unavailable (%s); trying next endpoint", type(exc).__name__)
+                logger.warning("Overpass attempt %s unavailable (%s)", attempt + 1, type(exc).__name__)
+                if attempt < 2 and budget - (time.monotonic() - started) > 10:
+                    time.sleep(10)
         return []
 
 
 class HunterDiscoveryEngine:
     REQUEST_TIMEOUT_SECONDS = 3.5
-    CATALOG_BUDGET_SECONDS = 45.0
+    CATALOG_BUDGET_SECONDS = 240.0
 
     def __init__(self, *, db, env=None, http_get=None, clock=time.time):
         self.db = db
@@ -469,7 +469,7 @@ class HunterDiscoveryEngine:
                 "source":result.get("source"),"source_reference":result.get("source_reference") or url})
         return found
 
-    def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
+    def discover_and_stage_candidates(self, target_count: int = 10) -> dict:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
         staged, rejected, seen, passed_bases, junk_refs = [], [], set(), [], set()
