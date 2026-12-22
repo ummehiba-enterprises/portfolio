@@ -133,7 +133,7 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     lia_source = str(candidate.get("lia_source_url") or source_url).strip()
     if not purpose or not necessity or not balancing or not lia_source.startswith(("https://", "http://")):
         raise PermissionGateError("LIA_DOCUMENTATION_INCOMPLETE")
-    if float(candidate.get("business_relevance_score") or 0) < 0.5:
+    if float(candidate.get("business_relevance_score") or (candidate.get("compliance") or {}).get("business_relevance_score") or 0) < 0.5:
         raise PermissionGateError("BUSINESS_RELEVANCE_TOO_LOW")
     return {
         "legal_basis": "legitimate_interest", "jurisdiction": jurisdiction,
