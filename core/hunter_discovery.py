@@ -164,6 +164,14 @@ class GlobalCommercialSeedCatalog:
     EXCLUDED_HOSTS = {"facebook.com", "instagram.com", "linkedin.com", "youtube.com", "tiktok.com", "x.com"}
 
     @classmethod
+    def reservoir_targets(cls):
+        """Return 100+ public directory targets, not fabricated verified leads.
+
+        Mailboxes are only eligible after public-page extraction, DNS MX,
+        suppression, SHA-256 delivery-ledger and database staging checks.
+        """
+        return [dict(row, source="reservoir", public_listing=True) for row in cls.entries()]
+    @classmethod
     def entries(cls):
         """Return deterministic city/niche directory search URLs."""
         from urllib.parse import quote_plus
@@ -284,7 +292,7 @@ class HunterDiscoveryEngine:
     def _catalog_results(self) -> list[dict]:
         """Fetch curated directory seeds and extract outbound business-domain links."""
         results = []
-        seeds = GlobalCommercialSeedCatalog.entries()
+        seeds = GlobalCommercialSeedCatalog.reservoir_targets()
         offset = int(self.clock() // 7200) % len(seeds)
         seeds = (seeds[offset:] + seeds[:offset])[:48]
         for seed in seeds:
@@ -314,7 +322,7 @@ class HunterDiscoveryEngine:
                                 "source": "seed_catalog", "public_listing": True,
                                 "country": seed["country"], "region": seed["city"],
                                 "niche": seed["niche"]})
-                if len(results) >= 120:
+                if len(results) >= 240:
                     return results
         return results
 
@@ -358,7 +366,7 @@ class HunterDiscoveryEngine:
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
             if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}: continue
-            public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog"})
+            public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog","reservoir"})
             no_website=bool(result.get("commercial_without_website"))
             if no_website:
                 if result.get("source")!="overpass" or not result.get("public_listing"): continue
@@ -415,7 +423,7 @@ class HunterDiscoveryEngine:
                     "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                     "reason": "TARGET_REACHED"}
         if len(staged) < target_count and time.monotonic() < self.deadline:
-            logger.info("Primary discovery yielded %s/%s staged leads; trying curated domain catalog", len(staged), target_count)
+            logger.info("Primary discovery yielded %s/%s staged leads; trying 100+ target public-source reservoir", len(staged), target_count)
             if process(self._catalog_results()):
                 return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
                         "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),

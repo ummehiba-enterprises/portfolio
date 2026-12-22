@@ -58,7 +58,7 @@ def test_runtime_memory_only_injected_for_strategist_and_closer():
     assert "accepted" in build_agent_prompt("Strategist","base",store)
     assert "accepted" in build_agent_prompt("Closer","base",store)
     assert build_agent_prompt("Hunter","base",store) == "base"
-    assert AGENT_ORDER == ("Hunter","Scraper","Strategist","Copywriter","Closer")
+    assert AGENT_ORDER == ("Scout","Crawler","Gatekeeper","Strategist","Copywriter","Dispatcher","Closer","Settlement")
 
 def test_memory_auto_updates_for_deal_and_provider_events():
     store=InMemoryMemoryStore()
