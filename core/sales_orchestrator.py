@@ -33,7 +33,7 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
       "public_business_context":public_business_context,"public_founder_context":public_founder_context,"subject":subject,"subject_is_truthful":True,"unsubscribe_functional":True}
     ok,jurisdiction,_headers,reason=evaluate_compliance(compliance,postal_address=REGISTERED_UK_OFFICE)
     if not ok: raise LeadStagingError(f"COMPLIANCE_BLOCK:{jurisdiction}:{reason}")
-    basis_notice = (f"Where applicable, this targeted B2B outreach is based on a documented legitimate-interest assessment: {lia_basis}. You can object at any time using the opt-out below.") if legal_basis == "legitimate_interest" else "You are receiving this because your business previously requested or authorized contact."
+    basis_notice = (f"Where applicable, this targeted B2B outreach is based on a documented legitimate-interest assessment: {lia_basis}. You can object at any time using the opt-out below.") if legal_basis in {"legitimate_interest", "legitimate_interest_pecr"} else ("This is a commercial message. You can opt out at any time using the link below." if legal_basis == "can_spam_compliant" else "You are receiving this because your business previously requested or authorized contact.")
     transparency = ("This message is addressed to your publicly listed professional contact. We use your business contact details only for relevant B2B communication; you can object at any time.\n\n" if transparency_notice else "")
     text=(f"Hello {company} team,\n\nWe help businesses scope and deliver reliable web platforms and workflow automation. "
       "I noticed a potentially relevant opportunity to improve your digital operations; if useful, I can share a short, no-obligation scope outline.\n\n"

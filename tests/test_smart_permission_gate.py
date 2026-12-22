@@ -65,7 +65,7 @@ def test_declared_freelancer_with_business_domain_still_requires_consent():
 
 
 def test_canada_does_not_get_blanket_legitimate_interest_route():
-    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_CASL"):
+    with pytest.raises(PermissionGateError, match="CASL_CONSPICUOUS_PUBLICATION"):
         verify_permission(corporate_lia("info@example.ca", country="CA",
             source_reference="https://example.ca/contact"))
 
@@ -208,7 +208,7 @@ def test_us_business_lia_does_not_require_uk_corporate_subscriber_registry():
     row.update(corporate_registry_verified=False, corporate_registry_url="",
                corporate_registry_id="", corporate_registry_name="")
     audit = verify_permission(row)
-    assert audit["legal_basis"] == "legitimate_interest"
+    assert audit["legal_basis"] == "can_spam_compliant"
     assert audit["jurisdiction"] == "US"
 
 

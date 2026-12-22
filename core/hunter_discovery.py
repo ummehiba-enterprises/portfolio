@@ -575,7 +575,6 @@ class HunterDiscoveryEngine:
                     except LeadStagingError as exc:
                         reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
-                        if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                             reason = "INVALID_MX"
                         rejected.append(reason)
                         try:
