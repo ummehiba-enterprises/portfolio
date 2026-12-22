@@ -86,6 +86,14 @@ class QueueCatalyst:
         targets_seen = 0
         errors = []
         try:
+            # Prefer explicit OSM email metadata before HTML directory fallbacks.
+            try:
+                direct_contacts = engine._overpass("commercial contacts with explicit email tags")
+                targets_seen += len(direct_contacts)
+                if direct_contacts:
+                    stage_results(direct_contacts)
+            except Exception as exc:
+                errors.append("OVERPASS_" + type(exc).__name__)
             for target in self.direct_feed():
                 if int(staged_count()) >= goal:
                     break
