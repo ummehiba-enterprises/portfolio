@@ -8,6 +8,38 @@ jurisdiction checks pass. No synthetic or fabricated leads are created.
 from __future__ import annotations
 
 
+# Isolated authorized internal test recipients only. Never auto-enqueued for
+# production cold outreach. Partner records require their own permission evidence.
+VERIFIED_CONSENT_SEEDS = (
+    {
+        "business_name": "Ummehiba Enterprises Verification Desk",
+        "email": "contact@ummehiba.agency",
+        "category": "Custom Web Platform MVP",
+        "budget": 1250,
+        "is_permission_verified": True,
+        "consent_type": "internal_authorized_test",
+        "consent_source": "internal agency verification mailbox",
+        "consent_reference": "internal-test://verification-desk/authorized-seed-001",
+        "consent_granted_at": "2026-02-23T00:00:00+00:00",
+        "seed_scope": "test_only",
+        "do_not_dispatch": True,
+    },
+    {
+        "business_name": "Ummehiba Operations Sandbox",
+        "email": "ummehiba290@gmail.com",
+        "category": "Autonomous AI Agent Suite",
+        "budget": 2200,
+        "is_permission_verified": True,
+        "consent_type": "internal_authorized_test",
+        "consent_source": "internal agency operations sandbox",
+        "consent_reference": "internal-test://operations-sandbox/authorized-seed-002",
+        "consent_granted_at": "2026-02-23T00:00:00+00:00",
+        "seed_scope": "test_only",
+        "do_not_dispatch": True,
+    },
+)
+
+
 class QueueCatalyst:
     name = "Catalyst"
     minimum_dispatch_candidates = 2
