@@ -570,14 +570,11 @@ class HunterDiscoveryEngine:
                             opt_out_included=audit.get("opt_out_included") == "true")
                         staged.append(digest)
                         passed_bases.append(audit.get("legal_basis", "unknown"))
-                    except LeadStagingError as exc:
-                        record_gate_decision(self.db, candidate, jurisdiction=detect_jurisdiction(candidate),
-                            rejection_reason=str(exc), consent_type=str(candidate.get("consent_type") or ""),
-                            source_url=str(candidate.get("source_reference") or ""),
-                            opt_out_included=candidate.get("unsubscribe_functional") is True)
-                        reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
+                        if len(staged) >= target_count:
                             return True
-                    except LeadStagingError as exc:\n                        record_gate_decision(self.db, candidate, jurisdiction=detect_jurisdiction(candidate),\n                            rejection_reason=str(exc), consent_type=str(candidate.get("consent_type") or ""),\n                            source_url=str(candidate.get("source_reference") or ""),\n                            opt_out_included=candidate.get("unsubscribe_functional") is True)\n                        reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
+                    except LeadStagingError as exc:
+                        reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
+                        if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                             reason = "INVALID_MX"
                         rejected.append(reason)
