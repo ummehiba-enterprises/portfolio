@@ -243,7 +243,8 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         # CAN-SPAM has no opt-in requirement, including B2B. Geographic
         # jurisdiction must come from business evidence/country, not .com alone.
         if email.rsplit("@", 1)[-1] in PERSONAL_EMAIL_DOMAINS:
-            raise PermissionGateError("PERSONAL_EMAIL_PROVIDER")        return {
+            raise PermissionGateError("PERSONAL_EMAIL_PROVIDER")
+        return {
             "legal_basis": "can_spam_compliant", "consent_type": "not_required",
             "jurisdiction": "US", "email_type": email_type,
             "source_url": source_url, "opt_out_included": "true",
