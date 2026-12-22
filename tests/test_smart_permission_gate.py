@@ -19,6 +19,10 @@ def corporate_lia(email="info@example.co.uk", **overrides):
     row = {
         "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact",
         "public_business_context": True, "corporate_subscriber_verified": True,
+        "corporate_registry_verified": True,
+        "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
+        "corporate_registry_id": "12345678", "corporate_registry_name": "Example Limited",
+        "corporate_registry_entity_type": "limited_company",
         "business_relevance_score": 0.9,
         "lia_purpose": "B2B software development services outreach",
         "lia_necessity": "The published business email is the available direct professional contact channel",
@@ -109,3 +113,34 @@ def test_validation_returns_exact_suppression_and_permission_codes():
     assert validate_lead_compliance(row, {digest}) == (False, "SUPPRESSED")
     unverified = corporate_lia(source_reference="")
     assert validate_lead_compliance(unverified, set()) == (False, "PERMISSION_NOT_VERIFIED")
+
+
+def test_generic_role_mailbox_and_mx_do_not_prove_corporate_subscriber():
+    row = corporate_lia()
+    row.update(corporate_registry_verified=False, corporate_registry_url="",
+               corporate_registry_id="", corporate_registry_name="")
+    with pytest.raises(PermissionGateError, match="CORPORATE_SUBSCRIBER_NOT_VERIFIED"):
+        verify_permission(row)
+
+
+def test_website_business_content_requires_entity_review_without_registry():
+    row = corporate_lia()
+    row.update(corporate_registry_verified=False, corporate_registry_url="",
+               corporate_registry_id="", corporate_registry_name="",
+               website_crawl_evidence={"business_content_verified": True, "proof_urls": ["https://example.co.uk/about"]})
+    with pytest.raises(PermissionGateError, match="CORPORATE_SUBSCRIBER_NOT_VERIFIED"):
+        verify_permission(row)
+
+
+def test_personal_email_provider_never_counts_as_corporate_subscriber():
+    row = corporate_lia("person@gmail.com")
+    row.update(corporate_registry_verified=True)
+    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+        verify_permission(row)
+
+
+def test_official_company_registry_evidence_verifies_corporate_subscriber():
+    from core.lead_gatekeeper import verify_corporate_subscriber
+    ok, reason = verify_corporate_subscriber(corporate_lia())
+    assert ok is True
+    assert reason == "OFFICIAL_CORPORATE_REGISTRY_VERIFIED"
