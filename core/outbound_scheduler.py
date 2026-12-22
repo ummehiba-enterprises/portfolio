@@ -60,7 +60,12 @@ def main()->int:
             discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=min(20, max(0, 10-len(leads))))
             queue_diagnostics = {}
             leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
-        result=dispatch_batch(leads[:20],db=db,staged_this_run=int(discovery.get("staged") or 0))
+        pre_rejections = {}
+        for item in queue_diagnostics.get("reasons", []):
+            reason = str(item.get("reason") or "")
+            key = "missing_subject" if "subject" in reason.lower() else ("missing_body" if "body" in reason.lower() else ("duplicate_in_ledger" if reason == "duplicate_in_ledger" else "missing_permission"))
+            pre_rejections[key] = pre_rejections.get(key, 0) + 1
+        result=dispatch_batch(leads[:20],db=db,staged_this_run=int(discovery.get("staged") or 0),pre_inspected=int(queue_diagnostics.get("rows_seen") or len(leads)),pre_rejection_reasons=pre_rejections)
         delivery_statuses = []
         for message_id in result.get("resend_message_ids", []):
             rows = db.request(
