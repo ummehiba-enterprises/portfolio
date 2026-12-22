@@ -60,7 +60,7 @@ def main()->int:
             discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=min(20, max(0, 10-len(leads))))
             queue_diagnostics = {}
             leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
-        result=dispatch_batch(leads[:MAX_PER_RUN],db=db)
+        result=dispatch_batch(leads[:20],db=db,staged_this_run=int(discovery.get("staged") or 0))
         delivery_statuses = []
         for message_id in result.get("resend_message_ids", []):
             rows = db.request(
