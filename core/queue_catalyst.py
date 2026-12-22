@@ -90,7 +90,7 @@ class QueueCatalyst:
 
     def prime(self, engine, stage_results, *, staged_count=lambda: 0) -> dict:
         before = int(staged_count())
-        goal = max(10, min(20, int(getattr(engine, "discovery_target_count", self.minimum_dispatch_candidates))))
+        goal = max(1, min(20, int(getattr(engine, "discovery_target_count", self.minimum_dispatch_candidates))))
         targets_seen = 0
         errors = []
         run_index = int(os.getenv("GITHUB_RUN_NUMBER") or os.getenv("GITHUB_RUN_ID") or "0")
