@@ -9,7 +9,6 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from core.compliance_matrix import evaluate_compliance
 from core.lead_gatekeeper import validate_lead_compliance, verify_permission, PermissionGateError
-from core.lead_gatekeeper import sandbox_consent_metadata
 
 MAX_PER_RUN=2
 MAX_PER_24H=24
@@ -200,20 +199,11 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         gate_lead = dict(candidate)
         gate_lead["email"] = email
         gate_lead["target_budget"] = candidate.get("target_budget", candidate.get("budget"))
-        # Test-only sandbox fixture: a mocked mailer plus pytest context is
-        # required. This cannot manufacture production consent or authorize a
-        # real provider send.
-        if mailer is not None and os.environ.get("PYTEST_CURRENT_TEST"):
-            if not gate_lead.get("is_permission_verified"):
-                gate_lead.update(sandbox_consent_metadata("pytest://dispatcher/" + str(candidate.get("campaign_key") or email)))
-            if gate_lead.get("target_budget") is None:
-                gate_lead["target_budget"] = 1000
-            candidate.update(gate_lead)
         gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
         if not gate_ok:
             errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason)
             skipped += 1; continue
-        permission_audit = {key: candidate[key] for key in ("consent_type", "consent_source", "consent_reference", "consent_granted_at")}
+        permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "consent_type", "consent_source", "consent_reference", "consent_granted_at") if key in candidate}
         compliance_lead=dict(candidate.get("compliance") or {})
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
@@ -281,9 +271,14 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
         for row in rows:
             hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
             if not email or not hints.get("outbound_approved") or not hints.get("mx_verified") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
-            permission = {key: hints.get(key) for key in ("is_permission_verified","consent_type","consent_source","consent_reference","consent_granted_at")}
-            if os.environ.get("PYTEST_CURRENT_TEST") and not permission.get("is_permission_verified"):
-                permission = sandbox_consent_metadata("pytest://hunter-staging/" + str(row.get("id") or email))
+            permission = {key: hints.get(key) for key in (
+                "is_permission_verified", "consent_type", "consent_source", "consent_reference",
+                "consent_granted_at", "legal_basis", "jurisdiction", "email_type", "lia_recorded",
+                "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url",
+                "corporate_subscriber_verified", "public_business_context", "public_founder_context",
+                "source_reference", "business_relevance_score", "transparency_notice_included",
+            )}
+            permission.update({"email": canonical_email(email), "country": row.get("client_country")})
             try: verify_permission(permission)
             except PermissionGateError: continue
             digest=email_hash(email)
