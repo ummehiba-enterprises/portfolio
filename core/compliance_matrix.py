@@ -22,6 +22,15 @@ COUNTRY_ALIASES = {
     "UNITED KINGDOM": "UK", "GREAT BRITAIN": "UK", "ENGLAND": "UK",
     "SCOTLAND": "UK", "WALES": "UK", "NORTHERN IRELAND": "UK",
     "CANADA": "CA", "AUSTRALIA": "AU", "GERMANY": "DE",
+    "NETHERLANDS": "NL", "SWEDEN": "SE", "DENMARK": "DK",
+    "FINLAND": "FI", "IRELAND": "IE", "FRANCE": "FR",
+    "ITALY": "IT", "SPAIN": "ES", "POLAND": "PL",
+    "AUSTRIA": "AT", "BELGIUM": "BE", "BULGARIA": "BG",
+    "CROATIA": "HR", "CYPRUS": "CY", "CZECHIA": "CZ",
+    "CZECH REPUBLIC": "CZ", "ESTONIA": "EE", "GREECE": "GR",
+    "HUNGARY": "HU", "LATVIA": "LV", "LITHUANIA": "LT",
+    "LUXEMBOURG": "LU", "MALTA": "MT", "PORTUGAL": "PT",
+    "ROMANIA": "RO", "SLOVAKIA": "SK", "SLOVENIA": "SI",
 }
 # Operational default blocklist; maintain against current official sanctions lists.
 DEFAULT_RESTRICTED = {
