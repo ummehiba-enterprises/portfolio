@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 from urllib.error import URLError, HTTPError
 
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
+from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.outbound_dispatcher import canonical_email, email_hash
 from core.prospect_research_queue import (persist_research_prospects, is_blocked_domain,
     record_gate_decision, purge_junk_domains)
@@ -512,7 +513,16 @@ class HunterDiscoveryEngine:
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                             reason = "INVALID_MX"
                         rejected.append(reason)
-                        record_gate_decision(self.db, candidate, rejection_reason=reason)
+                        try:
+                            audit = verify_permission(candidate)
+                        except PermissionGateError:
+                            audit = {}
+                        record_gate_decision(self.db, candidate,
+                            legal_basis=audit.get("legal_basis", ""),
+                            jurisdiction=audit.get("jurisdiction", ""),
+                            email_type=audit.get("email_type", ""),
+                            lia_recorded=audit.get("lia_recorded") == "true",
+                            rejection_reason=reason)
                     except Exception:
                         rejected.append("STAGING_ERROR")
                         record_gate_decision(self.db, candidate, rejection_reason="STAGING_ERROR")
