@@ -626,9 +626,13 @@ class HunterDiscoveryEngine:
                     seen.add(digest)
                     try:
                         if self.db.request("suppression_list", query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"):
-                            rejected.append("SUPPRESSED"); record_gate_decision(self.db, candidate, rejection_reason="SUPPRESSED"); continue
+                            rejected.append("SUPPRESSED")
+                            rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": "SUPPRESSED"})
+                            record_gate_decision(self.db, candidate, rejection_reason="SUPPRESSED"); continue
                         if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
-                            rejected.append("DUPLICATE"); record_gate_decision(self.db, candidate, rejection_reason="DUPLICATE"); continue
+                            rejected.append("DUPLICATE")
+                            rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": "DUPLICATE"})
+                            record_gate_decision(self.db, candidate, rejection_reason="DUPLICATE"); continue
                         staged_result = stage_candidate_lead(candidate, db=self.db, env=self.env)
                         self.mx_verified += 1
                         audit = (staged_result.get("permission_audit") or {})
