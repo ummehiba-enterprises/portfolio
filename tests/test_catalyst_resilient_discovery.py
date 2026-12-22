@@ -66,7 +66,7 @@ def test_catalyst_batch_is_the_same_batch_used_by_prime(monkeypatch):
     def stage(rows):
         seen.extend(rows)
     result = catalyst.prime(Engine(), stage, staged_count=lambda: 0)
-    expected = get_catalyst_batch(run_index=1, batch_size=5)
+    expected = get_catalyst_batch(run_index=1, batch_size=20)
     assert result["batch_size"] == 20
     assert [row["url"] for row in seen] == [row["url"] for row in expected]
 
