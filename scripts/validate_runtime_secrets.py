@@ -51,7 +51,7 @@ def main() -> int:
     key_ok = bool(values["SUPABASE_SERVICE_ROLE_KEY"])
     ok &= report("SUPABASE_URL", bool(url_ok), "valid HTTPS Supabase project URL" if url_ok else "missing or invalid URL")
     ok &= report("SUPABASE_SERVICE_ROLE_KEY", key_ok, "non-empty" if key_ok else "missing")
-    for table in ("outbound_delivery_ledger", "suppression_list"):
+    for table in ("outbound_delivery_ledger", "suppression_list", "prospect_research_queue"):
         accessible = bool(url_ok and key_ok and supabase_probe(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], table))
         ok &= report(f"SUPABASE_TABLE_{table.upper()}", accessible, "read-only service-role query succeeded" if accessible else "read-only query failed")
 
