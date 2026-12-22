@@ -22,13 +22,17 @@ PERSONAL_EMAIL_DOMAINS = frozenset({
     "aol.com", "mail.com", "gmx.com", "yandex.com",
 })
 GENERIC_MAILBOXES = frozenset({"info", "hello", "contact", "sales", "team", "enquiries", "support", "office"})
+SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "freelance", "self_employed", "self-employed", "individual"})
 
 
 class PermissionGateError(ValueError):
     """Raised when permission or lawful-basis evidence is missing or invalid."""
 
 
-def classify_email_type(email: str) -> str:
+def classify_email_type(email: str, business_type: str | None = None) -> str:
+    declared_type = str(business_type or "").strip().lower().replace("-", "_")
+    if declared_type in SOLE_TRADER_LABELS or declared_type.replace("_", " ") in SOLE_TRADER_LABELS:
+        return "sole_trader"
     raw = str(email or "").strip().lower()
     if raw.count("@") != 1:
         return "unknown"
@@ -80,7 +84,7 @@ def _valid_timestamp(value: str) -> str:
 def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     """Return audited consent or jurisdiction-eligible LIA metadata; otherwise reject."""
     email = str(candidate.get("email") or "").strip().lower()
-    email_type = classify_email_type(email)
+    email_type = classify_email_type(email, candidate.get("business_type") or candidate.get("entity_type"))
     jurisdiction_input = dict(candidate)
     if not jurisdiction_input.get("domain"):
         jurisdiction_input["domain"] = candidate.get("website") or (email.rsplit("@", 1)[-1] if "@" in email else "")
