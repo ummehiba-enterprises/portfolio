@@ -48,7 +48,7 @@ def test_serpapi_429_opens_per_run_circuit_and_never_retries():
     assert len(calls) == 1
 
 
-def test_overpass_query_declares_three_second_server_timeout():
+def test_overpass_query_declares_sixty_second_server_timeout():
     query = OverpassDirectEmailExtractor.query_for(51.5072, -0.1276)
     assert "[timeout:60]" in query
 
@@ -95,3 +95,23 @@ def test_overpass_timeout_fails_over_to_second_endpoint_within_budget(monkeypatc
     assert len(calls) == 2
     assert calls[0][1] <= 60
     assert calls[1][0] == "https://fallback.example/api"
+
+
+
+def test_official_site_crawler_captures_business_content_and_company_number():
+    from core.hunter_discovery import DomainContactCrawler
+
+    page = """
+      <html><body>
+      <h1>Example Limited</h1>
+      <p>Our services and products help businesses.</p>
+      <p>About us and contact us.</p>
+      <p>Company number: 12345678</p>
+      <a href="mailto:info@example.co.uk">Contact</a>
+      </body></html>
+    """
+    crawler = DomainContactCrawler(lambda _url, **_kwargs: page)
+    assert crawler.crawl("https://example.co.uk") == ["info@example.co.uk"]
+    assert crawler.last_evidence["business_content_verified"] is True
+    assert crawler.last_evidence["company_number"] == "12345678"
+    assert crawler.last_evidence["pages_crawled"] == len(crawler.PATHS)
