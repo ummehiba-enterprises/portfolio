@@ -91,7 +91,7 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
         {"name": "💰 Settled Revenue", "value": "Verified paid revenue: " + "$" + format(revenue, ",.2f") + "\nVerified TxID: " + _safe(", ".join(txids) if txids else "None"), "inline": True},
     ]
     agent_names = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement", "Booster", "Catalyst")
-    safe_agents = {name: str(agents.get(name, "STANDBY")) if str(agents.get(name, "STANDBY")) in {"OK", "ACTIVE", "STANDBY"} else "DEGRADED" for name in agent_names}
+    safe_agents = {name: ("OK" if str(agents.get(name, "STANDBY")).upper() == "HEALTHY" else str(agents.get(name, "STANDBY")).upper() if str(agents.get(name, "STANDBY")).upper() in {"OK", "ACTIVE", "STANDBY"} else "DEGRADED") for name in agent_names}
     fields.append({"name": "10-Agent Health", "value": " | ".join(name + ": " + safe_agents[name] for name in agent_names), "inline": False})
     stage_lines = ["Stage {0:02d}: {1}".format(i, _safe(stages.get("stage_" + str(i), "UNKNOWN"), 80)) for i in range(1, 14)]
     fields.append({"name": "13-Stage Pipeline", "value": "\n".join(stage_lines), "inline": False})
