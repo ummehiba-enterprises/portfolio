@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from core.compliance_matrix import evaluate_compliance
-from core.lead_gatekeeper import verify_permission, PermissionGateError
+from core.lead_gatekeeper import validate_lead_compliance
 
 MAX_PER_RUN=2
 MAX_PER_24H=24
@@ -149,7 +149,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
             skipped += 1; errors.append("QUEUED_REPLY_CLAIM_LOST"); continue
         try:
             message_id = sender(candidate, headers, env)
-            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
+            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
@@ -189,12 +189,20 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent>=MAX_PER_RUN: skipped+=1; continue
         email=canonical_email(str(candidate.get("email","")))
         if not email or len(email)>254 or email.count("@")!=1: skipped+=1; errors.append("INVALID_EMAIL"); continue
-        try:
-            permission_audit = verify_permission(candidate)
-        except PermissionGateError as exc:
-            skipped += 1; errors.append("PERMISSION_GATE:" + str(exc)); continue
         if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue
         if not candidate.get("mx_verified") or not candidate.get("outbound_approved"): skipped+=1; errors.append("CONTACT_NOT_VERIFIED_OR_APPROVED"); continue
+        suppression_rows = db.request("suppression_list", query="select=canonical_email,email_hash&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+email_hash(email)+")")
+        suppression_set = set()
+        for item in suppression_rows:
+            if item.get("canonical_email"): suppression_set.add(str(item["canonical_email"]).strip().lower())
+            if item.get("email_hash"): suppression_set.add(str(item["email_hash"]).strip().lower())
+        gate_lead = dict(candidate)
+        gate_lead["email"] = email
+        gate_lead["target_budget"] = candidate.get("target_budget", candidate.get("budget"))
+        gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
+        if not gate_ok:
+            skipped += 1; errors.append("LEAD_GATE:" + gate_reason); continue
+        permission_audit = {key: candidate[key] for key in ("consent_type", "consent_source", "consent_reference", "consent_granted_at")}
         compliance_lead=dict(candidate.get("compliance") or {})
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
@@ -270,6 +278,7 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
                 continue
             result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":canonical_email(email),
                 "tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),
+                "target_budget":row.get("recommended_quote_usd"),
                 "subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],**permission,
                 "client_country":row.get("client_country"),"mx_verified":True,"outbound_approved":True,
                 "compliance":hints.get("compliance") or {"client_country":row.get("client_country"),
