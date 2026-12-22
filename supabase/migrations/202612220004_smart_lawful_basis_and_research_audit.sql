@@ -36,3 +36,6 @@ where exists (
   ]) as blocked(domain)
   where q.domain = blocked.domain or q.domain like '%.' || blocked.domain
 );
+
+-- The runtime junk-domain purge uses the service-role REST DELETE path.
+grant delete on public.prospect_research_queue to service_role;
