@@ -100,7 +100,8 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
     db = FakeDB()
     monkeypatch.setenv("ENABLE_AUTONOMOUS_OUTREACH", "true")
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_sources",
-                        lambda self: [{"url": "https://domain.com", "title": "Domain Co", "source": "serpapi"}])
+                        lambda self: [{"url": "https://domain.com", "title": "Domain Co", "source": "duckduckgo"}])
+    monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_overpass", lambda self, _query: [])
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_extract",
                         lambda self, result: [{"email": "contact@domain.com", "company": "Domain Co",
                             "website": "https://domain.com", "country": "US", "tier_key": "professional",
@@ -118,8 +119,11 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
                    "lia_source_url": "https://domain.com/contact", "lia_purpose": "B2B software development services outreach",
                    "lia_necessity": "Published business email is the available direct professional contact channel",
                    "lia_balancing": "One personalized message, opt-out included, no sensitive data",
-                   "corporate_subscriber_verified": True, "public_business_context": True,
-                   "business_relevance_score": 0.9,
+                   "corporate_subscriber_verified": True, "corporate_registry_verified": True,
+                   "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
+                   "corporate_registry_id": "12345678", "corporate_registry_name": "Domain Co Ltd",
+                   "corporate_registry_entity_type": "limited_company",
+                   "public_business_context": True, "business_relevance_score": 0.9,
                    "compliance": {"client_country": "US", "legal_basis": "legitimate_interest",
                        "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
                        "unsubscribe_functional": True}}}
@@ -174,6 +178,10 @@ def test_sandbox_dispatch_ledger_assertions(monkeypatch):
         candidates.append({"email": f"buyer{index}@example.com", "tier_label": "Custom Web Platform MVP",
             "target_budget": 1500, "country": "US", "source_reference": "https://example.com/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
+            "corporate_registry_verified": True,
+            "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
+            "corporate_registry_id": "12345678", "corporate_registry_name": "Buyer Example Ltd",
+            "corporate_registry_entity_type": "limited_company",
             "legal_basis": "legitimate_interest",
             "lia_purpose": "B2B software development services outreach",
             "lia_necessity": "Published business email is the available direct professional contact channel",
