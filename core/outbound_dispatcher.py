@@ -18,11 +18,16 @@ class DispatchError(RuntimeError): pass
 
 logger = logging.getLogger(__name__)
 AGENT_PHASES = (
-    ("HUNTER", "Discovery & Lead Staging"),
-    ("SCRAPER", "MX Gate, Syntax, SHA-256 Canonical Suppression Filter"),
-    ("STRATEGIST", "$1,000+ Floor Pricing & Scope Classification"),
-    ("COPYWRITER", "Compliant Cold Pitch & London Legal Footer"),
-    ("CLOSER", "Inbound Reply Negotiation & Deal Locking"),
+    ("SCOUT", "Multi-vector public-source discovery"),
+    ("CRAWLER", "Public contact-page and DOM extraction"),
+    ("GATEKEEPER", "DNS MX, suppression and SHA-256 ledger checks"),
+    ("STRATEGIST", "$1,000+ scope pricing"),
+    ("COPYWRITER", "Compliant pitch and registered office footer"),
+    ("SENTINEL", "Dispatch throttle, 24-hour cap and provider controls"),
+    ("CLOSER", "Inbound reply and objection handling"),
+    ("SETTLEMENT", "Verified payment and invoice reconciliation"),
+    ("BOOSTER", "Resend sender and MIME preflight"),
+    ("CATALYST", "Public-source candidate queue replenishment"),
 )
 
 def _trace_agent_phases(run_id: str) -> None:
@@ -212,7 +217,13 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
         compliance_headers.pop("From", None)
         headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
-        sender=mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
+        if mailer is not None:
+            sender = mailer
+        elif env.get("RESEND_API_KEY"):
+            from core.deliverability_booster import DeliverabilityBooster
+            sender = DeliverabilityBooster(env=env).send
+        else:
+            sender = _send_smtp
         provider_accepted=False
         try:
             message_id=sender(candidate,headers,env)
@@ -234,7 +245,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent<MAX_PER_RUN and len(candidates)>sent:
             sleep(MIN_GAP_SECONDS)
             current=_now()
-    summary={"sent":sent,"skipped":skipped,"errors":errors,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK"}
+    summary={"sent":sent,"skipped":skipped,"errors":errors,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY"}
     _emit_dispatch_telemetry(summary, env)
     return summary
 
