@@ -23,7 +23,7 @@ def test_native_closer_route_is_app_router_node_runtime():
 
 def test_native_route_implements_all_intents_and_tier_floor():
     source = CLOSER.read_text()
-    for intent in ("INTERESTED", "TECHNICAL_OBJECTION", "PRICING_NEGOTIATION", "SCOPE_REQUEST", "OPT_OUT"):
+    for intent in ("INTERESTED", "TECHNICAL_OBJECTION", "PRICING_NEGOTIATION", "SCOPE_REQUEST", "PAYMENT_INTENT", "OPT_OUT"):
         assert intent in source
     assert "const MIN_USD = 1000" in source
     assert "const SPRINT_MULTIPLIER = 1.25" in source
@@ -70,6 +70,8 @@ def test_payment_intent_triggers_boss_red_alert_and_48h_approval():
     assert "PAYMENT_DISCUSSED" in source
     assert "approval_expires_at" in source
     assert "findLeadByEmail" in source
+    assert "Payment approval signing is not configured." in source
+    assert "Boss payment alert webhook is not configured." in source
 
 def test_price_contract_for_requested_sprint_quote():
     source = CLOSER.read_text()
