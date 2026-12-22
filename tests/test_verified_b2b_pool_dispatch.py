@@ -7,13 +7,15 @@ from core.outbound_dispatcher import dispatch_batch, email_hash
 from core.sales_orchestrator import stage_candidate_lead
 
 
-def permission():
+def permission(email="buyer@example.com"):
     return {
-        "is_permission_verified": True,
-        "consent_type": "authorized_seed_test",
-        "consent_source": "isolated-unit-test",
-        "consent_reference": "fixture://authorized-test/001",
-        "consent_granted_at": "2026-01-01T00:00:00+00:00",
+        "email": email, "country": "US",
+        "source_reference": "https://example.com/contact",
+        "public_business_context": True, "corporate_subscriber_verified": True,
+        "legal_basis": "legitimate_interest",
+        "lia_purpose": "B2B software development services outreach",
+        "lia_necessity": "Published business email is the available direct professional contact channel",
+        "lia_balancing": "One personalized message, opt-out included, no sensitive data",
     }
 
 
@@ -57,8 +59,7 @@ def candidate(email="buyer@example.com"):
         "country": "US",
         "tier_key": "professional",
         "business_relevance_score": 0.95,
-        "lia_basis": "Documented permission for this test fixture",
-        **permission(),
+        **permission(email),
     }
 
 
@@ -86,12 +87,17 @@ def dispatch_candidate(email="buyer@example.com"):
         "html": "<p>Authorized test message</p>",
         "mx_verified": True,
         "outbound_approved": True,
+        "country": "US", "source_reference": "https://example.com/contact",
+        "public_business_context": True, "corporate_subscriber_verified": True,
+        "legal_basis": "legitimate_interest",
+        "lia_purpose": "B2B software development services outreach",
+        "lia_necessity": "Published business email is the available direct professional contact channel",
+        "lia_balancing": "One personalized message, opt-out included, no sensitive data",
         "compliance": {
-            "client_country": "US",
-            "business_relevance_score": 0.95,
-            "subject_is_truthful": True,
+            "client_country": "US", "legal_basis": "legitimate_interest",
+            "corporate_subscriber_verified": True,
+            "business_relevance_score": 0.95, "subject_is_truthful": True,
         },
-        **permission(),
     }
 
 
@@ -108,8 +114,9 @@ def test_catalyst_staging_enforces_mx_and_1000_floor(monkeypatch):
     result = stage_candidate_lead(candidate(), db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40})
     assert result["base_usd"] >= 1000
     assert db.rows[0]["status"] == "READY_FOR_DISPATCH"
-    assert db.rows[0]["contact_hints"]["is_permission_verified"] is True
-    assert db.rows[0]["contact_hints"]["consent_reference"] == "fixture://authorized-test/001"
+    assert db.rows[0]["contact_hints"]["legal_basis"] == "legitimate_interest"
+    assert db.rows[0]["contact_hints"]["lia_recorded"] == "true"
+    assert "is_permission_verified" not in db.rows[0]["contact_hints"]
 
 
 def test_dispatcher_sends_only_permission_verified_and_waits_120_seconds():
