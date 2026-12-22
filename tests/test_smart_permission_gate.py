@@ -17,7 +17,7 @@ def mock_mx(monkeypatch):
 
 def corporate_lia(email="info@example.co.uk", **overrides):
     row = {
-        "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact",
+        "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact", "unsubscribe_functional": True,
         "public_business_context": True, "corporate_subscriber_verified": True,
         "corporate_registry_verified": True,
         "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
@@ -65,7 +65,7 @@ def test_declared_freelancer_with_business_domain_still_requires_consent():
 
 
 def test_canada_does_not_get_blanket_legitimate_interest_route():
-    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_CASL"):
+    with pytest.raises(PermissionGateError, match="CASL_CONSPICUOUS_PUBLICATION"):
         verify_permission(corporate_lia("info@example.ca", country="CA",
             source_reference="https://example.ca/contact"))
 
@@ -79,7 +79,7 @@ def test_unverified_public_source_or_corporate_status_fails_closed():
 
 def test_explicit_consent_is_independent_from_lia():
     row = {
-        "email": "person@gmail.com", "is_permission_verified": True,
+        "email": "person@gmail.com", "is_permission_verified": True, "unsubscribe_functional": True,
         "consent_type": "explicit_opt_in", "consent_source": "signed opt-in form",
         "consent_reference": "https://example.test/consent/1",
         "consent_granted_at": "2026-01-01T00:00:00Z",
