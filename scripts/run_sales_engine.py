@@ -97,13 +97,15 @@ def _counts_from_output(output: str) -> dict:
             "crawler_pages": int(discovery.get("crawler_pages", 0) or 0),
             "contacts_extracted": int(discovery.get("contacts_extracted", 0) or 0),
             "payment_ipn_verified": int(dispatch.get("payment_ipn_verified", 0) or 0),
+            "catalyst_activated": bool((discovery.get("catalyst") or {}).get("activated")),
+            "booster_status": str(dispatch.get("booster_status") or "STANDBY"),
             "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")
                         or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }
     return {"discovered": 0, "rejected": 0, "staged": 0,
             "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
             "duplicates_dropped": 0, "source_summary": "Not reported",
-            "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "partial": True}
+            "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "catalyst_activated": False, "booster_status": "STANDBY", "partial": True}
 
 
 
@@ -126,6 +128,8 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
         "Dispatcher": "OK" if sent > 0 else ("ACTIVE" if staged > 0 else "STANDBY"),
         "Closer": "OK" if inbound > 0 or payment_intents > 0 else "STANDBY",
         "Settlement": "OK" if ipn_verified > 0 else "STANDBY",
+        "Booster": "OK" if str(counts.get("booster_status", "")).upper() == "OK" else ("ACTIVE" if sent > 0 else "STANDBY"),
+        "Catalyst": "OK" if bool(counts.get("catalyst_activated")) and staged > 0 else ("ACTIVE" if bool(counts.get("catalyst_activated")) else "STANDBY"),
     }
     stages = {
         "stage_1": "COMPLETED" if discovered > 0 else "ACTIVE",
