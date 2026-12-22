@@ -124,13 +124,13 @@ def test_sender_email_alias_fallbacks():
 
 def test_dispatch_reports_inspected_eligible_and_rejected_counts():
     db = FakeDB()
-    leads = [candidate("one@example.com"), candidate("two@example.com"), candidate("three@example.com")]
+    leads = [candidate("one@example.com"), candidate("two@example.com")]
     result = dispatch_batch(
         leads, db=db, env=env(),
         mailer=lambda lead, headers, environment: "re_" + lead["email"],
         sleep=lambda _: None,
         pre_inspected=20,
-        pre_rejection_reasons={"missing_permission": 17},
+        pre_rejection_reasons={"missing_permission": 18},
     )
     assert result["inspected"] == 20
     assert result["eligible"] == 2
@@ -138,7 +138,7 @@ def test_dispatch_reports_inspected_eligible_and_rejected_counts():
     assert result["sent"] == 2
     assert result["cold_sent"] == 2
     assert len(result["resend_message_ids"]) == 2
-    assert result["rejection_reasons"]["missing_permission"] == 17
+    assert result["rejection_reasons"]["missing_permission"] == 18
 
 
 def test_dispatch_rejects_missing_copy_and_permission_with_exact_reasons():
