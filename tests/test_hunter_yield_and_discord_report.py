@@ -127,7 +127,10 @@ def test_discord_report_renders_clickable_staged_and_rejected_lead_links():
             "website": "https://rejected.example",
             "reason": "CORPORATE_SUBSCRIBER_NOT_VERIFIED",
         }],
+        "websites_crawled": 3,
         "crawler_pages": 5,
+        "crawler_evidence_count": 1,
+        "pending_review_count": 36,
         "contacts_extracted": 2,
         "research_queue_size": 44,
         "candidate_queue": 1,
@@ -141,5 +144,7 @@ def test_discord_report_renders_clickable_staged_and_rejected_lead_links():
     assert "info@abc.example" in fields["🟢 STAGED LEAD #1"]
     assert "[https://rejected.example](https://rejected.example)" in fields["🔴 REJECTED LEADS (first 10)"]
     assert "Total records: 44" in fields["📊 RESEARCH QUEUE"]
-    assert "Websites crawled: 5 pages" in fields["📊 RESEARCH QUEUE"]
+    assert "Websites crawled: 3" in fields["📊 RESEARCH QUEUE"]
+    assert "Crawler pages: 5" in fields["📊 RESEARCH QUEUE"]
+    assert "Pending review: 36" in fields["📊 RESEARCH QUEUE"]
     assert "re_test_message_id" in fields["🚦 Dispatch diagnostics"]
