@@ -16,8 +16,8 @@ const TIERS = [
   { key: "custom", label: "Custom Enterprise Architecture", price: 5000 },
 ] as const;
 
-type Intent = "INTERESTED" | "TECHNICAL_OBJECTION" | "PRICING_NEGOTIATION" | "SCOPE_REQUEST" | "OPT_OUT";
-type Inbound = { provider?: string; provider_event_id?: string; from?: string; subject?: string; text?: string; received_at?: string; lead?: { company?: string; tier_key?: string; source_lead_id?: string; deal_lock?: boolean; sprint?: boolean; discount_percent?: number } };
+type Intent = "INTERESTED" | "TECHNICAL_OBJECTION" | "PRICING_NEGOTIATION" | "SCOPE_REQUEST" | "PAYMENT_INTENT" | "OPT_OUT";
+type Inbound = { provider?: string; provider_event_id?: string; from?: string; subject?: string; text?: string; received_at?: string; lead?: { id?: string; title?: string; company?: string; tier_key?: string; source_lead_id?: string; recommended_quote_usd?: number; deal_lock?: boolean; sprint?: boolean; discount_percent?: number } };
 
 function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -29,6 +29,7 @@ function canonicalEmail(value: unknown): string | null {
 }
 function classify(text: string): Intent {
   if (/\b(stop|unsubscribe|remove me|do not contact|don't contact|opt.?out)\b/i.test(text)) return "OPT_OUT";
+  if (/\b(payment|invoice|pay|billing|bank details|transfer|deposit|usdt|crypto)\b/i.test(text)) return "PAYMENT_INTENT";
   if (/\b(scope|deliverable|requirements|specification|what is included)\b/i.test(text)) return "SCOPE_REQUEST";
   if (/\b(price|pricing|budget|discount|cheaper|cost|quote|afford|sprint)\b/i.test(text)) return "PRICING_NEGOTIATION";
   if (/\b(api|integration|security|technical|architecture|stack|latency|deployment|feature|how would)\b/i.test(text)) return "TECHNICAL_OBJECTION";
@@ -61,13 +62,25 @@ async function supabase(table: string, method: string, body: unknown, query = ""
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), cache: "no-store", signal: AbortSignal.timeout(10000),
   });
 }
+
+async function findLeadByEmail(email: string): Promise<Record<string, unknown> | null> {
+  const response = await supabase(
+    "platform_leads", "GET", undefined,
+    "?canonical_email=eq." + encodeURIComponent(email) + "&select=id,title,tier_key,recommended_quote_usd&order=created_at.desc&limit=1",
+  );
+  if (!response.ok) throw new Error("lead lookup failed");
+  const rows = await response.json() as Array<Record<string, unknown>>;
+  return rows[0] ?? null;
+}
 async function notifyDiscord(company: string, intent: Intent, tier: string, amount: number, approvalUrl: string | null) {
-  const webhook = process.env.DISCORD_DEAL_WEBHOOK_URL;
+  const paymentIntent = intent === "PAYMENT_INTENT";
+  const webhook = paymentIntent ? process.env.DISCORD_BOSS_WEBHOOK_URL : process.env.DISCORD_DEAL_WEBHOOK_URL;
   if (!webhook) return "NOT_CONFIGURED";
   const response = await fetch(webhook, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username: "Ummehiba Deal Room", embeds: [{
-      title: "New client conversation — " + intent, color: 3447003,
+      title: paymentIntent ? "🚨 [BOSS RED ALERT] Client discussing payment" : "New client conversation — " + intent,
+      color: paymentIntent ? 15158332 : 3447003,
       fields: [{ name: "Company", value: company.slice(0, 256), inline: true }, { name: "Scope", value: tier, inline: true },
         { name: "Quote", value: "$" + amount.toFixed(2), inline: true },
         ...(approvalUrl ? [{ name: "48h approval", value: approvalUrl.slice(0, 1000) }] : [])],
@@ -102,27 +115,36 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     } catch { return json(503, { ok: false, error: "Opt-out could not be persisted; no further processing occurred." }); }
   }
 
-  const tierKey = input.lead?.tier_key ?? "professional";
+  let storedLead: Record<string, unknown> | null = null;
+  try { storedLead = input.lead ? null : await findLeadByEmail(email); }
+  catch { return json(503, { ok: false, error: "Could not load the matching client lead." }); }
+  const leadContext = (input.lead ?? storedLead ?? {}) as Record<string, unknown>;
+  const tierKey = String(leadContext.tier_key ?? "professional");
   const tier = TIERS.find((item) => item.key === tierKey);
   if (!tier) return json(422, { ok: false, error: "Unknown pricing tier." });
-  const discount = Number(input.lead?.discount_percent ?? 0);
+  const discount = Number(leadContext.discount_percent ?? 0);
   if (!Number.isFinite(discount) || discount < 0 || discount > MAX_DISCOUNT) return json(422, { ok: false, error: "Discount exceeds the 10% autonomous cap." });
-  const sprint = Boolean(input.lead?.sprint) || /\b(sprint|accelerated|rush|fast-track)\b/i.test(message);
-  const baseAmount = Math.max(MIN_USD, tier.price);
+  const sprint = Boolean(leadContext.sprint) || /\b(sprint|accelerated|rush|fast-track)\b/i.test(message);
+  const recommendedQuote = Number(leadContext.recommended_quote_usd);
+  const baseAmount = Number.isFinite(recommendedQuote) && recommendedQuote >= MIN_USD
+    ? Math.round(recommendedQuote * 100) / 100 : Math.max(MIN_USD, tier.price);
   const sprintAmount = sprint ? Math.round(baseAmount * SPRINT_MULTIPLIER * 100) / 100 : baseAmount;
   const amount = Math.round(sprintAmount * (1 - discount / 100) * 100) / 100;
   if (amount < MIN_USD) return json(422, { ok: false, error: "Quote cannot be below the $1,000 minimum." });
 
-  const company = String(input.lead?.company ?? email).slice(0, 200);
+  const company = String(leadContext.company ?? leadContext.title ?? email).slice(0, 200);
+  const sourceLeadId = String(leadContext.source_lead_id ?? leadContext.id ?? "") || null;
   const dealId = randomUUID();
-  const dealLock = Boolean(input.lead?.deal_lock);
+  const dealLock = intent === "PAYMENT_INTENT" || Boolean(leadContext.deal_lock);
   const approvalSecret = process.env.DEAL_APPROVAL_HMAC_SECRET;
+  if (intent === "PAYMENT_INTENT" && (!approvalSecret || Buffer.byteLength(approvalSecret) < 32)) return json(503, { ok: false, error: "Payment approval signing is not configured." });
+  if (intent === "PAYMENT_INTENT" && !process.env.DISCORD_BOSS_WEBHOOK_URL) return json(503, { ok: false, error: "Boss payment alert webhook is not configured." });
   const publicUrl = process.env.PUBLIC_SITE_URL ?? (process.env.VERCEL_URL ? "https://" + process.env.VERCEL_URL : request.nextUrl.origin);
   const exp = Math.floor(Date.now() / 1000) + 48 * 3600;
   const approvalToken = dealLock && approvalSecret && Buffer.byteLength(approvalSecret) >= 32
     ? makeApprovalToken({ deal_id: dealId, company, tier: tier.label, amount, exp }, approvalSecret) : null;
   const approvalUrl = approvalToken ? publicUrl.replace(/\/$/, "") + "/api/approve-deal?token=" + approvalToken : null;
-  const status = dealLock ? "DEAL_LOCKED" : "PROPOSAL_SENT";
+  const status = intent === "PAYMENT_INTENT" ? "PAYMENT_DISCUSSED" : dealLock ? "DEAL_LOCKED" : "PROPOSAL_SENT";
 
   try {
     const event = await supabase("closer_reply_events", "POST", {
@@ -131,13 +153,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!event.ok) throw new Error("reply event persistence failed");
 
     const deal = await supabase("closer_deals", "POST", {
-      id: dealId, source_lead_id: input.lead?.source_lead_id ?? null, company, client_email: email,
+      id: dealId, source_lead_id: sourceLeadId, company, client_email: email,
       tier_key: tier.key, tier_label: tier.label, base_amount_usd: baseAmount, final_amount_usd: amount,
       sprint, discount_percent: discount, status, approval_token_hash: approvalToken ? createHash("sha256").update(approvalToken).digest("hex") : null,
       approval_expires_at: approvalToken ? new Date(exp * 1000).toISOString() : null,
     });
     if (!deal.ok) throw new Error("deal persistence failed");
 
+    const discord = await notifyDiscord(company, intent, tier.label, amount, approvalUrl);
     const responseSubject = "Your Ummehiba project scope proposal";
     const responseText = [
       "Hello " + company + ",",
@@ -163,7 +186,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
     if (!queued.ok) throw new Error("response email queue persistence failed");
 
-    const discord = await notifyDiscord(company, intent, tier.label, amount, approvalUrl);
     return json(202, { ok: true, intent, status, deal_id: dealId, pricing: { tier: tier.label, base_amount_usd: baseAmount, sprint_amount_usd: sprintAmount, final_amount_usd: amount, sprint, discount_percent: discount }, approval_url: approvalUrl, response_queue: "QUEUED", discord });
   } catch (error) {
     return json(503, { ok: false, error: error instanceof Error ? error.message : "Closer processing failed." });
