@@ -489,7 +489,6 @@ class HunterDiscoveryEngine:
                 "business_type": result.get("business_type") or result.get("entity_type"),
                 "corporate_subscriber_verified": result.get("corporate_registry_verified") is True,
                 "corporate_registry_verified": result.get("corporate_registry_verified") is True,
-                "corporate_registry_url": result.get("corporate_registry_url"),
                 "corporate_registry_id": result.get("corporate_registry_id") or website_evidence.get("company_number"),
                 "corporate_registry_name": result.get("corporate_registry_name") or title,
                 "corporate_registry_url": result.get("corporate_registry_url") or (
