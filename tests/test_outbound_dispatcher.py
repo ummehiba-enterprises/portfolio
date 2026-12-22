@@ -22,7 +22,7 @@ class FakeDB:
 def candidate(email="buyer@example.com"):
     return {"lead_id":"lead-1","campaign_key":"lead-1","email":email,"tier_label":"Custom Web Platform MVP",
       "subject":"Website platform proposal","text":"A relevant business proposal.","html":"<p>A relevant business proposal.</p>",
-      "mx_verified":True,"outbound_approved":True,
+      "mx_verified":True,"outbound_approved":True,"is_permission_verified":True,"consent_type":"authorized_seed_test","consent_source":"unit-test-fixture","consent_reference":"fixture://authorized-test/001","consent_granted_at":"2026-01-01T00:00:00+00:00",
       "compliance":{"client_country":"US","business_relevance_score":0.9,"subject_is_truthful":True}}
 
 def env(**overrides):
