@@ -7,6 +7,7 @@ claimed until Resend returns a message ID.
 from __future__ import annotations
 
 from email.message import EmailMessage
+from email.policy import SMTP
 from typing import Callable, Any
 
 from core.outbound_dispatcher import _resolve_sender, _send_resend, DispatchError
@@ -43,7 +44,7 @@ class DeliverabilityBooster:
         message.set_content(candidate["text"])
         message.add_alternative(candidate["html"], subtype="html")
         # Serialize to validate RFC 5322 header/body construction before transport.
-        serialized = message.as_bytes()
+        serialized = message.as_bytes(policy=SMTP)
         if b"\r\n\r\n" not in serialized or not message.get("MIME-Version"):
             raise DispatchError("RFC 5322 MIME packaging validation failed")
         return message
