@@ -144,6 +144,41 @@ def evaluate_compliance(
         if lead.get("right_to_be_forgotten"):
             return False, jurisdiction, headers, "SUPPRESS_COMPLIANCE_BLOCKED: right to be forgotten"
         legal_basis = str(lead.get("legal_basis") or "").strip().lower()
+        if jurisdiction == "EU":
+            country_code = detect_country_code(lead)
+            evidence_url = str(lead.get("eu_exception_evidence_url") or lead.get("eu_marketing_exception_evidence_url") or lead.get("eu_soft_opt_in_evidence_url") or "").strip()
+            if country_code == "DE" and legal_basis == "de_uwg7_case_specific_presumed_consent":
+                if (lead.get("eu_de_uwg7_presumed_consent_verified") is not True
+                        or lead.get("corporate_subscriber_verified") is not True
+                        or lead.get("business_role_relevance_confirmed") is not True
+                        or not evidence_url.startswith(("https://", "http://"))):
+                    return False, jurisdiction, headers, "Germany UWG §7 case-specific evidence is incomplete"
+                try:
+                    if float(lead.get("business_relevance_score", 0)) < 0.5:
+                        return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+                except (TypeError, ValueError):
+                    return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+                if not lead.get("unsubscribe_functional", False):
+                    return False, jurisdiction, headers, "Functional unsubscribe mechanism is required"
+                return True, jurisdiction, headers, ""
+            if country_code in {"NL", "SE", "DK", "FI", "IE"} and legal_basis == "eu_existing_customer_soft_opt_in":
+                if (lead.get("eu_soft_opt_in_verified") is not True
+                        or lead.get("eu_existing_customer") is not True
+                        or lead.get("eu_similar_products_or_services") is not True
+                        or not evidence_url.startswith(("https://", "http://"))):
+                    return False, jurisdiction, headers, "Existing-customer soft-opt-in evidence is incomplete"
+                try:
+                    if float(lead.get("business_relevance_score", 0)) < 0.5:
+                        return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+                except (TypeError, ValueError):
+                    return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
+                if not lead.get("unsubscribe_functional", False):
+                    return False, jurisdiction, headers, "Functional unsubscribe mechanism is required"
+                return True, jurisdiction, headers, ""
+            if country_code in {"FR", "IT", "ES", "PL"} and legal_basis != "consent":
+                return False, jurisdiction, headers, "Explicit consent is required for this EU country"
+            if country_code not in {"DE", "NL", "SE", "DK", "FI", "IE", "FR", "IT", "ES", "PL"} and legal_basis != "consent":
+                return False, jurisdiction, headers, "EU country-specific review is required"
         if legal_basis != "consent":
             lia = str(lead.get("lia_basis") or lead.get("lia_documentation") or "").strip()
             if not lia:
