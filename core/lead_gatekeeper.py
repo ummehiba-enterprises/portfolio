@@ -16,7 +16,7 @@ from typing import Any
 from urllib.request import Request, urlopen
 
 import dns.resolver
-from core.compliance_matrix import detect_jurisdiction
+from core.compliance_matrix import detect_country_code, detect_jurisdiction
 
 VALID_CONSENT_TYPES = frozenset({
     "explicit_opt_in", "written_permission",
@@ -303,7 +303,45 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         }
 
     if jurisdiction == "EU":
-        raise PermissionGateError("EU_EPRIVACY_REVIEW_REQUIRED")
+        country_code = detect_country_code(jurisdiction_input)
+        if country_code in {"FR", "IT", "ES", "PL"}:
+            raise PermissionGateError("EU_CONSENT_REQUIRED:" + country_code)
+        if country_code == "DE":
+            # UWG §7 presumed consent is fact-specific, not a blanket B2B
+            # legitimate-interest exemption. Require a recorded, case-specific
+            # assessment and evidence before this route can pass.
+            evidence_url = str(candidate.get("eu_marketing_exception_evidence_url") or "").strip()
+            if (candidate.get("eu_de_uwg7_presumed_consent_verified") is not True
+                    or candidate.get("corporate_subscriber_verified") is not True
+                    or candidate.get("business_role_relevance_confirmed") is not True
+                    or not evidence_url.startswith(("https://", "http://"))):
+                raise PermissionGateError("DE_UWG7_CASE_SPECIFIC_PRESUMED_CONSENT_NOT_DOCUMENTED")
+            return {
+                "legal_basis": "de_uwg7_case_specific_presumed_consent",
+                "consent_type": "not_required", "jurisdiction": "EU",
+                "country_code": "DE", "email_type": email_type,
+                "source_url": source_url, "eu_exception_evidence_url": evidence_url,
+                "opt_out_included": "true", "lia_recorded": "false",
+                "transparency_notice_required": "true",
+            }
+        if country_code in {"NL", "SE", "DK", "FI", "IE"}:
+            # These are not general cold-email exemptions. Permit only a
+            # documented existing-customer soft-opt-in meeting local conditions.
+            evidence_url = str(candidate.get("eu_soft_opt_in_evidence_url") or "").strip()
+            if (candidate.get("eu_soft_opt_in_verified") is not True
+                    or candidate.get("eu_existing_customer") is not True
+                    or candidate.get("eu_similar_products_or_services") is not True
+                    or not evidence_url.startswith(("https://", "http://"))):
+                raise PermissionGateError("EU_SOFT_OPT_IN_CONDITIONS_NOT_DOCUMENTED:" + country_code)
+            return {
+                "legal_basis": "eu_existing_customer_soft_opt_in",
+                "consent_type": "soft_opt_in", "jurisdiction": "EU",
+                "country_code": country_code, "email_type": email_type,
+                "source_url": source_url, "eu_exception_evidence_url": evidence_url,
+                "opt_out_included": "true", "lia_recorded": "false",
+                "transparency_notice_required": "true",
+            }
+        raise PermissionGateError("EU_COUNTRY_OR_RULE_REVIEW_REQUIRED:" + (country_code or "UNKNOWN"))
     if jurisdiction == "GLOBAL":
         raise PermissionGateError("UNKNOWN_JURISDICTION_REVIEW_REQUIRED")
     # Pakistan, India and other non-covered countries remain fail-closed until
