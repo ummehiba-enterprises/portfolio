@@ -258,35 +258,16 @@ class HunterDiscoveryEngine:
             return []
 
     def _overpass(self, query: str) -> list[dict]:
-        """Rotate one commercial hub every two hours; retain only public contact emails."""
+        """Rotate a global commercial hub and read published email tags from JSON."""
         if self.deadline is not None and time.monotonic() >= self.deadline:
             return []
-        request_timeout = 3.5 if self.deadline is None else min(3.5, max(0.05, self.deadline - time.monotonic()))
-        region,lat,lon,country=GLOBAL_COMMERCIAL_HUBS[int(self.clock()//7200)%len(GLOBAL_COMMERCIAL_HUBS)]
-        radius=25000
-        ql=(f'[out:json][timeout:25];('
-            f'node(around:{radius},{lat},{lon})[amenity~"^(dentist|clinic|doctors|restaurant)$"];'
-            f'way(around:{radius},{lat},{lon})[amenity~"^(dentist|clinic|doctors|restaurant)$"];'
-            f'node(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics)$"];'
-            f'way(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics)$"];'
-            f'node(around:{radius},{lat},{lon})[shop=retail];'
-            f'way(around:{radius},{lat},{lon})[shop=retail];);out center tags 120;')
-        try:
-            req=Request("https://overpass-api.de/api/interpreter",data=ql.encode(),
-                headers={"Content-Type":"application/x-www-form-urlencoded","User-Agent":"UmmehibaB2BResearch/1.0"},method="POST")
-            with urlopen(req,timeout=request_timeout) as response: data=json.loads(response.read(3000000))
-            out=[]
-            for item in data.get("elements",[]):
-                tags=item.get("tags",{})
-                email=tags.get("contact:email") or tags.get("email")
-                website=tags.get("contact:website") or tags.get("website") or ""
-                if email:
-                    out.append({"url":website,"email":email,"title":tags.get("name") or tags.get("brand") or "Local commercial business",
-                        "snippet":f"Public OSM listing in {region}","source":"overpass","public_listing":True,
-                        "country":country,"region":region,"commercial_without_website":not bool(website)})
-            return out
-        except Exception:
-            return []
+        region, lat, lon, country = OverpassDirectEmailExtractor.HUBS[
+            int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
+        ]
+        remaining = 8.0 if self.deadline is None else min(8.0, max(0.05, self.deadline-time.monotonic()))
+        return OverpassDirectEmailExtractor().fetch(
+            region=region, lat=lat, lon=lon, country=country, timeout=remaining
+        )
 
 
     def _catalog_results(self) -> list[dict]:
@@ -357,7 +338,7 @@ class HunterDiscoveryEngine:
         url=result.get("url") or ""
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
-        if result.get("source")=="overpass" and result.get("email"):
+        if result.get("source") in {"overpass", "overpass_direct"} and result.get("email"):
             emails = [result["email"]]
         else:
             emails = DomainContactCrawler(self._fetch, deadline=self.deadline).crawl(url) if url else []
@@ -379,7 +360,7 @@ class HunterDiscoveryEngine:
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
                 "lia_basis":"Publicly published commercial contact email on an OpenStreetMap business listing." if no_website else "Publicly published business contact; documented relevance to the prospect's commercial website and service offering.",
-                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,"source":result.get("source")})
+                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,"source":result.get("source"),"source_reference":result.get("source_reference")})
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
