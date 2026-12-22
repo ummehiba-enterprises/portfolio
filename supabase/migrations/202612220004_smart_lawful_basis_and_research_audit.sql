@@ -39,7 +39,7 @@ create index if not exists prospect_rejection_audit_reason_created_idx
 -- Backfill hostnames on existing research rows before removing known tracking noise.
 update public.prospect_research_queue
 set domain = lower(regexp_replace(
-  split_part(split_part(regexp_replace(coalesce(website_url, source_reference), '^https?://', ''), '/', 1), ':', 1),
+  split_part(split_part(regexp_replace(coalesce(nullif(website_url, ''), source_reference), '^https?://', ''), '/', 1), ':', 1),
   '^www[.]', ''
 ))
 where domain is null and coalesce(website_url, source_reference) is not null;
