@@ -91,7 +91,7 @@ def record_gate_decision(db: Any, candidate: dict[str, Any], *,
     digest = hashlib.sha256(reference.lower().encode("utf-8")).hexdigest()
     candidate_email = str(candidate.get("email") or "")
     if not email_type:
-        email_type = classify_email_type(candidate_email)
+        email_type = classify_email_type(candidate_email, candidate.get("business_type") or candidate.get("entity_type"))
     if not jurisdiction:
         jurisdiction = detect_jurisdiction(candidate)
     row = {
