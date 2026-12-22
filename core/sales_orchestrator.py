@@ -70,7 +70,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       corporate_subscriber_verified=candidate.get("corporate_subscriber_verified") is True,
       public_business_context=candidate.get("public_business_context") is True,
       public_founder_context=candidate.get("public_founder_context") is True)
-    hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,"is_permission_verified":candidate.get("is_permission_verified") is True,"subject":pitch["subject"],
+    hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,**({"is_permission_verified": True} if candidate.get("is_permission_verified") is True else {}),"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":bool(candidate.get("public_business_context")),"public_founder_context":bool(candidate.get("public_founder_context")),
       "subject_is_truthful":True,"compliance":pitch["compliance"],"recipient_hash":digest,"source":candidate.get("source"),"source_reference":candidate.get("source_reference"),"website":candidate.get("website"),
