@@ -6,6 +6,13 @@ import pytest
 
 from core.sales_orchestrator import LeadStagingError, stage_candidate_lead
 from core.outbound_dispatcher import dispatch_batch, email_hash
+from core import lead_gatekeeper
+from core.lead_gatekeeper import sandbox_consent_metadata
+
+
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr(lead_gatekeeper, "check_dns_mx", lambda domain: True)
 
 
 class FakeResolver:
@@ -52,7 +59,8 @@ def test_stages_mx_verified_priced_compliant_candidate():
     db = FakeDB()
     result = stage_candidate_lead(
         {"email": "Pilot@Example.test", "company": "Global Tech Pilot", "country": "US",
-         "tier_key": "professional", "business_relevance_score": 0.9},
+         "tier_key": "professional", "business_relevance_score": 0.9,
+         **sandbox_consent_metadata("pytest://lead-staging/approved")},
         db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40}, resolver=FakeResolver(),
     )
     row = result["lead"]
@@ -73,7 +81,8 @@ def test_suppression_blocks_staging_before_insert():
     with pytest.raises(LeadStagingError, match="SUPPRESSED_RECIPIENT"):
         stage_candidate_lead(
             {"email": "pilot@example.test", "company": "Global Tech Pilot", "country": "US",
-             "business_relevance_score": 0.9},
+             "business_relevance_score": 0.9,
+             **sandbox_consent_metadata("pytest://lead-staging/suppressed")},
             db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40}, resolver=FakeResolver(),
         )
     assert not db.leads
