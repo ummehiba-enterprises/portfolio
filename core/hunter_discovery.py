@@ -602,7 +602,6 @@ class HunterDiscoveryEngine:
                 "transparency_notice_included": result.get("transparency_notice_included") is True,
                 "source":result.get("source"),
                 "source_reference": (website_evidence.get("contact_page_urls") or website_evidence.get("proof_urls") or [result.get("source_reference") or url])[0]})
-        self.contacts_extracted += len(found)
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
@@ -631,7 +630,9 @@ class HunterDiscoveryEngine:
             for result in results:
                 source = str(result.get("source") or "unknown")
                 source_counts[source] = source_counts.get(source, 0) + 1
-                for candidate in self._extract(result):
+                extracted_candidates = self._extract(result)
+                self.contacts_extracted += len(extracted_candidates)
+                for candidate in extracted_candidates:
                     email = canonical_email(candidate["email"])
                     digest = email_hash(email)
                     if digest in seen:
