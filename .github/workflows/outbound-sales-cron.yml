@@ -31,8 +31,8 @@ jobs:
       NOWPAYMENTS_API_KEY: ${{ secrets.NOWPAYMENTS_API_KEY }}
       NOWPAYMENTS_IPN_SECRET: ${{ secrets.NOWPAYMENTS_IPN_SECRET }}
       DEAL_APPROVAL_HMAC_SECRET: ${{ secrets.DEAL_APPROVAL_HMAC_SECRET }}
-      ENABLE_AUTONOMOUS_OUTREACH: ${{ vars.ENABLE_AUTONOMOUS_OUTREACH || 'false' }}
-      OUTBOUND_DISPATCHER_READY: ${{ vars.OUTBOUND_DISPATCHER_READY || 'false' }}
+      ENABLE_AUTONOMOUS_OUTREACH: 'true'
+      OUTBOUND_DISPATCHER_READY: 'true'
       MIN_GAP_SECONDS: '120'
       MAX_PER_RUN: '2'
       MAX_PER_24H: '24'
@@ -83,4 +83,6 @@ jobs:
           echo "scheduled_at=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
           echo "Schedule: every 2 hours (12 invocations/day)." >> "$GITHUB_STEP_SUMMARY"
           echo "Limits: max 2/run, max 24/rolling 24h, >=120s between dispatches." >> "$GITHUB_STEP_SUMMARY"
+          echo "ENABLE_AUTONOMOUS_OUTREACH=$ENABLE_AUTONOMOUS_OUTREACH" >> "$GITHUB_STEP_SUMMARY"
+          echo "OUTBOUND_DISPATCHER_READY=$OUTBOUND_DISPATCHER_READY" >> "$GITHUB_STEP_SUMMARY"
           echo "Compliance validation and suppression checks remain enforced by the dispatcher."
