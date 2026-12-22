@@ -18,6 +18,7 @@ from urllib.error import URLError, HTTPError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.outbound_dispatcher import canonical_email, email_hash
 from core.lead_gatekeeper import sandbox_consent_metadata
+from core.prospect_research_queue import persist_research_prospects
 
 QUERIES = (
     "high ticket custom web platform",
@@ -466,6 +467,9 @@ class HunterDiscoveryEngine:
             return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
 
         def process(results):
+            # Queue every grounded business prospect (including no-email/no-website)
+            # separately from the strictly gated outbound-ready queue.
+            research_saved = persist_research_prospects(self.db, results)
             for result in results:
                 source = str(result.get("source") or "unknown")
                 source_counts[source] = source_counts.get(source, 0) + 1
