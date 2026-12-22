@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib,hmac,json,re,time,uuid,os
 from typing import Any,Mapping
 from core.pricing_engine import TIERS,quote
+from core.email_normalizer import normalize_email
 from core.discord_notifier import ROOM_APPROVAL,dispatch
 from urllib.request import Request,urlopen
 
@@ -116,7 +117,20 @@ def handle_reply(message:str,*,provider_event_id:str,email:str,db:Any,suppressio
     intent=classify_intent(message)
     digest=hashlib.sha256(message.encode()).hexdigest()
     if intent=="OPT_OUT":
-        suppression.suppress_recipient(email)
+        normalized_email = normalize_email(email)
+        suppression.suppress_recipient(normalized_email)
+        suppression_record = {
+            "canonical_email": normalized_email,
+            "email_hash": hashlib.sha256(normalized_email.encode("utf-8")).hexdigest(),
+            "reason": "STOP_REPLY",
+            "source": "INBOUND_REPLY_STOP",
+        }
+        if hasattr(db, "table"):
+            db.table("suppression_list").upsert(suppression_record, on_conflict="canonical_email").execute()
+        else:
+            db.request("suppression_list", method="POST", query="on_conflict=canonical_email",
+                       body=suppression_record,
+                       prefer="resolution=ignore-duplicates,return=representation")
         outcome="SUPPRESSED"
     elif intent=="PAYMENT_INTENT": outcome="PAYMENT_DISCUSSED"
     else: outcome="ROUTED_TO_CLOSER"
