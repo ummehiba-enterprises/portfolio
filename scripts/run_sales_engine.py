@@ -107,6 +107,7 @@ def _counts_from_output(output: str) -> dict:
             "rejected_leads": list(discovery.get("rejected_leads") or []),
             "queue_diagnostics": dict(data.get("queue_diagnostics") or {}),
             "candidate_queue": int(data.get("candidate_queue", 0) or 0),
+            "research_queue_size": int(data.get("research_queue_size", 0) or 0),
             "dispatch_errors": list(dispatch.get("errors") or []),
             "dispatch_reason": str(dispatch.get("reason") or ""),
             "resend_message_ids": list(dispatch.get("resend_message_ids") or []),
@@ -118,7 +119,7 @@ def _counts_from_output(output: str) -> dict:
             "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
             "duplicates_dropped": 0, "source_summary": "Not reported",
             "passed_legitimate_interest": 0, "passed_consent": 0, "rejection_breakdown": {},
-            "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "catalyst_activated": False, "booster_status": "STANDBY", "staged_leads": [], "rejected_leads": [], "queue_diagnostics": {}, "candidate_queue": 0, "dispatch_errors": [], "dispatch_reason": "", "resend_message_ids": [], "partial": True}
+            "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "catalyst_activated": False, "booster_status": "STANDBY", "staged_leads": [], "rejected_leads": [], "queue_diagnostics": {}, "candidate_queue": 0, "research_queue_size": 0, "dispatch_errors": [], "dispatch_reason": "", "resend_message_ids": [], "partial": True}
 
 
 
