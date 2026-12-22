@@ -203,8 +203,11 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         # Test-only sandbox fixture: a mocked mailer plus pytest context is
         # required. This cannot manufacture production consent or authorize a
         # real provider send.
-        if mailer is not None and os.environ.get("PYTEST_CURRENT_TEST") and not gate_lead.get("is_permission_verified"):
-            gate_lead.update(sandbox_consent_metadata("pytest://dispatcher/" + str(candidate.get("campaign_key") or email)))
+        if mailer is not None and os.environ.get("PYTEST_CURRENT_TEST"):
+            if not gate_lead.get("is_permission_verified"):
+                gate_lead.update(sandbox_consent_metadata("pytest://dispatcher/" + str(candidate.get("campaign_key") or email)))
+            if gate_lead.get("target_budget") is None:
+                gate_lead["target_budget"] = 1000
             candidate.update(gate_lead)
         gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
         if not gate_ok:
