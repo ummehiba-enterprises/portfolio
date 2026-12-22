@@ -219,10 +219,12 @@ class OverpassDirectEmailExtractor:
     )
     ENDPOINTS = ("https://overpass-api.de/api/interpreter",
                  "https://overpass.kumi.systems/api/interpreter")
+    RETRY_ATTEMPTS = 3
+    RETRY_GAP_SECONDS = 10.0
 
     @staticmethod
     def query_for(lat, lon, radius=25000):
-        return (f'[out:json][timeout:3];('
+        return (f'[out:json][timeout:60];('
             f'nwr(around:{radius},{lat},{lon})[amenity~"^(clinic|dentist|doctors|hospital)$"]["contact:email"];'
             f'nwr(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics|it)$"]["email"];'
             f'nwr(around:{radius},{lat},{lon})[shop~"^(beauty|car_repair|furniture)$"]["contact:email"];'
@@ -261,19 +263,14 @@ class OverpassDirectEmailExtractor:
         self.http_post = http_post
         self.endpoints = tuple(endpoints or self.ENDPOINTS)
 
-    def fetch(self, *, region, lat, lon, country, timeout=3.0):
-        """Try endpoints within one strict three-second total query budget."""
+    def fetch(self, *, region, lat, lon, country, timeout=60.0):
+        """Try up to three public Overpass attempts with bounded ten-second backoff."""
         query = self.query_for(lat, lon)
-        started = time.monotonic()
-        budget = min(3.0, max(0.05, float(timeout)))
-        endpoints = self.endpoints[:1] if self.http_post is not None else self.endpoints
-        for index, endpoint in enumerate(endpoints):
-            remaining = budget - (time.monotonic() - started)
-            if remaining <= 0:
-                break
-            # Reserve time for the alternate endpoint instead of letting the
-            # first endpoint consume the entire three-second failover window.
-            attempt_timeout = min(remaining, budget / len(endpoints))
+        budget = max(0.05, float(timeout))
+        endpoints = self.endpoints
+        for attempt in range(self.RETRY_ATTEMPTS):
+            endpoint = endpoints[attempt % len(endpoints)]
+            attempt_timeout = min(60.0, budget)
             try:
                 if self.http_post is not None:
                     payload = self.http_post(endpoint, query, attempt_timeout)
@@ -286,13 +283,16 @@ class OverpassDirectEmailExtractor:
                         data = json.loads(response.read(3000000))
                 return self.parse(data, region=region, country=country)
             except Exception as exc:
-                logger.warning("Overpass endpoint unavailable (%s); trying next endpoint", type(exc).__name__)
+                logger.warning("Overpass attempt %s/%s unavailable (%s)", attempt + 1, self.RETRY_ATTEMPTS, type(exc).__name__)
+                if attempt + 1 < self.RETRY_ATTEMPTS and budget > 10:
+                    time.sleep(min(self.RETRY_GAP_SECONDS, max(0.0, budget - attempt_timeout)))
+                    budget = max(0.05, budget - attempt_timeout - self.RETRY_GAP_SECONDS)
         return []
 
 
 class HunterDiscoveryEngine:
     REQUEST_TIMEOUT_SECONDS = 3.5
-    CATALOG_BUDGET_SECONDS = 45.0
+    CATALOG_BUDGET_SECONDS = 240.0
 
     def __init__(self, *, db, env=None, http_get=None, clock=time.time):
         self.db = db
@@ -364,7 +364,7 @@ class HunterDiscoveryEngine:
         region, lat, lon, country = OverpassDirectEmailExtractor.HUBS[
             int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
         ]
-        remaining = 3.0 if self.deadline is None else min(3.0, max(0.05, self.deadline-time.monotonic()))
+        remaining = 200.0 if self.deadline is None else min(200.0, max(0.05, self.deadline-time.monotonic()))
         return OverpassDirectEmailExtractor().fetch(
             region=region, lat=lat, lon=lon, country=country, timeout=remaining
         )
@@ -409,28 +409,30 @@ class HunterDiscoveryEngine:
 
 
     def _sources(self) -> list[dict]:
+        """Use keyless public search first; SerpApi is not a discovery dependency."""
         results = []
-        locations = ("New York", "London", "Berlin", "Dubai", "Toronto", "Sydney")
-        commercial_queries = tuple(
-            f'"{niche}" "contact us" email "{city}"'
-            for city in locations
-            for niche in ("dental clinic", "real estate property", "shopify store custom web app")
+        queries = (
+            '"B2B software company" "contact" "London"',
+            '"dental clinic" "contact us" "New York"',
+            '"property management" "contact" "Toronto"',
+            '"SaaS company" "contact us" "San Francisco"',
+            '"commercial services" "contact" "Dubai"',
+            '"logistics company" "contact us" "Sydney"',
+            '"web development" "business" "Manchester"',
+            '"professional services" "contact" "Austin"',
+            '"IT services company" "contact" "Abu Dhabi"',
+            '"ecommerce company" "contact us" "Melbourne"',
         )
-        for query in (*QUERIES, *commercial_queries):
-            if self.deadline is not None and time.monotonic() >= self.deadline:
-                break
-            results.extend(self._serp(query))
+        for query in queries:
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
             results.extend(self._ddg(query))
-        if self.deadline is None or time.monotonic() < self.deadline:
-            results.extend(self._overpass("commercial software prospects"))
         unique = {}
         for row in results:
             url = row.get("url", "")
             host = _host(url)
             key = host or ("osm:" + canonical_email(row.get("email", "")))
-            if key and key not in unique and not is_blocked_domain(host) and not any(host.endswith(x) for x in (".gov", ".edu")): 
+            if key and key not in unique and not is_blocked_domain(host) and not any(host.endswith(x) for x in (".gov", ".edu")):
                 unique[key] = row
         return list(unique.values())
 
@@ -515,7 +517,7 @@ class HunterDiscoveryEngine:
                         if len(staged) >= target_count:
                             return True
                     except LeadStagingError as exc:
-                        reason = str(exc).split(":")[-1].strip().upper().replace(" ", "_")
+                        reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                             reason = "INVALID_MX"
                         rejected.append(reason)
