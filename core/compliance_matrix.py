@@ -117,9 +117,13 @@ def evaluate_compliance(
     if jurisdiction in {"UK", "EU"}:
         if lead.get("right_to_be_forgotten"):
             return False, jurisdiction, headers, "SUPPRESS_COMPLIANCE_BLOCKED: right to be forgotten"
-        lia = str(lead.get("lia_basis") or lead.get("lia_documentation") or "").strip()
-        if not lia:
-            return False, jurisdiction, headers, "Documented B2B Legitimate Interest Assessment (LIA) is required"
+        legal_basis = str(lead.get("legal_basis") or "").strip().lower()
+        if legal_basis != "consent":
+            lia = str(lead.get("lia_basis") or lead.get("lia_documentation") or "").strip()
+            if not lia:
+                return False, jurisdiction, headers, "Documented B2B Legitimate Interest Assessment (LIA) is required"
+            if lead.get("corporate_subscriber_verified") is not True:
+                return False, jurisdiction, headers, "Verified corporate subscriber evidence is required for LIA outreach"
         email = str(lead.get("email") or "").strip().lower()
         founder_context = bool(lead.get("public_founder_context") or lead.get("public_business_context"))
         if email and _private_mailbox(email) and not founder_context:
