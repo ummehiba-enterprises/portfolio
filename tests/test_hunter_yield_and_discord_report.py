@@ -48,7 +48,7 @@ def test_discord_report_has_thirteen_stage_structure_and_eight_agent_health():
     embed = report["embeds"][0]
     assert embed["title"] == "📊 [PRODUCTION SALES CYCLE REPORT]"
     fields = embed["fields"]
-    assert len(fields) == 14
+    assert len(fields) == 15
     names = {field["name"] for field in fields}
     for name in ("🏹 Hunter Discovery", "⚖️ Lawful Basis", "Rejection breakdown", "🛡️ Scraper Gate", "📊 Strategist & Pricing",
                  "✍️ Copywriter & Dispatch", "🤝 Closer & Negotiation", "💰 Settled Revenue"):
