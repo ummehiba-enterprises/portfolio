@@ -111,7 +111,7 @@ def test_validation_returns_exact_suppression_and_permission_codes():
     row = corporate_lia()
     digest = hashlib.sha256(b"info@example.co.uk").hexdigest()
     assert validate_lead_compliance(row, {digest}) == (False, "SUPPRESSED")
-    unverified = corporate_lia(source_reference="")
+    unverified = corporate_lia(source_reference="", corporate_registry_verified=False)
     assert validate_lead_compliance(unverified, set()) == (False, "PERMISSION_NOT_VERIFIED")
 
 
