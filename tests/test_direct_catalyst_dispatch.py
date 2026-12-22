@@ -150,7 +150,7 @@ def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_ha
                 "body_html": "<p>A relevant business note.</p>",
                 "business_relevance_score": 0.9,
                 "lia_basis": "Publicly listed business contact relevant to our service.",
-                "public_business_context": True, "subject_is_truthful": True,
+                "public_business_context": True, "subject_is_truthful": True, "unsubscribe_functional": True,
                 "compliance": {"client_country": "US", "business_relevance_score": 0.9,
                     "lia_basis": "Publicly listed business contact relevant to our service.",
                     "public_business_context": True, "subject_is_truthful": True},
