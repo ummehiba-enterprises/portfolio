@@ -22,6 +22,8 @@ def test_catalyst_batch_rotates_twenty_official_site_targets_without_fabricated_
     assert all(row["source"] == "direct_official_site_feed" for row in first + second)
     assert all("email" not in row and "consent_type" not in row
                and "is_permission_verified" not in row for row in first + second)
+    assert all(row["official_website"] == row["url"] for row in first + second)
+    assert all(row["business_category"] == "technology" for row in first + second)
 
 
 def test_catalyst_batch_rejects_non_positive_batch_size():
@@ -116,6 +118,9 @@ def test_official_site_crawler_captures_business_content_and_company_number():
     assert crawler.last_evidence["business_content_verified"] is True
     assert crawler.last_evidence["company_number"] == "12345678"
     assert crawler.last_evidence["pages_crawled"] == len(crawler.PATHS)
+    assert crawler.last_evidence["evidence_captured"] is True
+    assert crawler.last_evidence["visible_text_chars"] > 0
+    assert crawler.last_evidence["legal_pattern_matches"]
 
 
 
