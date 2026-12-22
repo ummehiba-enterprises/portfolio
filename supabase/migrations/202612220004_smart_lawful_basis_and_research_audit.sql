@@ -20,7 +20,7 @@ create index if not exists prospect_research_queue_rejection_reason_idx
 update public.prospect_research_queue
 set domain = lower(regexp_replace(
   split_part(split_part(regexp_replace(coalesce(website_url, source_reference), '^https?://', ''), '/', 1), ':', 1),
-  '^www\\.', ''
+  '^www[.]', ''
 ))
 where domain is null and coalesce(website_url, source_reference) is not null;
 
