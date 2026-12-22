@@ -58,10 +58,12 @@ def test_stage_payload_includes_database_required_columns(monkeypatch):
     class FakeDB:
         def __init__(self):
             self.inserted = None
+            self.inserted_rows = []
 
         def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
             if method == "POST" and table == "platform_leads":
                 self.inserted = body
+                self.inserted_rows.append(body)
                 return [{"id": "lead-1"}]
             return []
 
@@ -96,7 +98,27 @@ def test_stage_payload_includes_database_required_columns(monkeypatch):
     )
     assert result["lead"]["id"] == "lead-1"
     assert db.inserted["platform"] == "b2b_outreach"
-    assert db.inserted["job_id"] == "987654"
+    assert db.inserted["job_id"] == "987654:" + sales.email_hash("sales@example.com")
+
+    second = sales.stage_candidate_lead(
+        {
+            "email": "support@example.com",
+            "company": "Example Ltd",
+            "country": "US",
+            "tier_key": "starter",
+            "public_business_context": True,
+            "business_relevance_score": 0.8,
+            "source_reference": "https://example.com/contact",
+            "website": "https://example.com",
+        },
+        db=db,
+        env={
+            "UNSUBSCRIBE_HMAC_SECRET": "x" * 40,
+            "GITHUB_RUN_ID": "987654",
+        },
+    )
+    assert second["lead"]["id"] == "lead-1"
+    assert db.inserted_rows[1]["job_id"] != db.inserted_rows[0]["job_id"]
 
 
 def test_direct_directory_email_lead_still_runs_website_crawler():
