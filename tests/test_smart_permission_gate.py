@@ -54,6 +54,12 @@ def test_personal_mailbox_requires_explicit_consent():
         verify_permission(corporate_lia("owner@gmail.com"))
 
 
+def test_declared_freelancer_with_business_domain_still_requires_consent():
+    row = corporate_lia("owner@smallbusiness.co.uk", business_type="freelancer")
+    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+        verify_permission(row)
+
+
 def test_canada_does_not_get_blanket_legitimate_interest_route():
     with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_CASL"):
         verify_permission(corporate_lia("info@example.ca", country="CA",
