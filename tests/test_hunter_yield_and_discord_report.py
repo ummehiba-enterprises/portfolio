@@ -26,6 +26,19 @@ class FakeResolver:
         return [type("MX", (), {"exchange": "mx.mailhost.test."})()]
 
 
+def test_overpass_direct_no_website_business_is_extracted():
+    engine = hunter_discovery.HunterDiscoveryEngine(db=FakeDB(), env={"ENABLE_AUTONOMOUS_OUTREACH": "true"})
+    result = engine._extract({
+        "url": "", "title": "Local Clinic", "email": "contact@clinic.example",
+        "source": "overpass_direct", "public_listing": True,
+        "commercial_without_website": True, "country": "US",
+    })
+    assert len(result) == 1
+    assert result[0]["company"] == "Local Clinic"
+    assert result[0]["tier_key"] == "starter"
+    assert result[0]["price_range_usd"] == [1000, 1500]
+
+
 def test_mailto_parser_extracts_clean_addresses_and_removes_query():
     html = (
         '<a href="mailto:info%40clinic.example?subject=Inquiry">Email</a>'
@@ -48,7 +61,7 @@ def test_discord_report_has_thirteen_stage_structure_and_eight_agent_health():
     embed = report["embeds"][0]
     assert embed["title"] == "📊 [PRODUCTION SALES CYCLE REPORT]"
     fields = embed["fields"]
-    assert len(fields) == 14
+    assert len(fields) == 15
     names = {field["name"] for field in fields}
     for name in ("🏹 Hunter Discovery", "⚖️ Lawful Basis", "Rejection breakdown", "🛡️ Scraper Gate", "📊 Strategist & Pricing",
                  "✍️ Copywriter & Dispatch", "🤝 Closer & Negotiation", "💰 Settled Revenue"):

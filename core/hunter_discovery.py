@@ -560,7 +560,7 @@ class HunterDiscoveryEngine:
             public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog","reservoir"})
             no_website=bool(result.get("commercial_without_website"))
             if no_website:
-                if result.get("source")!="overpass" or not result.get("public_listing"): continue
+                if result.get("source") not in {"overpass", "overpass_direct"} or not result.get("public_listing"): continue
             elif not _business_domain_context(email,url,public_listing): continue
             if email.startswith(("privacy@","abuse@","postmaster@","security@")): continue
             role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
