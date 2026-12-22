@@ -53,8 +53,12 @@ def record_gate_decision(db: Any, candidate: dict[str, Any], *,
         return False
     digest = hashlib.sha256(reference.lower().encode("utf-8")).hexdigest()
     row = {
+        "email": str(candidate.get("email") or "")[:320] or None,
         "legal_basis": legal_basis or None, "jurisdiction": jurisdiction or None,
         "email_type": email_type or None, "lia_recorded": bool(lia_recorded),
+        "lia_purpose": str(candidate.get("lia_purpose") or "")[:1000] or None,
+        "lia_necessity": str(candidate.get("lia_necessity") or "")[:1000] or None,
+        "lia_balancing": str(candidate.get("lia_balancing") or "")[:1000] or None,
         "rejection_reason": rejection_reason or None,
         "last_seen_at": datetime.now(timezone.utc).isoformat(),
     }
