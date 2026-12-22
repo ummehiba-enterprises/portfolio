@@ -119,3 +119,43 @@ def test_sender_email_alias_fallbacks():
     assert dispatcher._resolve_sender({"SENDER_EMAIL":"sender@ummehiba.agency","GMAIL_USER":"gmail@example.com"})=="sender@ummehiba.agency"
     assert dispatcher._resolve_sender({"GMAIL_USER":"gmail@example.com"})=="gmail@example.com"
     assert dispatcher._resolve_sender({})=="contact@ummehiba.agency"
+
+
+
+def test_dispatch_reports_inspected_eligible_and_rejected_counts():
+    db = FakeDB()
+    leads = [candidate("one@example.com"), candidate("two@example.com"), candidate("three@example.com")]
+    result = dispatch_batch(
+        leads, db=db, env=env(),
+        mailer=lambda lead, headers, environment: "re_" + lead["email"],
+        sleep=lambda _: None,
+        pre_inspected=20,
+        pre_rejection_reasons={"missing_permission": 17},
+    )
+    assert result["inspected"] == 20
+    assert result["eligible"] == 2
+    assert result["rejected"] == 18
+    assert result["sent"] == 2
+    assert result["cold_sent"] == 2
+    assert len(result["resend_message_ids"]) == 2
+    assert result["rejection_reasons"]["missing_permission"] == 17
+
+
+def test_dispatch_rejects_missing_copy_and_permission_with_exact_reasons():
+    db = FakeDB()
+    missing_subject = candidate("subject@example.com")
+    missing_subject["subject"] = ""
+    missing_body = candidate("body@example.com")
+    missing_body["text"] = ""
+    missing_permission = candidate("permission@example.com")
+    missing_permission["outbound_approved"] = False
+    result = dispatch_batch(
+        [missing_subject, missing_body, missing_permission],
+        db=db, env=env(), mailer=lambda *args: "should-not-send",
+    )
+    assert result["sent"] == 0
+    assert result["rejection_reasons"] == {
+        "missing_subject": 1,
+        "missing_body": 1,
+        "missing_permission": 1,
+    }
