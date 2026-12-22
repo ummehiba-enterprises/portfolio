@@ -131,3 +131,30 @@ def test_direct_directory_email_lead_still_runs_website_crawler():
     assert candidates[0]["publicly_published"] is True
     assert candidates[0]["business_role_relevance_confirmed"] is True
     assert candidates[0]["source_reference"].startswith("https://clinic.au/")
+
+
+def test_uk_website_entity_evidence_requires_domain_and_company_name_match(monkeypatch):
+    from core.lead_gatekeeper import verify_corporate_subscriber
+
+    monkeypatch.delenv("COMPANIES_HOUSE_API_KEY", raising=False)
+    candidate = {
+        "email": "info@example.co.uk",
+        "country": "UK",
+        "website": "https://example.co.uk",
+        "company": "Example",
+        "website_crawl_evidence": {
+            "domain": "example.co.uk",
+            "legal_entity_markers": ["limited"],
+            "registration_numbers": ["12345678"],
+            "legal_entity_name": "Example Limited",
+            "contact_page_urls": ["https://example.co.uk/contact"],
+        },
+    }
+    ok, reason = verify_corporate_subscriber(candidate)
+    assert ok is True
+    assert reason == "OFFICIAL_WEBSITE_LEGAL_ENTITY_DECLARATION"
+    assert candidate["corporate_subscriber_verified"] is True
+
+    candidate["website"] = "https://unrelated.co.uk"
+    ok, _ = verify_corporate_subscriber(candidate)
+    assert ok is False
