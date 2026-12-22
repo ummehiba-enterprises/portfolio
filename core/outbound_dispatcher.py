@@ -8,6 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from core.compliance_matrix import evaluate_compliance
+from core.lead_gatekeeper import verify_permission, PermissionGateError
 
 MAX_PER_RUN=2
 MAX_PER_24H=24
@@ -188,6 +189,10 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent>=MAX_PER_RUN: skipped+=1; continue
         email=canonical_email(str(candidate.get("email","")))
         if not email or len(email)>254 or email.count("@")!=1: skipped+=1; errors.append("INVALID_EMAIL"); continue
+        try:
+            permission_audit = verify_permission(candidate)
+        except PermissionGateError as exc:
+            skipped += 1; errors.append("PERMISSION_GATE:" + str(exc)); continue
         if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue
         if not candidate.get("mx_verified") or not candidate.get("outbound_approved"): skipped+=1; errors.append("CONTACT_NOT_VERIFIED_OR_APPROVED"); continue
         compliance_lead=dict(candidate.get("compliance") or {})
@@ -211,7 +216,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
             skipped+=1; errors.append("MINIMUM_GAP"); break
         # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
-        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"resend" if env.get("RESEND_API_KEY") else "smtp","status":"CLAIMED"}
+        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"resend" if env.get("RESEND_API_KEY") else "smtp","status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
         try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
         except DispatchError as exc: skipped+=1; errors.append("CLAIM_FAILED"); continue
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
@@ -257,12 +262,15 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
         for row in rows:
             hints=row.get("contact_hints") or {}; email=row.get("canonical_email") or hints.get("email")
             if not email or not hints.get("outbound_approved") or not hints.get("mx_verified") or not hints.get("subject") or not hints.get("body_text") or not hints.get("body_html"): continue
+            permission = {key: hints.get(key) for key in ("is_permission_verified","consent_type","consent_source","consent_reference","consent_granted_at")}
+            try: verify_permission(permission)
+            except PermissionGateError: continue
             digest=email_hash(email)
             if ledger_recipient_exists(db,digest):
                 continue
             result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":canonical_email(email),
                 "tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),
-                "subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],
+                "subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],**permission,
                 "client_country":row.get("client_country"),"mx_verified":True,"outbound_approved":True,
                 "compliance":hints.get("compliance") or {"client_country":row.get("client_country"),
                 "business_relevance_score":hints.get("business_relevance_score"),"lia_basis":hints.get("lia_basis"),
