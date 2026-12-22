@@ -72,6 +72,7 @@ def test_success_records_provider_message_id_and_hash():
         captured.append(headers);return "resend_msg_123"
     result=dispatch_batch([candidate()],db=db,env=env(),mailer=mailer,sleep=lambda _:None)
     assert result["sent"]==1
+    assert result["resend_message_ids"] == ["resend_msg_123"]
     assert any(x.get("provider_message_id")=="resend_msg_123" and x.get("resend_id")=="resend_msg_123" and x.get("status")=="SENT" for x in db.rows)
     assert any(x.get("recipient_hash")==email_hash("buyer@example.com") for x in db.rows)
     assert captured[0]["List-Unsubscribe-Post"]=="List-Unsubscribe=One-Click"
