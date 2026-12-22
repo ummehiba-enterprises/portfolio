@@ -39,7 +39,7 @@ def test_reject_unverified_consent():
     lead = authorized_lead(is_permission_verified=False, consent_type="")
     approved, reason = validate_lead_compliance(lead, set())
     assert approved is False
-    assert reason == "PUBLIC_SOURCE_REQUIRED"
+    assert reason == "PERMISSION_NOT_VERIFIED"
 
 
 def test_reject_sub_floor_pricing():
