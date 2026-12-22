@@ -95,3 +95,41 @@ def test_overpass_timeout_fails_over_to_second_endpoint_within_budget(monkeypatc
     assert len(calls) == 2
     assert calls[0][1] <= 60
     assert calls[1][0] == "https://fallback.example/api"
+
+
+def test_serpapi_rotates_to_second_key_after_first_key_429():
+    import json
+    engine = HunterDiscoveryEngine(
+        db=EmptyDB(),
+        env={"SERPAPI_API_KEY": "a" * 32, "SERPAPI_API_KEY_2": "b" * 32},
+    )
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        if "api_key=" + "a" * 32 in url:
+            raise HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(b"quota"))
+        return json.dumps({"organic_results": [{"link": "https://example.org", "title": "Example"}]})
+    engine._fetch = fetch
+    rows = engine._serp("example query")
+    assert len(calls) == 2
+    assert len(rows) == 1
+    assert rows[0]["source"] == "serpapi"
+    assert engine.serpapi_circuit_open is False
+
+
+def test_google_cse_fallback_uses_configured_key_and_engine_id():
+    import json
+    engine = HunterDiscoveryEngine(
+        db=EmptyDB(),
+        env={"GOOGLE_CSE_API_KEY": "cse-key", "GOOGLE_CSE_CX": "engine-id"},
+    )
+    urls = []
+    def fetch(url):
+        urls.append(url)
+        return json.dumps({"items": [{"link": "https://example.org", "title": "Example"}]})
+    engine._fetch = fetch
+    rows = engine._google_cse("business software")
+    assert len(rows) == 1
+    assert rows[0]["source"] == "google_cse"
+    assert "key=cse-key" in urls[0]
+    assert "cx=engine-id" in urls[0]

@@ -301,6 +301,7 @@ class HunterDiscoveryEngine:
         self.clock = clock
         self.deadline = None
         self.serpapi_circuit_open = False
+        self.serpapi_key_index = 0
 
     def _fetch(self, url):
         if self.deadline is not None and time.monotonic() >= self.deadline:
@@ -316,34 +317,60 @@ class HunterDiscoveryEngine:
     def _serp(self, query: str) -> list[dict]:
         if self.serpapi_circuit_open:
             return []
-        key = str(self.env.get("SERPAPI_API_KEY", "")).strip()
-        if not key or not re.fullmatch(r"[A-Za-z0-9_-]{20,}", key):
+        keys = []
+        for name in ("SERPAPI_API_KEY", "SERPAPI_API_KEY_2", "SERPAPI_API_KEY_3"):
+            value = str(self.env.get(name, "")).strip()
+            if value and re.fullmatch(r"[A-Za-z0-9_-]{20,}", value):
+                keys.append(value)
+        keys.extend(value.strip() for value in re.split(r"[,;\\s]+", str(self.env.get("SERPAPI_API_KEYS", "")))
+                    if value.strip() and re.fullmatch(r"[A-Za-z0-9_-]{20,}", value.strip()))
+        keys = list(dict.fromkeys(keys))
+        if not keys:
             logger.warning("SerpApi unavailable or invalid; using free discovery sources")
             return []
-        url = "https://serpapi.com/search.json?engine=google&q=" + quote(query) + "&api_key=" + quote(key)
-        try:
-            raw = self._fetch(url)
-            data = json.loads(raw)
-            message = str(data.get("error", "")).lower()
-            if "searches are exhausted" in message or "quota" in message or "429" in message:
-                self.serpapi_circuit_open = True
-                logger.warning("SerpApi quota exhausted; circuit open for this run; using fallback sources")
-                return []
-            return [{"url": x.get("link"), "title": x.get("title", ""), "snippet": x.get("snippet", ""), "source": "serpapi"}
-                    for x in data.get("organic_results", []) if x.get("link")]
-        except HTTPError as exc:
+        start = int(getattr(self, "serpapi_key_index", 0)) % len(keys)
+        quota_failures = 0
+        for offset in range(len(keys)):
+            index = (start + offset) % len(keys)
+            url = "https://serpapi.com/search.json?engine=google&q=" + quote(query) + "&api_key=" + quote(keys[index])
             try:
-                detail = exc.read(2000).decode("utf-8", "replace").lower()
-            except Exception:
-                detail = ""
-            if exc.code == 429:
-                self.serpapi_circuit_open = True
-                logger.warning("SerpApi HTTP 429; circuit open for this run; no retry")
-            else:
-                logger.warning("SerpApi unavailable (HTTP %s); using free sources", exc.code)
+                data = json.loads(self._fetch(url))
+                message = str(data.get("error", "")).lower()
+                if "searches are exhausted" in message or "quota" in message or "429" in message:
+                    quota_failures += 1
+                    continue
+                self.serpapi_key_index = (index + 1) % len(keys)
+                return [{"url": x.get("link"), "title": x.get("title", ""), "snippet": x.get("snippet", ""), "source": "serpapi"}
+                        for x in data.get("organic_results", []) if x.get("link")]
+            except HTTPError as exc:
+                if exc.code == 429:
+                    quota_failures += 1
+                    continue
+                logger.warning("SerpApi unavailable (HTTP %s); trying fallback sources", exc.code)
+            except Exception as exc:
+                logger.warning("SerpApi unavailable (%s); trying fallback sources", type(exc).__name__)
+        self.serpapi_key_index = (start + 1) % len(keys)
+        if quota_failures == len(keys):
+            self.serpapi_circuit_open = True
+            logger.warning("All configured SerpApi keys exhausted; circuit open for this run")
+        return []
+
+    def _google_cse(self, query: str) -> list[dict]:
+        key = str(self.env.get("GOOGLE_CSE_API_KEY", "")).strip()
+        cx = str(self.env.get("GOOGLE_CSE_CX", "")).strip()
+        if not key or not cx:
             return []
+        try:
+            from urllib.parse import urlencode
+            url = "https://www.googleapis.com/customsearch/v1?" + urlencode(
+                {"key": key, "cx": cx, "q": query, "num": 10}
+            )
+            data = json.loads(self._fetch(url))
+            return [{"url": row.get("link"), "title": row.get("title", ""),
+                     "snippet": row.get("snippet", ""), "source": "google_cse"}
+                    for row in data.get("items", []) if row.get("link")]
         except Exception as exc:
-            logger.warning("SerpApi unavailable (%s); using free sources", type(exc).__name__)
+            logger.warning("Google CSE unavailable (%s); using free sources", type(exc).__name__)
             return []
 
     def _ddg(self, query: str) -> list[dict]:
@@ -420,6 +447,7 @@ class HunterDiscoveryEngine:
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
             results.extend(self._serp(query))
+            results.extend(self._google_cse(query))
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
             results.extend(self._ddg(query))
