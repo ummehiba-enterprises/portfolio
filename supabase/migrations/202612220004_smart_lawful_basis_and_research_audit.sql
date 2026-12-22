@@ -54,7 +54,7 @@ where exists (
     'facebook.net','fbcdn.net','twitter.com','instagram.com','tiktok.com',
     'google-analytics.com','hotjar.com','cloudflare.com','amazonaws.com',
     'akamai.net','fastly.net','gravatar.com','wordpress.com','wix.com',
-    'squarespace.com','shopify.com','github.io','youtube.com','vimeo.com','t.co'
+    'squarespace.com','shopify.com','github.io','youtube.com','vimeo.com','t.co','amazon-adsystem.com','workable.com','apps.apple.com','yelp.com','visualwebsiteoptimizer.com','ctfassets.net','linktr.ee'
   ]) as blocked(domain)
   where q.domain = blocked.domain or q.domain like '%.' || blocked.domain
 )
