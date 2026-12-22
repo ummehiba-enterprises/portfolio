@@ -13,7 +13,7 @@ from core.prospect_research_queue import is_blocked_domain
 
 class QueueCatalyst:
     name = "Catalyst"
-    minimum_dispatch_candidates = 2
+    minimum_dispatch_candidates = 10
 
     # Official company sites used only as crawl entry points. Public mailbox
     # addresses are extracted at runtime; none are inferred or hard-coded.
@@ -90,11 +90,11 @@ class QueueCatalyst:
 
     def prime(self, engine, stage_results, *, staged_count=lambda: 0) -> dict:
         before = int(staged_count())
-        goal = max(2, min(4, int(getattr(engine, "discovery_target_count", self.minimum_dispatch_candidates))))
+        goal = max(10, min(20, int(getattr(engine, "discovery_target_count", self.minimum_dispatch_candidates))))
         targets_seen = 0
         errors = []
         run_index = int(os.getenv("GITHUB_RUN_NUMBER") or os.getenv("GITHUB_RUN_ID") or "0")
-        batch = get_catalyst_batch(run_index, batch_size=5)
+        batch = get_catalyst_batch(run_index, batch_size=20)
         try:
             # Prefer explicit OSM email metadata before HTML directory fallbacks.
             try:
@@ -132,7 +132,7 @@ class QueueCatalyst:
                     "error": type(exc).__name__}
 
 
-def get_catalyst_batch(run_index: int = 0, batch_size: int = 5) -> list[dict]:
+def get_catalyst_batch(run_index: int = 0, batch_size: int = 20) -> list[dict]:
     """Rotate official-site crawl targets; never invent mailbox or consent data.
 
     Returned rows are discovery targets only. A lead must still be extracted from
