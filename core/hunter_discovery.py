@@ -281,11 +281,10 @@ class OverpassDirectEmailExtractor:
     def fetch(self, *, region, lat, lon, country, timeout=60.0):
         """Try up to three public Overpass attempts with bounded ten-second backoff."""
         query = self.query_for(lat, lon)
-        budget = max(0.05, float(timeout))
+        attempt_timeout = min(60.0, max(0.05, float(timeout)))
         endpoints = self.endpoints
         for attempt in range(self.RETRY_ATTEMPTS):
             endpoint = endpoints[attempt % len(endpoints)]
-            attempt_timeout = min(60.0, budget)
             try:
                 if self.http_post is not None:
                     payload = self.http_post(endpoint, query, attempt_timeout)
@@ -299,9 +298,8 @@ class OverpassDirectEmailExtractor:
                 return self.parse(data, region=region, country=country)
             except Exception as exc:
                 logger.warning("Overpass attempt %s/%s unavailable (%s)", attempt + 1, self.RETRY_ATTEMPTS, type(exc).__name__)
-                if attempt + 1 < self.RETRY_ATTEMPTS and budget > 10:
-                    time.sleep(min(self.RETRY_GAP_SECONDS, max(0.0, budget - attempt_timeout)))
-                    budget = max(0.05, budget - attempt_timeout - self.RETRY_GAP_SECONDS)
+                if attempt + 1 < self.RETRY_ATTEMPTS:
+                    time.sleep(self.RETRY_GAP_SECONDS)
         return []
 
 
@@ -573,7 +571,7 @@ class HunterDiscoveryEngine:
         catalyst_result = {"activated": False, "targets_seen": 0, "staged": 0}
         if len(staged) < target_count:
             logger.info("Primary discovery yielded %s/%s staged leads; invoking direct-feed Queue Catalyst", len(staged), target_count)
-            if len(staged) < 2:
+            if len(staged) < target_count:
                 from core.queue_catalyst import QueueCatalyst
                 before = len(staged)
                 # Give the direct feed its own bounded crawl window. Primary
