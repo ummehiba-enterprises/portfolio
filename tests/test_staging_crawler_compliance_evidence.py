@@ -220,3 +220,32 @@ def test_discovery_result_reports_mx_verified_successes(monkeypatch):
     assert result["mx_verified"] == 1
     assert result["crawler_pages"] == 0
     assert result["contacts_extracted"] == 1
+
+
+def test_run_telemetry_persists_reported_mx_verification_count():
+    from scripts.run_sales_engine import _persist_telemetry
+
+    class FakeDB:
+        def __init__(self):
+            self.row = None
+
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            self.row = body
+            return [{"run_id": body["run_id"]}]
+
+    db = FakeDB()
+    ok = _persist_telemetry(
+        db,
+        {
+            "run_id": "test-run",
+            "discovered": 8,
+            "staged": 2,
+            "rejected": 6,
+            "mx_verified": 5,
+            "cold_sent": 0,
+            "replies_sent": 0,
+            "status": "PARTIAL",
+        },
+    )
+    assert ok is True
+    assert db.row["mx_verified_count"] == 5
