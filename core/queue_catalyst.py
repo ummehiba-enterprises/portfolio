@@ -137,6 +137,8 @@ class QueueCatalyst:
         goal = max(2, min(4, int(getattr(engine, "discovery_target_count", self.minimum_dispatch_candidates))))
         targets_seen = 0
         errors = []
+        run_index = int(os.getenv("GITHUB_RUN_NUMBER") or os.getenv("GITHUB_RUN_ID") or "0")
+        batch = get_catalyst_batch(run_index, batch_size=5)
         try:
             # Prefer explicit OSM email metadata before HTML directory fallbacks.
             try:
@@ -162,7 +164,7 @@ class QueueCatalyst:
             return {"activated": True, "targets_seen": targets_seen,
                     "staged": max(0, after - before),
                     "direct_feed_size": len(self.DIRECT_B2B_FEED),
-                    "batch_size": len(batch), "batch_index": run_index % len(self.DIRECT_B2B_FEED),
+                    "batch_size": len(batch), "batch_index": (run_index * 5) % len(self.DIRECT_B2B_FEED),
                     "minimum_met": after >= goal,
                     **({"errors": errors[:5]} if errors else {})}
         except Exception as exc:
