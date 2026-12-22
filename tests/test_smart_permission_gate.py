@@ -102,4 +102,4 @@ def test_validation_returns_exact_suppression_and_permission_codes():
     digest = hashlib.sha256(b"info@example.co.uk").hexdigest()
     assert validate_lead_compliance(row, {digest}) == (False, "SUPPRESSED")
     unverified = corporate_lia(source_reference="")
-    assert validate_lead_compliance(unverified, set()) == (False, "PUBLIC_SOURCE_REQUIRED")
+    assert validate_lead_compliance(unverified, set()) == (False, "PERMISSION_NOT_VERIFIED")
