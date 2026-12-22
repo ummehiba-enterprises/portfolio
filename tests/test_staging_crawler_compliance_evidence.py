@@ -102,6 +102,8 @@ def test_stage_payload_includes_database_required_columns(monkeypatch):
     )
     assert result["lead"]["id"] == "lead-1"
     assert db.inserted["platform"] == "b2b_outreach"
+    assert db.inserted["contact_hints"]["legal_basis"] == "can_spam_compliant"
+    assert db.inserted["contact_hints"]["source_url"] == "https://example.com/contact"
     assert db.inserted["job_id"] == "987654:" + sales.email_hash("sales@example.com")
 
     second = sales.stage_candidate_lead(
@@ -295,3 +297,46 @@ def test_au_role_relevance_accepts_relevant_software_category_with_public_offici
     )
     assert ok is True
     assert evidence["category_match"] is True
+
+
+def test_stage_persists_website_crawl_evidence_for_dispatcher_revalidation(monkeypatch):
+    class FakeDB:
+        def __init__(self):
+            self.inserted = None
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if method == "POST" and table == "platform_leads":
+                self.inserted = body
+                return [{"id": "lead-evidence"}]
+            return []
+
+    evidence = {
+        "domain": "example.co.uk",
+        "legal_entity_markers": ["limited"],
+        "registration_numbers": ["12345678"],
+        "legal_entity_name": "Example Limited",
+        "contact_page_urls": ["https://example.co.uk/contact"],
+        "pages_crawled": 6,
+    }
+    monkeypatch.setattr(sales, "verify_domain_mx", lambda email, resolver=None: ["mx.example"])
+    monkeypatch.setattr(sales, "verify_permission", lambda candidate: {
+        "legal_basis": "legitimate_interest_pecr",
+        "jurisdiction": "UK",
+        "email_type": "corporate_generic",
+        "source_url": "https://example.co.uk/contact",
+        "opt_out_included": "true",
+        "lia_recorded": "true",
+    })
+    db = FakeDB()
+    sales.stage_candidate_lead(
+        {
+            "email": "info@example.co.uk", "company": "Example",
+            "country": "UK", "tier_key": "starter",
+            "public_business_context": True, "business_relevance_score": 0.8,
+            "source_reference": "https://example.co.uk/contact",
+            "website": "https://example.co.uk",
+            "website_crawl_evidence": evidence,
+        },
+        db=db,
+        env={"UNSUBSCRIBE_HMAC_SECRET": "x" * 40, "GITHUB_RUN_ID": "987655"},
+    )
+    assert db.inserted["contact_hints"]["website_crawl_evidence"] == evidence
