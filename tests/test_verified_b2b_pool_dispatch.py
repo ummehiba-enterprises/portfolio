@@ -109,7 +109,7 @@ def dispatch_candidate(email="buyer@example.com"):
 
 def test_permission_gate_accepts_documented_lia_and_rejects_unverified_personal_mailbox():
     assert verify_permission(permission())["legal_basis"] == "can_spam_compliant"
-    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+    with pytest.raises(PermissionGateError, match="PERSONAL_EMAIL_PROVIDER"):
         verify_permission({"email": "owner@gmail.com", "country": "US", "unsubscribe_functional": True,
             "source_reference": "https://example.com/contact", "public_business_context": True})
 
