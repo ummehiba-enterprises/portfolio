@@ -51,7 +51,10 @@ def main()->int:
         return 0
     except Exception as exc:
         # Do not leak provider credentials or raw response bodies into Actions logs.
-        print("SAFE_ABORT: "+type(exc).__name__)
+        if isinstance(exc, RuntimeError) and str(exc).startswith("PRODUCTION_SCHEMA_MISSING:"):
+            print(str(exc))
+        else:
+            print("SAFE_ABORT: "+type(exc).__name__)
         return 1
 
 if __name__=="__main__":raise SystemExit(main())
