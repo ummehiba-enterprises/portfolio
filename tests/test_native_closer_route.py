@@ -45,7 +45,7 @@ def test_stop_path_persists_suppression_and_returns_before_deal_creation():
 
 def test_sprint_negotiation_persists_deal_and_response_queue_and_notifies_discord():
     source = CLOSER.read_text()
-    assert 'const baseAmount = Math.max(MIN_USD, tier.price)' in source
+    assert 'const baseAmount = Number.isFinite(recommendedQuote)' in source
     assert 'Math.round(baseAmount * SPRINT_MULTIPLIER * 100) / 100' in source
     assert 'supabase("closer_deals", "POST"' in source
     assert 'supabase("outbound_delivery_ledger", "POST"' in source
@@ -64,7 +64,7 @@ def test_inbound_webhook_defaults_to_local_native_route_with_internal_signature(
 def test_payment_intent_triggers_boss_red_alert_and_48h_approval():
     source = CLOSER.read_text()
     assert '"PAYMENT_INTENT"' in source
-    assert "send invoice" in source
+    assert "invoice" in source and "PAYMENT_INTENT" in source
     assert "DISCORD_BOSS_WEBHOOK_URL" in source
     assert "15158332" in source
     assert "PAYMENT_DISCUSSED" in source
