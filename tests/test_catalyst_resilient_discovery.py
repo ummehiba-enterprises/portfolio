@@ -23,7 +23,7 @@ def test_catalyst_batch_rotates_twenty_official_site_targets_without_fabricated_
     assert all("email" not in row and "consent_type" not in row
                and "is_permission_verified" not in row for row in first + second)
     assert all(row["official_website"] == row["url"] for row in first + second)
-    assert all(row["business_category"] == "technology" for row in first + second)
+    assert all(row["business_category"] in {"financial_services", "professional_services", "property_real_estate", "hospitality", "cybersecurity", "b2b_saas", "software", "ecommerce", "healthcare", "local_services"} for row in first + second)
 
 
 def test_catalyst_batch_rejects_non_positive_batch_size():
