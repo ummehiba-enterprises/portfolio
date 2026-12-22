@@ -131,11 +131,12 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
         "name": "📊 RESEARCH QUEUE",
         "value": (
             f"Total records: {int(event.get('research_queue_size', 0) or 0)}\n"
-            f"Websites crawled: {int(event.get('crawler_pages', 0) or 0)} pages\n"
+            f"Websites crawled: {int(event.get('websites_crawled', 0) or 0)}\n"
+            f"Crawler pages: {int(event.get('crawler_pages', 0) or 0)}\n"
             f"Contacts extracted: {int(event.get('contacts_extracted', 0) or 0)}\n"
-            f"Evidence captured: {evidence_count} staged leads\n"
+            f"Evidence captured: {int(event.get('crawler_evidence_count', evidence_count) or 0)}\n"
             f"Dispatch candidates: {int(event.get('candidate_queue', 0) or 0)}\n"
-            f"Pending review: {int(queue_diagnostics.get('permission_rejected', 0) or 0) + int(queue_diagnostics.get('missing_copy_or_approval', 0) or 0)}"
+            f"Pending review: {int(event.get('pending_review_count', 0) or 0)}"
         ),
         "inline": False,
     })
