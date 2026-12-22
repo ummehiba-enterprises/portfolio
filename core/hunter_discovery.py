@@ -90,11 +90,12 @@ class DomainContactCrawler:
     def __init__(self, http_get, *, deadline=None):
         self.http_get = http_get
         self.deadline = deadline
+        self.last_evidence = {"business_content_verified": False, "pages_crawled": 0, "proof_urls": []}
 
     def _get(self, url):
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise TimeoutError("catalog crawl budget exhausted")
-        remaining = 3.5 if self.deadline is None else min(3.5, max(0.05, self.deadline - time.monotonic()))
+        remaining = 1.5 if self.deadline is None else min(1.5, max(0.05, self.deadline - time.monotonic()))
         try:
             return self.http_get(url, timeout=remaining)
         except TypeError as exc:
@@ -137,12 +138,34 @@ class DomainContactCrawler:
             return []
         origin = f"{parsed.scheme}://{host}"
         found = set()
+        proof_urls = []
+        company_numbers = set()
+        pages_crawled = 0
+        business_terms = ("services", "products", "solutions", "about us", "our company", "what we do", "contact us", "pricing")
         for path in self.PATHS:
             try:
-                page = urljoin(origin + "/", path.lstrip("/"))
-                found.update(self.extract_emails(self._get(page)))
+                page_url = urljoin(origin + "/", path.lstrip("/"))
+                document = self._get(page_url)
+                pages_crawled += 1
+                found.update(self.extract_emails(document))
+                visible = re.sub(r"<[^>]+>", " ", html.unescape(document or "")).lower()
+                if any(term in visible for term in business_terms):
+                    proof_urls.append(_safe_log_url(page_url))
+                company_numbers.update(re.findall(
+                    r"(?:company|registration|registered)\s*(?:number|no\.?|#)\s*[:#]?\s*([a-z0-9]{6,10})",
+                    visible, re.I,
+                ))
             except Exception as exc:
-                logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page), type(exc).__name__)
+                logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
+        # A visible company number is only a lookup key, not proof until the
+        # official Companies House API confirms that the entity is active.
+        self.last_evidence = {
+            "business_content_verified": len(proof_urls) >= 2,
+            "pages_crawled": pages_crawled,
+            "proof_urls": proof_urls[:5],
+            "domain": host,
+            "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
+        }
         return sorted(found)
 
 
@@ -219,10 +242,12 @@ class OverpassDirectEmailExtractor:
     )
     ENDPOINTS = ("https://overpass-api.de/api/interpreter",
                  "https://overpass.kumi.systems/api/interpreter")
+    RETRY_ATTEMPTS = 3
+    RETRY_GAP_SECONDS = 10.0
 
     @staticmethod
     def query_for(lat, lon, radius=25000):
-        return (f'[out:json][timeout:3];('
+        return (f'[out:json][timeout:60];('
             f'nwr(around:{radius},{lat},{lon})[amenity~"^(clinic|dentist|doctors|hospital)$"]["contact:email"];'
             f'nwr(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics|it)$"]["email"];'
             f'nwr(around:{radius},{lat},{lon})[shop~"^(beauty|car_repair|furniture)$"]["contact:email"];'
@@ -261,19 +286,13 @@ class OverpassDirectEmailExtractor:
         self.http_post = http_post
         self.endpoints = tuple(endpoints or self.ENDPOINTS)
 
-    def fetch(self, *, region, lat, lon, country, timeout=3.0):
-        """Try endpoints within one strict three-second total query budget."""
+    def fetch(self, *, region, lat, lon, country, timeout=60.0):
+        """Try up to three public Overpass attempts with bounded ten-second backoff."""
         query = self.query_for(lat, lon)
-        started = time.monotonic()
-        budget = min(3.0, max(0.05, float(timeout)))
-        endpoints = self.endpoints[:1] if self.http_post is not None else self.endpoints
-        for index, endpoint in enumerate(endpoints):
-            remaining = budget - (time.monotonic() - started)
-            if remaining <= 0:
-                break
-            # Reserve time for the alternate endpoint instead of letting the
-            # first endpoint consume the entire three-second failover window.
-            attempt_timeout = min(remaining, budget / len(endpoints))
+        attempt_timeout = min(60.0, max(0.05, float(timeout)))
+        endpoints = self.endpoints
+        for attempt in range(self.RETRY_ATTEMPTS):
+            endpoint = endpoints[attempt % len(endpoints)]
             try:
                 if self.http_post is not None:
                     payload = self.http_post(endpoint, query, attempt_timeout)
@@ -286,13 +305,15 @@ class OverpassDirectEmailExtractor:
                         data = json.loads(response.read(3000000))
                 return self.parse(data, region=region, country=country)
             except Exception as exc:
-                logger.warning("Overpass endpoint unavailable (%s); trying next endpoint", type(exc).__name__)
+                logger.warning("Overpass attempt %s/%s unavailable (%s)", attempt + 1, self.RETRY_ATTEMPTS, type(exc).__name__)
+                if attempt + 1 < self.RETRY_ATTEMPTS:
+                    time.sleep(self.RETRY_GAP_SECONDS)
         return []
 
 
 class HunterDiscoveryEngine:
     REQUEST_TIMEOUT_SECONDS = 3.5
-    CATALOG_BUDGET_SECONDS = 45.0
+    CATALOG_BUDGET_SECONDS = 240.0
 
     def __init__(self, *, db, env=None, http_get=None, clock=time.time):
         self.db = db
@@ -364,7 +385,7 @@ class HunterDiscoveryEngine:
         region, lat, lon, country = OverpassDirectEmailExtractor.HUBS[
             int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
         ]
-        remaining = 3.0 if self.deadline is None else min(3.0, max(0.05, self.deadline-time.monotonic()))
+        remaining = 200.0 if self.deadline is None else min(200.0, max(0.05, self.deadline-time.monotonic()))
         return OverpassDirectEmailExtractor().fetch(
             region=region, lat=lat, lon=lon, country=country, timeout=remaining
         )
@@ -409,28 +430,30 @@ class HunterDiscoveryEngine:
 
 
     def _sources(self) -> list[dict]:
+        """Use keyless public search first; SerpApi is not a discovery dependency."""
         results = []
-        locations = ("New York", "London", "Berlin", "Dubai", "Toronto", "Sydney")
-        commercial_queries = tuple(
-            f'"{niche}" "contact us" email "{city}"'
-            for city in locations
-            for niche in ("dental clinic", "real estate property", "shopify store custom web app")
+        queries = (
+            '"B2B software company" "contact" "London"',
+            '"dental clinic" "contact us" "New York"',
+            '"property management" "contact" "Toronto"',
+            '"SaaS company" "contact us" "San Francisco"',
+            '"commercial services" "contact" "Dubai"',
+            '"logistics company" "contact us" "Sydney"',
+            '"web development" "business" "Manchester"',
+            '"professional services" "contact" "Austin"',
+            '"IT services company" "contact" "Abu Dhabi"',
+            '"ecommerce company" "contact us" "Melbourne"',
         )
-        for query in (*QUERIES, *commercial_queries):
-            if self.deadline is not None and time.monotonic() >= self.deadline:
-                break
-            results.extend(self._serp(query))
+        for query in queries:
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
             results.extend(self._ddg(query))
-        if self.deadline is None or time.monotonic() < self.deadline:
-            results.extend(self._overpass("commercial software prospects"))
         unique = {}
         for row in results:
             url = row.get("url", "")
             host = _host(url)
             key = host or ("osm:" + canonical_email(row.get("email", "")))
-            if key and key not in unique and not is_blocked_domain(host) and not any(host.endswith(x) for x in (".gov", ".edu")): 
+            if key and key not in unique and not is_blocked_domain(host) and not any(host.endswith(x) for x in (".gov", ".edu")):
                 unique[key] = row
         return list(unique.values())
 
@@ -438,10 +461,12 @@ class HunterDiscoveryEngine:
         url=result.get("url") or ""
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
+        crawler = DomainContactCrawler(self._fetch, deadline=self.deadline) if url else None
         if result.get("source") in {"overpass", "overpass_direct"} and result.get("email"):
             emails = [result["email"]]
         else:
-            emails = DomainContactCrawler(self._fetch, deadline=self.deadline).crawl(url) if url else []
+            emails = crawler.crawl(url) if crawler else []
+        website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": []}
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
@@ -462,7 +487,17 @@ class HunterDiscoveryEngine:
                 "business_relevance_score":0.8,
                 "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,
                 "business_type": result.get("business_type") or result.get("entity_type"),
-                "corporate_subscriber_verified": result.get("corporate_subscriber_verified") is True,
+                "corporate_subscriber_verified": result.get("corporate_registry_verified") is True,
+                "corporate_registry_verified": result.get("corporate_registry_verified") is True,
+                "corporate_registry_id": result.get("corporate_registry_id") or website_evidence.get("company_number"),
+                "corporate_registry_name": result.get("corporate_registry_name") or title,
+                "corporate_registry_url": result.get("corporate_registry_url") or (
+                    "https://find-and-update.company-information.service.gov.uk/company/" + website_evidence.get("company_number")
+                    if website_evidence.get("company_number") else None
+                ),
+                "corporate_registry_entity_type": result.get("corporate_registry_entity_type"),
+                "website_crawl_evidence": website_evidence if website_evidence.get("business_content_verified") else None,
+                "corporate_review_required": not bool(result.get("corporate_registry_verified") is True),
                 "lia_purpose": result.get("lia_purpose"), "lia_necessity": result.get("lia_necessity"),
                 "lia_balancing": result.get("lia_balancing"), "lia_source_url": result.get("lia_source_url") or result.get("source_reference") or url,
                 "transparency_notice_included": result.get("transparency_notice_included") is True,
@@ -515,7 +550,7 @@ class HunterDiscoveryEngine:
                         if len(staged) >= target_count:
                             return True
                     except LeadStagingError as exc:
-                        reason = str(exc).split(":")[-1].strip().upper().replace(" ", "_")
+                        reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                             reason = "INVALID_MX"
                         rejected.append(reason)
@@ -547,7 +582,7 @@ class HunterDiscoveryEngine:
         catalyst_result = {"activated": False, "targets_seen": 0, "staged": 0}
         if len(staged) < target_count:
             logger.info("Primary discovery yielded %s/%s staged leads; invoking direct-feed Queue Catalyst", len(staged), target_count)
-            if len(staged) < 2:
+            if len(staged) < target_count:
                 from core.queue_catalyst import QueueCatalyst
                 before = len(staged)
                 # Give the direct feed its own bounded crawl window. Primary

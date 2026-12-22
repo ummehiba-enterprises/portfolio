@@ -8,12 +8,13 @@ jurisdiction checks pass. No synthetic or fabricated leads are created.
 from __future__ import annotations
 
 import os
+import time
 from core.prospect_research_queue import is_blocked_domain
 
 
 class QueueCatalyst:
     name = "Catalyst"
-    minimum_dispatch_candidates = 2
+    minimum_dispatch_candidates = 10
 
     # Official company sites used only as crawl entry points. Public mailbox
     # addresses are extracted at runtime; none are inferred or hard-coded.
@@ -90,20 +91,14 @@ class QueueCatalyst:
 
     def prime(self, engine, stage_results, *, staged_count=lambda: 0) -> dict:
         before = int(staged_count())
-        goal = max(2, min(4, int(getattr(engine, "discovery_target_count", self.minimum_dispatch_candidates))))
+        goal = max(1, min(20, int(getattr(engine, "discovery_target_count", self.minimum_dispatch_candidates))))
         targets_seen = 0
         errors = []
         run_index = int(os.getenv("GITHUB_RUN_NUMBER") or os.getenv("GITHUB_RUN_ID") or "0")
-        batch = get_catalyst_batch(run_index, batch_size=5)
+        batch = get_catalyst_batch(run_index, batch_size=20)
         try:
-            # Prefer explicit OSM email metadata before HTML directory fallbacks.
-            try:
-                direct_contacts = engine._overpass("commercial contacts with explicit email tags")
-                targets_seen += len(direct_contacts)
-                if direct_contacts:
-                    stage_results(direct_contacts)
-            except Exception as exc:
-                errors.append("OVERPASS_" + type(exc).__name__)
+            # Give the 20 official-site targets first use of the bounded crawl
+            # window; slow public mirrors must not starve this primary fallback.
             for target in batch:
                 if int(staged_count()) >= goal:
                     break
@@ -112,6 +107,16 @@ class QueueCatalyst:
                     stage_results([target])
                 except Exception as exc:
                     errors.append(type(exc).__name__)
+            # OSM direct-email metadata is a secondary fallback if official-site
+            # crawling did not produce enough eligible, registry-verified leads.
+            if int(staged_count()) < goal and (engine.deadline is None or time.monotonic() < engine.deadline):
+                try:
+                    direct_contacts = engine._overpass("commercial contacts with explicit email tags")
+                    targets_seen += len(direct_contacts)
+                    if direct_contacts:
+                        stage_results(direct_contacts)
+                except Exception as exc:
+                    errors.append("OVERPASS_" + type(exc).__name__)
             if int(staged_count()) < goal:
                 public_targets = engine._catalog_results()
                 targets_seen += len(public_targets)
@@ -132,7 +137,7 @@ class QueueCatalyst:
                     "error": type(exc).__name__}
 
 
-def get_catalyst_batch(run_index: int = 0, batch_size: int = 5) -> list[dict]:
+def get_catalyst_batch(run_index: int = 0, batch_size: int = 20) -> list[dict]:
     """Rotate official-site crawl targets; never invent mailbox or consent data.
 
     Returned rows are discovery targets only. A lead must still be extracted from

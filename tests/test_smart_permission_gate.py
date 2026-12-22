@@ -19,6 +19,10 @@ def corporate_lia(email="info@example.co.uk", **overrides):
     row = {
         "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact",
         "public_business_context": True, "corporate_subscriber_verified": True,
+        "corporate_registry_verified": True,
+        "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
+        "corporate_registry_id": "12345678", "corporate_registry_name": "Example Limited",
+        "corporate_registry_entity_type": "limited_company",
         "business_relevance_score": 0.9,
         "lia_purpose": "B2B software development services outreach",
         "lia_necessity": "The published business email is the available direct professional contact channel",
@@ -67,8 +71,10 @@ def test_canada_does_not_get_blanket_legitimate_interest_route():
 
 
 def test_unverified_public_source_or_corporate_status_fails_closed():
+    row = corporate_lia(corporate_subscriber_verified=False, corporate_registry_verified=False,
+                        corporate_registry_url="", corporate_registry_id="", corporate_registry_name="")
     with pytest.raises(PermissionGateError, match="CORPORATE_SUBSCRIBER_NOT_VERIFIED"):
-        verify_permission(corporate_lia(corporate_subscriber_verified=False))
+        verify_permission(row)
 
 
 def test_explicit_consent_is_independent_from_lia():
@@ -107,5 +113,100 @@ def test_validation_returns_exact_suppression_and_permission_codes():
     row = corporate_lia()
     digest = hashlib.sha256(b"info@example.co.uk").hexdigest()
     assert validate_lead_compliance(row, {digest}) == (False, "SUPPRESSED")
-    unverified = corporate_lia(source_reference="")
+    unverified = corporate_lia(source_reference="", corporate_registry_verified=False)
     assert validate_lead_compliance(unverified, set()) == (False, "PERMISSION_NOT_VERIFIED")
+
+
+def test_generic_role_mailbox_and_mx_do_not_prove_corporate_subscriber():
+    row = corporate_lia()
+    row.update(corporate_registry_verified=False, corporate_registry_url="",
+               corporate_registry_id="", corporate_registry_name="")
+    with pytest.raises(PermissionGateError, match="CORPORATE_SUBSCRIBER_NOT_VERIFIED"):
+        verify_permission(row)
+
+
+def test_website_business_content_requires_entity_review_without_registry():
+    row = corporate_lia()
+    row.update(corporate_registry_verified=False, corporate_registry_url="",
+               corporate_registry_id="", corporate_registry_name="",
+               website_crawl_evidence={"business_content_verified": True, "proof_urls": ["https://example.co.uk/about"]})
+    with pytest.raises(PermissionGateError, match="CORPORATE_SUBSCRIBER_NOT_VERIFIED"):
+        verify_permission(row)
+
+
+def test_personal_email_provider_never_counts_as_corporate_subscriber():
+    row = corporate_lia("person@gmail.com")
+    row.update(corporate_registry_verified=True)
+    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+        verify_permission(row)
+
+
+def test_official_company_registry_evidence_verifies_corporate_subscriber():
+    from core.lead_gatekeeper import verify_corporate_subscriber
+    ok, reason = verify_corporate_subscriber(corporate_lia())
+    assert ok is True
+    assert reason == "OFFICIAL_CORPORATE_REGISTRY_VERIFIED"
+
+
+
+def test_companies_house_api_verifies_active_limited_company(monkeypatch):
+    import json
+    from io import BytesIO
+    from core import lead_gatekeeper
+
+    class Response:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return json.dumps({
+                "company_status": "active",
+                "type": "ltd",
+                "company_name": "Example Limited",
+            }).encode()
+
+    monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "test-api-key")
+    monkeypatch.setattr(lead_gatekeeper, "urlopen", lambda _request, timeout: Response())
+    row = corporate_lia()
+    row.update(corporate_registry_verified=False,
+               corporate_registry_id="12345678",
+               corporate_registry_url="",
+               corporate_registry_entity_type="")
+    ok, reason = lead_gatekeeper.verify_corporate_subscriber(row)
+    assert ok is True
+    assert reason == "COMPANIES_HOUSE_ACTIVE_ENTITY_VERIFIED"
+    assert row["corporate_subscriber_verified"] is True
+
+
+def test_companies_house_inactive_entity_does_not_pass(monkeypatch):
+    import json
+    from core import lead_gatekeeper
+
+    class Response:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return json.dumps({"company_status": "dissolved", "type": "ltd"}).encode()
+
+    monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "test-api-key")
+    monkeypatch.setattr(lead_gatekeeper, "urlopen", lambda _request, timeout: Response())
+    row = corporate_lia(corporate_registry_verified=False,
+                        corporate_registry_id="12345678",
+                        corporate_registry_url="")
+    ok, _reason = lead_gatekeeper.verify_corporate_subscriber(row)
+    assert ok is False
+
+
+
+def test_us_business_lia_does_not_require_uk_corporate_subscriber_registry():
+    row = corporate_lia("info@example.com", country="US")
+    row.update(corporate_registry_verified=False, corporate_registry_url="",
+               corporate_registry_id="", corporate_registry_name="")
+    audit = verify_permission(row)
+    assert audit["legal_basis"] == "legitimate_interest"
+    assert audit["jurisdiction"] == "US"

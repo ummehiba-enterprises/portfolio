@@ -5,10 +5,15 @@ never creates consent or proves a corporate subscriber / LIA.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
+import os
 import re
+from urllib.parse import urlparse
 from datetime import datetime, timezone
 from typing import Any
+from urllib.request import Request, urlopen
 
 import dns.resolver
 from core.compliance_matrix import detect_jurisdiction
@@ -19,9 +24,14 @@ VALID_CONSENT_TYPES = frozenset({
 PERSONAL_EMAIL_DOMAINS = frozenset({
     "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "outlook.com",
     "hotmail.com", "live.com", "icloud.com", "proton.me", "protonmail.com",
-    "aol.com", "mail.com", "gmx.com", "yandex.com",
+    "aol.com", "mail.com", "gmx.com", "yandex.com", "msn.com", "me.com",
 })
-GENERIC_MAILBOXES = frozenset({"info", "hello", "contact", "sales", "team", "enquiries", "support", "office"})
+OFFICIAL_CORPORATE_REGISTRY_HOSTS = frozenset({
+    "find-and-update.company-information.service.gov.uk",
+    "companieshouse.gov.uk",
+    "sec.gov",
+})
+GENERIC_MAILBOXES = frozenset({"info", "hello", "contact", "sales", "team", "enquiries", "support", "office", "admin"})
 SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "freelance", "self_employed", "self-employed", "individual"})
 
 
@@ -71,6 +81,79 @@ def check_dns_mx(domain: str) -> bool:
         return False
 
 
+def _companies_house_lookup(company_number: str, api_key: str) -> dict[str, Any]:
+    """Query the official UK Companies House API using a supplied API key."""
+    if not re.fullmatch(r"[A-Z0-9]{6,10}", company_number.upper()):
+        return {}
+    token = base64.b64encode((api_key + ":").encode("utf-8")).decode("ascii")
+    request = Request(
+        "https://api.company-information.service.gov.uk/company/" + company_number.upper(),
+        headers={"Authorization": "Basic " + token, "Accept": "application/json",
+                 "User-Agent": "UmmehibaCorporateVerification/1.0"},
+    )
+    try:
+        with urlopen(request, timeout=4.0) as response:
+            if response.status != 200:
+                return {}
+            payload = json.loads(response.read(200000).decode("utf-8", "replace"))
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        return {}
+
+
+def verify_corporate_subscriber(candidate: dict[str, Any]) -> tuple[bool, str]:
+    """Verify corporate legal form from official registry evidence, not MX/mailbox syntax.
+
+    A business website crawl is retained as evidence of business activity, but a
+    sole trader can own a domain and publish a contact page. It therefore routes
+    the record to entity review rather than granting automatic corporate status.
+    """
+    email = str(candidate.get("email") or "").strip().lower()
+    if email.count("@") != 1:
+        return False, "INVALID_EMAIL"
+    domain = email.rsplit("@", 1)[-1]
+    if domain in PERSONAL_EMAIL_DOMAINS:
+        return False, "PERSONAL_EMAIL_PROVIDER"
+    declared_type = str(candidate.get("business_type") or candidate.get("entity_type") or "").strip().lower()
+    if declared_type.replace("-", "_") in {"sole_trader", "sole trader", "freelancer", "self_employed", "individual"}:
+        return False, "SOLE_TRADER_OR_INDIVIDUAL"
+
+    registry_url = str(candidate.get("corporate_registry_url") or "").strip()
+    registry_host = (urlparse(registry_url).hostname or "").lower()
+    registry_id = str(candidate.get("corporate_registry_id") or "").strip().upper()
+    registry_name = str(candidate.get("corporate_registry_name") or "").strip()
+    registry_entity_type = str(candidate.get("corporate_registry_entity_type") or "").strip().lower()
+    if (candidate.get("corporate_registry_verified") is True
+            and registry_host in OFFICIAL_CORPORATE_REGISTRY_HOSTS
+            and bool(registry_id and registry_name)
+            and registry_entity_type in {"limited_company", "company", "llc", "corporation", "plc", "llp", "incorporated"}):
+        return True, "OFFICIAL_CORPORATE_REGISTRY_VERIFIED"
+
+    # When a UK company number is visible on the official business site, verify
+    # its current legal status against Companies House. Missing API credentials
+    # or failed lookups never cause an automatic pass.
+    api_key = str(os.getenv("COMPANIES_HOUSE_API_KEY", "")).strip()
+    country = str(candidate.get("country") or candidate.get("client_country") or "").strip().upper()
+    if api_key and country in {"UK", "GB", "UNITED KINGDOM"} and registry_id:
+        record = _companies_house_lookup(registry_id, api_key)
+        company_type = str(record.get("type") or "").lower()
+        if record.get("company_status") == "active" and company_type in {"ltd", "plc", "llp", "private-unlimited"}:
+            candidate["corporate_registry_verified"] = True
+            candidate["corporate_registry_url"] = "https://find-and-update.company-information.service.gov.uk/company/" + registry_id
+            candidate["corporate_registry_name"] = str(record.get("company_name") or registry_name)
+            candidate["corporate_registry_entity_type"] = company_type
+            candidate["corporate_subscriber_verified"] = True
+            return True, "COMPANIES_HOUSE_ACTIVE_ENTITY_VERIFIED"
+
+    if candidate.get("website_crawl_evidence"):
+        return False, "WEBSITE_BUSINESS_EVIDENCE_REQUIRES_ENTITY_REVIEW"
+    local = email.rsplit("@", 1)[0].split("+", 1)[0].lower()
+    if local in GENERIC_MAILBOXES:
+        return False, "GENERIC_MAILBOX_IS_NOT_ENTITY_PROOF"
+    if check_dns_mx(domain):
+        return False, "MX_AND_PUBLIC_DOMAIN_REQUIRE_ENTITY_REVIEW"
+    return False, "CORPORATE_SUBSCRIBER_NOT_VERIFIED"
+
 def _valid_timestamp(value: str) -> str:
     try:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -116,10 +199,6 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         raise PermissionGateError("PERMISSION_NOT_VERIFIED")
     if candidate.get("public_business_context") is not True:
         raise PermissionGateError("PERMISSION_NOT_VERIFIED")
-    # A mailbox/domain pattern cannot establish the legal form of the recipient.
-    if candidate.get("corporate_subscriber_verified") is not True:
-        raise PermissionGateError("CORPORATE_SUBSCRIBER_NOT_VERIFIED")
-
     # Canada (CASL), Australia, and EU ePrivacy rules are not equivalent to
     # CAN-SPAM / UK PECR. No blanket global LIA permission is inferred here.
     if jurisdiction == "CA":
@@ -130,6 +209,15 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         raise PermissionGateError("EU_EPRIVACY_REVIEW_REQUIRED")
     if jurisdiction not in {"UK", "US"}:
         raise PermissionGateError("JURISDICTION_REVIEW_REQUIRED")
+
+    # UK PECR distinguishes corporate from individual subscribers. The US
+    # CAN-SPAM regime has no equivalent corporate-subscriber test, so do not
+    # impose a UK registry requirement on US business contacts.
+    if jurisdiction == "UK":
+        corporate_verified, corporate_reason = verify_corporate_subscriber(candidate)
+        if not corporate_verified:
+            raise PermissionGateError("CORPORATE_SUBSCRIBER_NOT_VERIFIED:" + corporate_reason)
+        candidate["corporate_subscriber_verified"] = True
 
     purpose = str(candidate.get("lia_purpose") or "").strip()
     necessity = str(candidate.get("lia_necessity") or "").strip()

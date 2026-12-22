@@ -12,12 +12,12 @@ class EmptyDB:
         return []
 
 
-def test_catalyst_batch_rotates_five_official_site_targets_without_fabricated_contact_data():
-    first = get_catalyst_batch(run_index=0, batch_size=5)
-    second = get_catalyst_batch(run_index=1, batch_size=5)
+def test_catalyst_batch_rotates_twenty_official_site_targets_without_fabricated_contact_data():
+    first = get_catalyst_batch(run_index=0, batch_size=20)
+    second = get_catalyst_batch(run_index=1, batch_size=20)
 
-    assert len(first) == len(second) == 5
-    assert len({row["url"] for row in first}) == 5
+    assert len(first) == len(second) == 20
+    assert len({row["url"] for row in first}) == 20
     assert {row["url"] for row in first}.isdisjoint({row["url"] for row in second})
     assert all(row["source"] == "direct_official_site_feed" for row in first + second)
     assert all("email" not in row and "consent_type" not in row
@@ -48,9 +48,9 @@ def test_serpapi_429_opens_per_run_circuit_and_never_retries():
     assert len(calls) == 1
 
 
-def test_overpass_query_declares_three_second_server_timeout():
+def test_overpass_query_declares_sixty_second_server_timeout():
     query = OverpassDirectEmailExtractor.query_for(51.5072, -0.1276)
-    assert "[timeout:3]" in query
+    assert "[timeout:60]" in query
 
 
 def test_catalyst_batch_is_the_same_batch_used_by_prime(monkeypatch):
@@ -59,6 +59,7 @@ def test_catalyst_batch_is_the_same_batch_used_by_prime(monkeypatch):
     seen = []
     class Engine:
         discovery_target_count = 2
+        deadline = None
         def _overpass(self, query):
             return []
         def _catalog_results(self):
@@ -66,8 +67,8 @@ def test_catalyst_batch_is_the_same_batch_used_by_prime(monkeypatch):
     def stage(rows):
         seen.extend(rows)
     result = catalyst.prime(Engine(), stage, staged_count=lambda: 0)
-    expected = get_catalyst_batch(run_index=1, batch_size=5)
-    assert result["batch_size"] == 5
+    expected = get_catalyst_batch(run_index=1, batch_size=20)
+    assert result["batch_size"] == 20
     assert [row["url"] for row in seen] == [row["url"] for row in expected]
 
 
@@ -87,10 +88,31 @@ def test_overpass_timeout_fails_over_to_second_endpoint_within_budget(monkeypatc
         return response()
 
     monkeypatch.setattr(discovery, "urlopen", fake_urlopen)
+    monkeypatch.setattr(discovery.time, "sleep", lambda _seconds: None)
     extractor = OverpassDirectEmailExtractor(
         endpoints=("https://primary.example/api", "https://fallback.example/api")
     )
     assert extractor.fetch(region="London", lat=51.5, lon=-0.1, country="UK") == []
     assert len(calls) == 2
-    assert calls[0][1] <= 1.5
+    assert calls[0][1] <= 60
     assert calls[1][0] == "https://fallback.example/api"
+
+
+
+def test_official_site_crawler_captures_business_content_and_company_number():
+    from core.hunter_discovery import DomainContactCrawler
+
+    page = """
+      <html><body>
+      <h1>Example Limited</h1>
+      <p>Our services and products help businesses.</p>
+      <p>About us and contact us.</p>
+      <p>Company number: 12345678</p>
+      <a href="mailto:info@example.co.uk">Contact</a>
+      </body></html>
+    """
+    crawler = DomainContactCrawler(lambda _url, **_kwargs: page)
+    assert crawler.crawl("https://example.co.uk") == ["info@example.co.uk"]
+    assert crawler.last_evidence["business_content_verified"] is True
+    assert crawler.last_evidence["company_number"] == "12345678"
+    assert crawler.last_evidence["pages_crawled"] == len(crawler.PATHS)

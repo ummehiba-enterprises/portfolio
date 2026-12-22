@@ -31,8 +31,8 @@ class FakeResolver:
         return [type("MX", (), {"exchange": "mx.example.test."})()]
 
 
-def test_serpapi_quota_exhaustion_uses_duckduckgo_and_overpass(monkeypatch):
-    calls = {"ddg": 0, "overpass": 0}
+def test_discovery_uses_keyless_duckduckgo_without_serpapi_dependency(monkeypatch):
+    calls = {"ddg": 0, "overpass": 0, "serp": 0}
 
     def http_get(url):
         if "serpapi.com" in url:
@@ -44,10 +44,11 @@ def test_serpapi_quota_exhaustion_uses_duckduckgo_and_overpass(monkeypatch):
     )
     monkeypatch.setattr(engine, "_ddg", lambda query: calls.__setitem__("ddg", calls["ddg"] + 1) or [])
     monkeypatch.setattr(engine, "_overpass", lambda query: calls.__setitem__("overpass", calls["overpass"] + 1) or [])
-    assert engine._serp("dental clinic") == []
+    monkeypatch.setattr(engine, "_serp", lambda query: calls.__setitem__("serp", calls["serp"] + 1) or [])
     engine._sources()
     assert calls["ddg"] > 0
-    assert calls["overpass"] == 1
+    assert calls["serp"] == 0
+    assert calls["overpass"] == 0
 
 
 def test_duckduckgo_extraction_keeps_public_founder_email_and_rejects_assets():
