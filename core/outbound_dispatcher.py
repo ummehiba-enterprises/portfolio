@@ -162,7 +162,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
 def _emit_dispatch_telemetry(summary: dict, env: dict) -> None:
     webhook = env.get("DISCORD_BOSS_WEBHOOK_URL") or env.get("DISCORD_BOSS_WEBHOOK")
     if not webhook: return
-    payload = {"content":"Outbound dispatcher: replies_sent={replies_sent}, cold_sent={cold_sent}, skipped={skipped}, bounce_rate={bounce_rate:.2%}, status={status}".format(**summary)}
+    payload = {"content":("Outbound dispatcher: replies_sent={replies_sent}, cold_sent={cold_sent}, skipped={skipped}, bounce_rate={bounce_rate:.2%}, status={status}\n\n🚦 Dispatch Handoff\nStaged this run: {staged_this_run}\nInspected: {inspected}\nEligible: {eligible}\nSent: {sent}\nResend IDs: {resend_ids}\nRejected reasons: {rejection_reasons}").format(**summary, resend_ids=summary.get("resend_message_ids", []), rejection_reasons=summary.get("rejection_reasons", {}))}
     req = Request(webhook, data=json.dumps(payload).encode(), method="POST", headers={"Content-Type":"application/json","User-Agent":"UmmeHiba-Agency-Bot/1.0"})
     try:
         with urlopen(req, timeout=8) as response: response.read()
@@ -170,13 +170,13 @@ def _emit_dispatch_telemetry(summary: dict, env: dict) -> None:
         # Telemetry failure must not re-send already accepted mail.
         pass
 
-def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sleep=time.sleep,mailer=None,now=None)->dict:
+def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sleep=time.sleep,mailer=None,now=None,staged_this_run:int=0)->dict:
     env=env or os.environ; current=now or _now()
     if env.get("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"OUTREACH_DISABLED"}
     if env.get("OUTBOUND_DISPATCHER_READY","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"DISPATCHER_NOT_READY"}
     if not env.get("PUBLIC_SITE_URL") or not env.get("UNSUBSCRIBE_HMAC_SECRET"): raise DispatchError("public URL and unsubscribe signing secret required")
     if len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) < 32: raise DispatchError("unsubscribe signing secret must be at least 32 bytes")
-    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]
+    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]; inspected=0; eligible=0; rejection_reasons={}
     _trace_agent_phases(run_id)
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
@@ -187,12 +187,26 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
     # The queued-reply phase may have slept; refresh the clock before cold outreach.
     current = _now()
-    for candidate in candidates:
-        if sent>=MAX_PER_RUN: skipped+=1; continue
+    for candidate in candidates[:20]:
+        if sent>=MAX_PER_RUN: break
+        inspected += 1
+        def reject(reason):
+            nonlocal skipped
+            skipped += 1
+            rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
+            logger.info("dispatch_rejected run_id=%s lead_id=%s reason=%s", run_id, candidate.get("lead_id"), reason)
+        if not candidate.get("subject"):
+            reject("missing_subject"); continue
+        if not candidate.get("text") or not candidate.get("html"):
+            reject("missing_body"); continue
+        if not candidate.get("outbound_approved"):
+            reject("missing_permission"); continue
+        if not candidate.get("mx_verified"):
+            reject("mx_failed"); continue
         email=canonical_email(str(candidate.get("email","")))
-        if not email or len(email)>254 or email.count("@")!=1: skipped+=1; errors.append("INVALID_EMAIL"); continue
-        if candidate.get("tier_label") not in TIERS: skipped+=1; errors.append("INVALID_TIER"); continue
-        if not candidate.get("mx_verified") or not candidate.get("outbound_approved"): skipped+=1; errors.append("CONTACT_NOT_VERIFIED_OR_APPROVED"); continue
+        if not email or len(email)>254 or email.count("@")!=1: reject("missing_permission"); errors.append("INVALID_EMAIL"); continue
+        if candidate.get("tier_label") not in TIERS: reject("missing_permission"); errors.append("INVALID_TIER"); continue
+        if not candidate.get("mx_verified") or not candidate.get("outbound_approved"): reject("mx_failed" if not candidate.get("mx_verified") else "missing_permission"); errors.append("CONTACT_NOT_VERIFIED_OR_APPROVED"); continue
         suppression_rows = db.request("suppression_list", query="select=canonical_email,email_hash&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+email_hash(email)+")")
         suppression_set = set()
         for item in suppression_rows:
@@ -206,32 +220,35 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if not gate_ok:
             record_gate_decision(db, gate_lead, rejection_reason=gate_reason)
             errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason)
-            skipped += 1; continue
+            reject("suppressed" if gate_reason == "SUPPRESSED" else "missing_permission"); errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason); continue
         permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "consent_type", "consent_source", "consent_reference", "consent_granted_at") if key in candidate}
         compliance_lead=dict(candidate.get("compliance") or {})
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
-        if not compliant: skipped+=1; errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
+        if not compliant: reject("missing_permission"); errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
         digest=email_hash(email)
         if ledger_recipient_exists(db,digest):
-            skipped+=1; errors.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
+            reject("duplicate_in_ledger"); errors.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
         suppressed=db.request("suppression_list",query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
         if suppressed:
+            rejection_reasons["suppressed"] = rejection_reasons.get("suppressed", 0) + 1
+            skipped += 1
             suppression_row={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"none","status":"SUPPRESSED","source":"COLD_OUTREACH","metadata":{"reason":"SUPPRESSION_LIST_MATCH"}}
             db.request("outbound_delivery_ledger",method="POST",body=suppression_row,prefer="return=representation")
-            skipped+=1; errors.append("SUPPRESSED"); continue
+            errors.append("SUPPRESSED"); continue
         # Any active public contact rate-limit record for the recipient hash blocks.
         limits=db.request("public_contact_rate_limits",query="select=id&contact_hash=eq."+digest+"&limit=1")
-        if limits: skipped+=1; errors.append("RATE_LIMITED"); continue
+        if limits: reject("suppressed"); errors.append("RATE_LIMITED"); continue
         recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
-        if len(recent)>=MAX_PER_24H: skipped+=1; errors.append("ROLLING_24H_CAP"); break
+        if len(recent)>=MAX_PER_24H: reject("missing_permission"); errors.append("ROLLING_24H_CAP"); break
         stamps=[_parse(row["sent_at"]) for row in recent if row.get("sent_at")]
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
-            skipped+=1; errors.append("MINIMUM_GAP"); break
+            reject("missing_permission"); errors.append("MINIMUM_GAP"); break
+        eligible += 1
         # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
         claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"resend" if env.get("RESEND_API_KEY") else "smtp","status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
         try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
-        except DispatchError as exc: skipped+=1; errors.append("CLAIM_FAILED"); continue
+        except DispatchError as exc: reject("duplicate_in_ledger"); errors.append("CLAIM_FAILED"); continue
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
         compliance_headers.pop("From", None)
         headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
@@ -264,7 +281,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent<MAX_PER_RUN and len(candidates)>sent:
             sleep(MIN_GAP_SECONDS)
             current=_now()
-    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY"}
+    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":max(0,inspected-eligible),"rejection_reasons":rejection_reasons}
     _emit_dispatch_telemetry(summary, env)
     return summary
 
@@ -326,10 +343,9 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
                 "business_relevance_score":hints.get("business_relevance_score"),"lia_basis":hints.get("lia_basis"),
                 "public_business_context":hints.get("public_business_context"),"subject_is_truthful":hints.get("subject_is_truthful")}})
         return result
-    # Only the two highest-value eligible leads are loaded per run. The
-    # dispatcher still enforces the independent rolling cap, suppression,
-    # compliance, recipient-hash ledger claim and minimum send interval.
-    query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&order=recommended_quote_usd.desc,created_at.asc&limit=2"
+    # Inspect up to 20 newest READY_FOR_DISPATCH rows; dispatch_batch applies
+    # per-record permission, suppression, compliance, ledger and throttle gates.
+    query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status,created_at&status=eq.READY_FOR_DISPATCH&order=created_at.desc&limit=20"
     candidates=convert(db.request("platform_leads",query=query))
     if discover and len(candidates)<2 and os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()=="true":
         from core.hunter_discovery import HunterDiscoveryEngine
