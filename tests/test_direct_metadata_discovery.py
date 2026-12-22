@@ -8,7 +8,6 @@ from core.outbound_dispatcher import email_hash
 from core import outbound_dispatcher as dispatcher
 from core import sales_orchestrator
 from core import lead_gatekeeper
-from core.lead_gatekeeper import sandbox_consent_metadata
 
 
 @pytest.fixture(autouse=True)
@@ -106,8 +105,7 @@ def test_gatekeeper_mx_and_canonical_hash_duplicate_suppression():
     try:
         sales_orchestrator.stage_candidate_lead(
             {"email": "F.o.o+sales@gmail.com", "company": "Duplicate", "country": "US",
-             "tier_key": "professional", "lia_basis": "Published commercial inquiry address.",
-             **sandbox_consent_metadata("pytest://direct-metadata/duplicate")},
+             "tier_key": "professional"},
             db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "x" * 40}, resolver=GoodResolver()
         )
         assert False, "Previously contacted canonical recipient must be rejected"
@@ -123,8 +121,12 @@ def test_staging_enforces_scope_tier_and_minimum_price(monkeypatch):
         {"email": "hello@example.com", "company": "Example Co", "country": "US",
          "tier_key": "professional", "source": "overpass_direct",
          "source_reference": "https://www.openstreetmap.org/node/123",
-         "lia_basis": "Published commercial inquiry contact relevant to the offered service.",
-         **sandbox_consent_metadata("pytest://direct-metadata/staging")},
+         "source_reference": "https://www.openstreetmap.org/node/123",
+         "public_business_context": True, "corporate_subscriber_verified": True,
+         "business_relevance_score": 0.9,
+         "lia_purpose": "B2B software development services outreach",
+         "lia_necessity": "Published business email is the available direct professional contact channel",
+         "lia_balancing": "One personalized message, opt-out included, no sensitive data"},
         db=db,
         env={"UNSUBSCRIBE_HMAC_SECRET": "x" * 40},
         resolver=GoodResolver(),
@@ -159,14 +161,21 @@ def test_dispatcher_sends_two_mocked_resend_messages_with_120_second_gap(monkeyp
 
     candidates = [{
         "lead_id": f"lead-{n}", "campaign_key": f"campaign-{n}",
-        "email": f"buyer{n}@example.com", "tier_label": dispatcher.TIERS[0],
+        "email": f"buyer{n}@example.com", "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
+        "country": "US", "source_reference": "https://example.com/contact",
+        "public_business_context": True, "corporate_subscriber_verified": True,
+        "legal_basis": "legitimate_interest",
+        "lia_purpose": "B2B software development services outreach",
+        "lia_necessity": "Published business email is the available direct professional contact channel",
+        "lia_balancing": "One personalized message, opt-out included, no sensitive data",
         "subject": "Relevant business platform idea",
         "text": "A concise business-relevant note with an unsubscribe option.",
         "html": "<p>A concise business-relevant note.</p>",
         "mx_verified": True, "outbound_approved": True,
         "compliance": {
-            "client_country": "US", "business_relevance_score": 0.9,
-            "lia_basis": "Public commercial listing with documented relevance.",
+            "client_country": "US", "legal_basis": "legitimate_interest", "corporate_subscriber_verified": True,
+            "business_relevance_score": 0.9,
+            "lia_basis": "B2B software development services outreach",
             "public_business_context": True, "subject_is_truthful": True,
         },
     } for n in (1, 2)]
