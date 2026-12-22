@@ -125,7 +125,7 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
         "Gatekeeper": "OK" if mx_verified > 0 else ("DEGRADED" if discovered > 0 else "STANDBY"),
         "Strategist": "OK" if staged > 0 else ("ACTIVE" if mx_verified > 0 else "STANDBY"),
         "Copywriter": "OK" if staged > 0 or sent > 0 else "STANDBY",
-        "Dispatcher": "OK" if sent > 0 else ("ACTIVE" if staged > 0 else "STANDBY"),
+        "Sentinel": "OK" if sent > 0 else ("ACTIVE" if staged > 0 else "STANDBY"),
         "Closer": "OK" if inbound > 0 or payment_intents > 0 else "STANDBY",
         "Settlement": "OK" if ipn_verified > 0 else "STANDBY",
         "Booster": "OK" if str(counts.get("booster_status", "")).upper() == "OK" else ("ACTIVE" if sent > 0 else "STANDBY"),
