@@ -176,7 +176,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if env.get("OUTBOUND_DISPATCHER_READY","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"DISPATCHER_NOT_READY"}
     if not env.get("PUBLIC_SITE_URL") or not env.get("UNSUBSCRIBE_HMAC_SECRET"): raise DispatchError("public URL and unsubscribe signing secret required")
     if len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) < 32: raise DispatchError("unsubscribe signing secret must be at least 32 bytes")
-    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]; inspected=int(pre_inspected or 0); eligible=0; rejection_reasons=dict(pre_rejection_reasons or {})
+    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]; inspected=int(pre_inspected or 0); eligible=0; rejected=sum((pre_rejection_reasons or {}).values()); rejection_reasons=dict(pre_rejection_reasons or {})
     _trace_agent_phases(run_id)
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
@@ -190,8 +190,9 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     for candidate in candidates[:20]:
         if sent>=MAX_PER_RUN: break
         def reject(reason):
-            nonlocal skipped
+            nonlocal skipped, rejected
             skipped += 1
+            rejected += 1
             rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
             logger.info("dispatch_rejected run_id=%s lead_id=%s reason=%s", run_id, candidate.get("lead_id"), reason)
         if not candidate.get("subject"):
@@ -230,8 +231,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             reject("duplicate_in_ledger"); errors.append("ALREADY_DISPATCHED_IN_LEDGER"); continue
         suppressed=db.request("suppression_list",query="select=id&or=(canonical_email.eq."+quote(email,safe="@.")+",email_hash.eq."+digest+")&limit=1")
         if suppressed:
-            rejection_reasons["suppressed"] = rejection_reasons.get("suppressed", 0) + 1
-            skipped += 1
+            reject("suppressed")
             suppression_row={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"none","status":"SUPPRESSED","source":"COLD_OUTREACH","metadata":{"reason":"SUPPRESSION_LIST_MATCH"}}
             db.request("outbound_delivery_ledger",method="POST",body=suppression_row,prefer="return=representation")
             errors.append("SUPPRESSED"); continue
@@ -280,7 +280,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent<MAX_PER_RUN and len(candidates)>sent:
             sleep(MIN_GAP_SECONDS)
             current=_now()
-    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":max(0,inspected-eligible),"rejection_reasons":rejection_reasons}
+    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":rejected,"rejection_reasons":rejection_reasons}
     _emit_dispatch_telemetry(summary, env)
     return summary
 
