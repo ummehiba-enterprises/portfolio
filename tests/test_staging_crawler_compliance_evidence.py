@@ -32,14 +32,14 @@ def test_crawler_extracts_contact_about_and_legal_entity_evidence_for_five_sites
 def test_role_relevance_requires_published_contact_and_no_objection_evidence():
     ok, evidence = _infer_role_relevance(
         {"url": "https://clinic.example/contact", "niche": "medical_dental"},
-        email="contact@clinic.example",
-        email="contact@clinic.example",
         {
             "domain": "clinic.example",
             "contact_page_urls": ["https://clinic.example/contact"],
+            "published_emails": ["contact@clinic.example"],
             "publicly_published": True,
             "no_unsolicited_statement": True,
         },
+        email="contact@clinic.example",
     )
     assert ok is True
     assert evidence["category_match"] is True
@@ -50,12 +50,13 @@ def test_role_relevance_requires_published_contact_and_no_objection_evidence():
         {
             "domain": "clinic.example",
             "contact_page_urls": ["https://clinic.example/contact"],
+            "published_emails": ["contact@clinic.example"],
             "publicly_published": True,
             "no_unsolicited_statement": False,
         },
+        email="contact@clinic.example",
     )
     assert blocked is False
-
 
 def test_stage_payload_includes_database_required_columns(monkeypatch):
     class FakeDB:
