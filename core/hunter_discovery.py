@@ -184,6 +184,7 @@ class DomainContactCrawler:
             "domain": host,
             "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
             "publicly_published": publicly_published,
+            "published_emails": sorted(found),
             "no_unsolicited_statement": no_unsolicited_statement and publicly_published and pages_crawled > 0,
             "legal_entity_markers": sorted(legal_entity_markers),
             "legal_entity_name": legal_entity_name,
@@ -345,7 +346,7 @@ class OverpassDirectEmailExtractor:
         return []
 
 
-def _infer_role_relevance(result: dict, website_evidence: dict) -> tuple[bool, dict]:
+def _infer_role_relevance(result: dict, website_evidence: dict, *, email: str = "") -> tuple[bool, dict]:
     """Infer category relevance only from a published official-business source."""
     source_url = str(
         (website_evidence.get("contact_page_urls") or website_evidence.get("proof_urls") or [result.get("url") or result.get("source_reference") or ""])[0]
@@ -357,7 +358,9 @@ def _infer_role_relevance(result: dict, website_evidence: dict) -> tuple[bool, d
         "professional_services", "hospitality",
     }
     category_match = category in known_categories
-    published = website_evidence.get("publicly_published") is True
+    published = email.lower() in {
+        str(item).lower() for item in (website_evidence.get("published_emails") or [])
+    }
     source_host = _host(source_url) if source_url else ""
     same_site = bool(
         source_url.startswith(("https://", "http://"))
@@ -388,6 +391,9 @@ class HunterDiscoveryEngine:
         self.clock = clock
         self.deadline = None
         self.serpapi_circuit_open = False
+        self.crawler_pages = 0
+        self.contacts_extracted = 0
+        self.mx_verified = 0
 
     def _fetch(self, url):
         if self.deadline is not None and time.monotonic() >= self.deadline:
@@ -529,6 +535,8 @@ class HunterDiscoveryEngine:
         title=result.get("title") or host or "Local commercial business"
         crawler = DomainContactCrawler(self._fetch, deadline=self.deadline) if url else None
         crawled_emails = crawler.crawl(url) if crawler else []
+        if crawler:
+            self.crawler_pages += int(crawler.last_evidence.get("pages_crawled", 0) or 0)
         direct_emails = (
             [result["email"]]
             if result.get("source") in {"overpass", "overpass_direct"} and result.get("email")
@@ -536,7 +544,6 @@ class HunterDiscoveryEngine:
         )
         emails = sorted(set(crawled_emails + direct_emails))
         website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": [], "publicly_published": False}
-        role_relevance, role_evidence = _infer_role_relevance(result, website_evidence)
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
@@ -549,6 +556,7 @@ class HunterDiscoveryEngine:
                 if result.get("source")!="overpass" or not result.get("public_listing"): continue
             elif not _business_domain_context(email,url,public_listing): continue
             if email.startswith(("privacy@","abuse@","postmaster@","security@")): continue
+            role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
             found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
                 "tier_key":"starter" if no_website else "professional",
                 "pitch_variant":"custom_web_platform_mvp" if no_website else None,
@@ -556,7 +564,9 @@ class HunterDiscoveryEngine:
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
                 "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,
-                "publicly_published":website_evidence.get("publicly_published") is True,
+                "publicly_published": email in {
+                    str(item).lower() for item in (website_evidence.get("published_emails") or [])
+                },
                 "no_unsolicited_statement":website_evidence.get("no_unsolicited_statement") is True,
                 "business_role_relevance_confirmed": role_relevance,
                 "business_role_relevance_evidence": role_evidence,
@@ -579,6 +589,7 @@ class HunterDiscoveryEngine:
                 "transparency_notice_included": result.get("transparency_notice_included") is True,
                 "source":result.get("source"),
                 "source_reference": (website_evidence.get("contact_page_urls") or website_evidence.get("proof_urls") or [result.get("source_reference") or url])[0]})
+        self.contacts_extracted += len(found)
         return found
 
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
@@ -589,7 +600,7 @@ class HunterDiscoveryEngine:
         self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
-            return {"discovered": 0, "staged": 0, "rejected": 0, "reason": "OUTREACH_DISABLED"}
+            return {"discovered": 0, "staged": 0, "rejected": 0, "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, "reason": "OUTREACH_DISABLED"}
 
         def process(results):
             # Queue every grounded business prospect (including no-email/no-website)
@@ -618,6 +629,7 @@ class HunterDiscoveryEngine:
                         if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
                             rejected.append("DUPLICATE"); record_gate_decision(self.db, candidate, rejection_reason="DUPLICATE"); continue
                         staged_result = stage_candidate_lead(candidate, db=self.db, env=self.env)
+                        self.mx_verified += 1
                         audit = (staged_result.get("permission_audit") or {})
                         record_gate_decision(self.db, candidate, legal_basis=audit.get("legal_basis", ""),
                             jurisdiction=audit.get("jurisdiction", ""), email_type=audit.get("email_type", ""),
@@ -661,7 +673,7 @@ class HunterDiscoveryEngine:
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, 
                     "junk_domains_filtered": len(junk_refs),
                     "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                     "passed_consent": passed_bases.count("consent"),
@@ -686,7 +698,7 @@ class HunterDiscoveryEngine:
             else:
                 process(self._catalog_results())
             if len(staged) >= target_count:
-                return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+                return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                         "junk_domains_filtered": len(junk_refs),
                         "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                         "passed_consent": passed_bases.count("consent"),
@@ -696,7 +708,7 @@ class HunterDiscoveryEngine:
                         "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
-        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                 "junk_domains_filtered": len(junk_refs),
                 "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                 "passed_consent": passed_bases.count("consent"),

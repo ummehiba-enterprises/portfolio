@@ -94,8 +94,11 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       "unsubscribe_functional":True,
       **permission_audit,
       "lia_purpose":candidate.get("lia_purpose"),"lia_necessity":candidate.get("lia_necessity"),"lia_balancing":candidate.get("lia_balancing"),"source_url":permission_audit.get("source_url"),"consent_type":permission_audit.get("consent_type"),"opt_out_included":permission_audit.get("opt_out_included")}
+    run_id = str(env.get("GITHUB_RUN_ID") or env.get("GITHUB_RUN_NUMBER") or "manual")
     row={"platform": "b2b_outreach",
-      "job_id": str(env.get("GITHUB_RUN_ID") or env.get("GITHUB_RUN_NUMBER") or "manual"),
+      # platform_leads has UNIQUE(platform, job_id); include the recipient
+      # digest so multiple leads in one Actions run can all be staged.
+      "job_id": f"{run_id}:{digest}",
       "title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
       "canonical_email":email,"tier_key":tier,"tier_label":TIER_LABELS[tier],"recommended_quote_usd":base,
       "client_country":str(candidate.get("country") or "GLOBAL"),"contact_hints":hints,"status":"READY_FOR_DISPATCH"}

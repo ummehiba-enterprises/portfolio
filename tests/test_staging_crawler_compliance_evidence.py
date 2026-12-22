@@ -22,6 +22,7 @@ def test_crawler_extracts_contact_about_and_legal_entity_evidence_for_five_sites
         assert f"info@{domain}" in emails
         assert evidence["pages_crawled"] >= 5
         assert evidence["publicly_published"] is True
+        assert f"info@{domain}" in evidence["published_emails"]
         assert evidence["legal_entity_text_verified"] is True
         assert evidence["registration_numbers"]
         assert evidence["contact_page_urls"]
@@ -34,9 +35,11 @@ def test_role_relevance_requires_published_contact_and_no_objection_evidence():
         {
             "domain": "clinic.example",
             "contact_page_urls": ["https://clinic.example/contact"],
+            "published_emails": ["contact@clinic.example"],
             "publicly_published": True,
             "no_unsolicited_statement": True,
         },
+        email="contact@clinic.example",
     )
     assert ok is True
     assert evidence["category_match"] is True
@@ -47,21 +50,24 @@ def test_role_relevance_requires_published_contact_and_no_objection_evidence():
         {
             "domain": "clinic.example",
             "contact_page_urls": ["https://clinic.example/contact"],
+            "published_emails": ["contact@clinic.example"],
             "publicly_published": True,
             "no_unsolicited_statement": False,
         },
+        email="contact@clinic.example",
     )
     assert blocked is False
-
 
 def test_stage_payload_includes_database_required_columns(monkeypatch):
     class FakeDB:
         def __init__(self):
             self.inserted = None
+            self.inserted_rows = []
 
         def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
             if method == "POST" and table == "platform_leads":
                 self.inserted = body
+                self.inserted_rows.append(body)
                 return [{"id": "lead-1"}]
             return []
 
@@ -96,7 +102,27 @@ def test_stage_payload_includes_database_required_columns(monkeypatch):
     )
     assert result["lead"]["id"] == "lead-1"
     assert db.inserted["platform"] == "b2b_outreach"
-    assert db.inserted["job_id"] == "987654"
+    assert db.inserted["job_id"] == "987654:" + sales.email_hash("sales@example.com")
+
+    second = sales.stage_candidate_lead(
+        {
+            "email": "support@example.com",
+            "company": "Example Ltd",
+            "country": "US",
+            "tier_key": "starter",
+            "public_business_context": True,
+            "business_relevance_score": 0.8,
+            "source_reference": "https://example.com/contact",
+            "website": "https://example.com",
+        },
+        db=db,
+        env={
+            "UNSUBSCRIBE_HMAC_SECRET": "x" * 40,
+            "GITHUB_RUN_ID": "987654",
+        },
+    )
+    assert second["lead"]["id"] == "lead-1"
+    assert db.inserted_rows[1]["job_id"] != db.inserted_rows[0]["job_id"]
 
 
 def test_direct_directory_email_lead_still_runs_website_crawler():
@@ -128,6 +154,8 @@ def test_direct_directory_email_lead_still_runs_website_crawler():
     )
     assert candidates
     assert candidates[0]["website_crawl_evidence"]["pages_crawled"] >= 5
+    assert engine.crawler_pages >= 5
+    assert engine.contacts_extracted >= 1
     assert candidates[0]["publicly_published"] is True
     assert candidates[0]["business_role_relevance_confirmed"] is True
     assert candidates[0]["source_reference"].startswith("https://clinic.au/")
@@ -158,3 +186,66 @@ def test_uk_website_entity_evidence_requires_domain_and_company_name_match(monke
     candidate["website"] = "https://unrelated.co.uk"
     ok, _ = verify_corporate_subscriber(candidate)
     assert ok is False
+
+
+def test_discovery_result_reports_mx_verified_successes(monkeypatch):
+    import core.hunter_discovery as hunter
+
+    class FakeDB:
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            return []
+
+    engine = hunter.HunterDiscoveryEngine(
+        db=FakeDB(),
+        env={"ENABLE_AUTONOMOUS_OUTREACH": "true"},
+    )
+    candidate = {
+        "email": "sales@example.com",
+        "company": "Example",
+        "source": "unit_test",
+        "source_reference": "https://example.com/contact",
+    }
+    monkeypatch.setattr(engine, "_sources", lambda: [{"url": "https://example.com", "source": "unit_test"}])
+    monkeypatch.setattr(engine, "_extract", lambda result: [candidate])
+    monkeypatch.setattr(hunter, "persist_research_prospects", lambda db, rows: 0)
+    monkeypatch.setattr(hunter, "purge_junk_domains", lambda db: 0)
+    monkeypatch.setattr(hunter, "record_gate_decision", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        hunter, "stage_candidate_lead",
+        lambda *args, **kwargs: {"permission_audit": {"legal_basis": "can_spam_compliant"}},
+    )
+
+    result = engine.discover_and_stage_candidates(target_count=1)
+    assert result["staged"] == 1
+    assert result["mx_verified"] == 1
+    assert result["crawler_pages"] == 0
+    assert result["contacts_extracted"] == 1
+
+
+def test_run_telemetry_persists_reported_mx_verification_count():
+    from scripts.run_sales_engine import _persist_telemetry
+
+    class FakeDB:
+        def __init__(self):
+            self.row = None
+
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            self.row = body
+            return [{"run_id": body["run_id"]}]
+
+    db = FakeDB()
+    ok = _persist_telemetry(
+        db,
+        {
+            "run_id": "test-run",
+            "discovered": 8,
+            "staged": 2,
+            "rejected": 6,
+            "mx_verified": 5,
+            "cold_sent": 0,
+            "replies_sent": 0,
+            "status": "PARTIAL",
+        },
+    )
+    assert ok is True
+    assert db.row["mx_verified_count"] == 5
