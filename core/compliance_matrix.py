@@ -48,23 +48,37 @@ def _domain(lead: Mapping[str, Any]) -> str:
             return value
     return ""
 
-def detect_jurisdiction(lead: Mapping[str, Any]) -> str:
+def detect_country_code(lead: Mapping[str, Any]) -> str:
+    """Resolve a country from explicit seed/address metadata and country-code TLDs.
+
+    Conflicting explicit country metadata and a country-code domain fail closed.
+    UK is always distinct from EU, including .co.uk and .uk domains.
+    """
     domain = _domain(lead)
-    declared_country = _country(lead.get("client_country"))
-    country = declared_country if declared_country not in {"", "GLOBAL", "UNKNOWN"} else _country(lead.get("country") or lead.get("website_country") or lead.get("address_country"))
+    tld_country = {
+        ".co.uk": "UK", ".uk": "UK", ".de": "DE", ".nl": "NL",
+        ".se": "SE", ".dk": "DK", ".fi": "FI", ".ie": "IE",
+        ".fr": "FR", ".it": "IT", ".es": "ES", ".pl": "PL",
+        ".at": "AT", ".be": "BE", ".bg": "BG", ".hr": "HR",
+        ".cy": "CY", ".cz": "CZ", ".ee": "EE", ".gr": "GR",
+        ".hu": "HU", ".lv": "LV", ".lt": "LT", ".lu": "LU",
+        ".mt": "MT", ".pt": "PT", ".ro": "RO", ".sk": "SK",
+        ".si": "SI",
+    }
+    tld_match = next((code for suffix, code in sorted(tld_country.items(), key=lambda item: -len(item[0])) if domain.endswith(suffix)), "")
+    declared = _country(lead.get("client_country") or lead.get("country") or lead.get("website_country") or lead.get("address_country"))
     geo = lead.get("geographic_metadata") or lead.get("geo") or {}
     if isinstance(geo, Mapping):
-        country = _country(geo.get("country_code") or geo.get("country") or country)
-    if domain.endswith(".co.uk") or domain.endswith(".uk"):
-        return "UK"
-    if domain.endswith(".de"):
-        return "EU"
-    if domain.endswith(".ca"):
-        return "CA"
-    if domain.endswith(".us"):
-        return "US"
-    if domain.endswith(".au"):
-        return "AU"
+        geo_country = _country(geo.get("country_code") or geo.get("country"))
+        if geo_country:
+            declared = geo_country
+    if tld_match and declared and declared != tld_match:
+        return "UNKNOWN"
+    return tld_match or declared
+
+
+def detect_jurisdiction(lead: Mapping[str, Any]) -> str:
+    country = detect_country_code(lead)
     if country in {"US", "UK", "CA", "AU"}:
         return country
     if country in EU_COUNTRIES:
