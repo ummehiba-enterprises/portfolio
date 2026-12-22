@@ -14,10 +14,10 @@ class EmptyDB:
 
 def test_catalyst_batch_rotates_twenty_official_site_targets_without_fabricated_contact_data():
     first = get_catalyst_batch(run_index=0, batch_size=20)
-    second = get_catalyst_batch(run_index=1, batch_size=5)
+    second = get_catalyst_batch(run_index=1, batch_size=20)
 
     assert len(first) == len(second) == 20
-    assert len({row["url"] for row in first}) == 5
+    assert len({row["url"] for row in first}) == 20
     assert {row["url"] for row in first}.isdisjoint({row["url"] for row in second})
     assert all(row["source"] == "direct_official_site_feed" for row in first + second)
     assert all("email" not in row and "consent_type" not in row
@@ -66,7 +66,7 @@ def test_catalyst_batch_is_the_same_batch_used_by_prime(monkeypatch):
     def stage(rows):
         seen.extend(rows)
     result = catalyst.prime(Engine(), stage, staged_count=lambda: 0)
-    expected = get_catalyst_batch(run_index=1, batch_size=5)
+    expected = get_catalyst_batch(run_index=1, batch_size=20)
     assert result["batch_size"] == 20
     assert [row["url"] for row in seen] == [row["url"] for row in expected]
 
@@ -87,6 +87,7 @@ def test_overpass_timeout_fails_over_to_second_endpoint_within_budget(monkeypatc
         return response()
 
     monkeypatch.setattr(discovery, "urlopen", fake_urlopen)
+    monkeypatch.setattr(discovery.time, "sleep", lambda _seconds: None)
     extractor = OverpassDirectEmailExtractor(
         endpoints=("https://primary.example/api", "https://fallback.example/api")
     )
