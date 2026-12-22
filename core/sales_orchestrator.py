@@ -66,7 +66,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       lia_basis=str(candidate.get("lia_purpose") or candidate.get("lia_basis") or ""),
       relevance=float(candidate.get("business_relevance_score",0.9)),pitch_variant=candidate.get("pitch_variant"),
       legal_basis=permission_audit.get("legal_basis", "consent"),
-      transparency_notice=permission_audit.get("transparency_notice_required") == "true")
+      transparency_notice=permission_audit.get("email_type") == "corporate_personal")
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":True,"public_founder_context":bool(candidate.get("public_founder_context")),
