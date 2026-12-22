@@ -126,7 +126,7 @@ def evaluate_compliance(
                 return False, jurisdiction, headers, "Verified corporate subscriber evidence is required for LIA outreach"
         email = str(lead.get("email") or "").strip().lower()
         founder_context = bool(lead.get("public_founder_context") or lead.get("public_business_context"))
-        if email and _private_mailbox(email) and not founder_context:
+        if email and _private_mailbox(email) and not founder_context and legal_basis != "consent":
             return False, jurisdiction, headers, "Private consumer mailbox lacks documented public founder/business context"
         if not lead.get("business_relevance_score") or float(lead.get("business_relevance_score", 0)) < 0.5:
             return False, jurisdiction, headers, "Business relevance score must be at least 0.5"
