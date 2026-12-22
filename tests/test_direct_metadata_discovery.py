@@ -1,11 +1,19 @@
 from datetime import datetime, timedelta, timezone
 
 import dns.resolver
+import pytest
 
 from core.hunter_discovery import OverpassDirectEmailExtractor
 from core.outbound_dispatcher import email_hash
 from core import outbound_dispatcher as dispatcher
 from core import sales_orchestrator
+from core import lead_gatekeeper
+from core.lead_gatekeeper import sandbox_consent_metadata
+
+
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr(lead_gatekeeper, "check_dns_mx", lambda domain: True)
 
 
 class FakeDB:
@@ -98,7 +106,8 @@ def test_gatekeeper_mx_and_canonical_hash_duplicate_suppression():
     try:
         sales_orchestrator.stage_candidate_lead(
             {"email": "F.o.o+sales@gmail.com", "company": "Duplicate", "country": "US",
-             "tier_key": "professional", "lia_basis": "Published commercial inquiry address."},
+             "tier_key": "professional", "lia_basis": "Published commercial inquiry address.",
+             **sandbox_consent_metadata("pytest://direct-metadata/duplicate")},
             db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "x" * 40}, resolver=GoodResolver()
         )
         assert False, "Previously contacted canonical recipient must be rejected"
@@ -114,7 +123,8 @@ def test_staging_enforces_scope_tier_and_minimum_price(monkeypatch):
         {"email": "hello@example.com", "company": "Example Co", "country": "US",
          "tier_key": "professional", "source": "overpass_direct",
          "source_reference": "https://www.openstreetmap.org/node/123",
-         "lia_basis": "Published commercial inquiry contact relevant to the offered service."},
+         "lia_basis": "Published commercial inquiry contact relevant to the offered service.",
+         **sandbox_consent_metadata("pytest://direct-metadata/staging")},
         db=db,
         env={"UNSUBSCRIBE_HMAC_SECRET": "x" * 40},
         resolver=GoodResolver(),
