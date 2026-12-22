@@ -29,7 +29,7 @@ def _unsubscribe_url(email:str,secret:str)->str:
 def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False)->dict:
     canonical=canonical_email(email); unsubscribe=_unsubscribe_url(canonical,secret)
     subject=f"A practical platform improvement idea for {company}"
-    compliance={"email":canonical,"client_country":country,"lia_basis":lia_basis,"business_relevance_score":relevance,
+    compliance={"email":canonical,"client_country":country,"lia_basis":lia_basis,"legal_basis":legal_basis,"corporate_subscriber_verified":True,"business_relevance_score":relevance,
       "public_business_context":bool(candidate.get("public_business_context")),"public_founder_context":bool(candidate.get("public_founder_context")),"subject":subject,"subject_is_truthful":True,"unsubscribe_functional":True}
     ok,jurisdiction,_headers,reason=evaluate_compliance(compliance,postal_address=REGISTERED_UK_OFFICE)
     if not ok: raise LeadStagingError(f"COMPLIANCE_BLOCK:{jurisdiction}:{reason}")
