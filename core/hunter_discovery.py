@@ -259,19 +259,22 @@ class OverpassDirectEmailExtractor:
         started = time.monotonic()
         budget = min(3.0, max(0.05, float(timeout)))
         endpoints = self.endpoints[:1] if self.http_post is not None else self.endpoints
-        for endpoint in endpoints:
+        for index, endpoint in enumerate(endpoints):
             remaining = budget - (time.monotonic() - started)
             if remaining <= 0:
                 break
+            # Reserve time for the alternate endpoint instead of letting the
+            # first endpoint consume the entire three-second failover window.
+            attempt_timeout = min(remaining, budget / len(endpoints))
             try:
                 if self.http_post is not None:
-                    payload = self.http_post(endpoint, query, remaining)
+                    payload = self.http_post(endpoint, query, attempt_timeout)
                     data = payload if isinstance(payload, dict) else json.loads(payload)
                 else:
                     request = Request(endpoint, data=query.encode(),
                         headers={"Content-Type": "application/x-www-form-urlencoded",
                                  "User-Agent": "UmmehibaB2BResearch/1.0"}, method="POST")
-                    with urlopen(request, timeout=remaining) as response:
+                    with urlopen(request, timeout=attempt_timeout) as response:
                         data = json.loads(response.read(3000000))
                 return self.parse(data, region=region, country=country)
             except Exception as exc:
