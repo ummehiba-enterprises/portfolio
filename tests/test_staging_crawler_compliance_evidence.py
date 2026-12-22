@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from core.hunter_discovery import DomainContactCrawler, _infer_role_relevance
+import core.sales_orchestrator as sales
+
+
+def test_crawler_extracts_contact_about_and_legal_entity_evidence_for_five_sites():
+    for index in range(5):
+        domain = f"example{index}.co.uk"
+
+        def fake_get(url, timeout=1.5, domain=domain):
+            return (
+                f"<html><title>Example {index} Limited</title><body>"
+                f"Example {index} Limited provides business services. "
+                f"Company No: 12345{index:03d}. Contact: info@{domain}"
+                "</body><footer>Registered office. Example Limited</footer></html>"
+            )
+
+        crawler = DomainContactCrawler(fake_get)
+        emails = crawler.crawl("https://" + domain)
+        evidence = crawler.last_evidence
+        assert f"info@{domain}" in emails
+        assert evidence["pages_crawled"] >= 5
+        assert evidence["publicly_published"] is True
+        assert evidence["legal_entity_text_verified"] is True
+        assert evidence["registration_numbers"]
+        assert evidence["contact_page_urls"]
+        assert evidence["about_page_urls"]
+
+
+def test_role_relevance_requires_published_contact_and_no_objection_evidence():
+    ok, evidence = _infer_role_relevance(
+        {"url": "https://clinic.example/contact", "niche": "medical_dental"},
+        {
+            "domain": "clinic.example",
+            "contact_page_urls": ["https://clinic.example/contact"],
+            "publicly_published": True,
+            "no_unsolicited_statement": True,
+        },
+    )
+    assert ok is True
+    assert evidence["category_match"] is True
+    assert evidence["source_url"] == "https://clinic.example/contact"
+
+    blocked, _ = _infer_role_relevance(
+        {"url": "https://clinic.example/contact", "niche": "medical_dental"},
+        {
+            "domain": "clinic.example",
+            "contact_page_urls": ["https://clinic.example/contact"],
+            "publicly_published": True,
+            "no_unsolicited_statement": False,
+        },
+    )
+    assert blocked is False
+
+
+def test_stage_payload_includes_database_required_columns(monkeypatch):
+    class FakeDB:
+        def __init__(self):
+            self.inserted = None
+
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if method == "POST" and table == "platform_leads":
+                self.inserted = body
+                return [{"id": "lead-1"}]
+            return []
+
+    monkeypatch.setattr(sales, "verify_domain_mx", lambda email, resolver=None: ["mx.example"])
+    monkeypatch.setattr(
+        sales, "verify_permission",
+        lambda candidate: {
+            "legal_basis": "can_spam_compliant",
+            "jurisdiction": "US",
+            "consent_type": "not_required",
+            "source_url": "https://example.com/contact",
+            "opt_out_included": "true",
+        },
+    )
+    db = FakeDB()
+    result = sales.stage_candidate_lead(
+        {
+            "email": "sales@example.com",
+            "company": "Example Ltd",
+            "country": "US",
+            "tier_key": "starter",
+            "public_business_context": True,
+            "business_relevance_score": 0.8,
+            "source_reference": "https://example.com/contact",
+            "website": "https://example.com",
+        },
+        db=db,
+        env={
+            "UNSUBSCRIBE_HMAC_SECRET": "x" * 40,
+            "GITHUB_RUN_ID": "987654",
+        },
+    )
+    assert result["lead"]["id"] == "lead-1"
+    assert db.inserted["platform"] == "b2b_outreach"
+    assert db.inserted["job_id"] == "987654"
