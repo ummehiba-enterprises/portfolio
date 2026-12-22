@@ -113,6 +113,8 @@ def test_direct_feed_targets_are_mx_checked_and_priced_at_or_above_floor(monkeyp
 
 
 def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_hash(monkeypatch):
+    # The .example recipients are synthetic; mock DNS only inside this test.
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda domain: True)
     db = StagingDB()
     env = {
         "ENABLE_AUTONOMOUS_OUTREACH": "true",
