@@ -141,6 +141,9 @@ class DomainContactCrawler:
         found = set()
         proof_urls = []
         company_numbers = set()
+        legal_entity_markers = set()
+        legal_entity_name = ""
+        page_evidence = []
         pages_crawled = 0
         no_unsolicited_statement = True
         publicly_published = False
@@ -155,14 +158,21 @@ class DomainContactCrawler:
                 if page_emails:
                     publicly_published = True
                 visible = re.sub(r"<[^>]+>", " ", html.unescape(document or "")).lower()
+                visible = re.sub(r"\s+", " ", visible)
                 if re.search(r"\b(no unsolicited|no marketing|do not send marketing|do not email|no promotional emails|not accept unsolicited)\b", visible, re.I):
                     no_unsolicited_statement = False
                 if any(term in visible for term in business_terms):
                     proof_urls.append(_safe_log_url(page_url))
+                page_evidence.append({"url": _safe_log_url(page_url), "kind": "contact" if "contact" in path else "about" if "about" in path else "home", "text": visible[:1200]})
+                for marker in re.findall(r"\b(?:limited company|private limited|public limited company|\b(?:ltd\.?|limited|plc|llp)\b)\s*(?:company)?\b", visible, re.I):
+                    legal_entity_markers.add(re.sub(r"\s+", " ", marker).strip())
                 company_numbers.update(re.findall(
                     r"(?:company|registration|registered)\s*(?:number|no\.?|#)\s*[:#]?\s*([a-z0-9]{6,10})",
                     visible, re.I,
                 ))
+                name_match = re.search(r"([a-z0-9&.,'() -]{3,100}?\s(?:limited|ltd\.?|plc|llp))\b", visible, re.I)
+                if name_match and not legal_entity_name:
+                    legal_entity_name = re.sub(r"\s+", " ", name_match.group(1)).strip()[:120]
             except Exception as exc:
                 logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
         # A visible company number is only a lookup key, not proof until the
@@ -174,7 +184,14 @@ class DomainContactCrawler:
             "domain": host,
             "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
             "publicly_published": publicly_published,
-            "no_unsolicited_statement": no_unsolicited_statement and pages_crawled > 0,
+            "no_unsolicited_statement": no_unsolicited_statement and publicly_published and pages_crawled > 0,
+            "legal_entity_markers": sorted(legal_entity_markers),
+            "legal_entity_name": legal_entity_name,
+            "legal_entity_text_verified": bool(legal_entity_markers and legal_entity_name),
+            "contact_page_urls": [item["url"] for item in page_evidence if item["kind"] == "contact"][:3],
+            "about_page_urls": [item["url"] for item in page_evidence if item["kind"] == "about"][:3],
+            "registration_numbers": sorted(company_numbers),
+            "page_evidence": page_evidence[:5],
         }
         return sorted(found)
 
@@ -247,8 +264,7 @@ class OverpassDirectEmailExtractor:
         ("New York", 40.7128, -74.0060, "US"),
         ("Toronto", 43.6532, -79.3832, "CA"),
         ("Sydney", -33.8688, 151.2093, "AU"),
-        ("Dubai", 25.2048, 55.2708, "AE"),
-        ("Berlin", 52.5200, 13.4050, "DE"),
+        ("Dubai", 25.2048, 55.2708, "AE"),        ("Berlin", 52.5200, 13.4050, "DE"),
     )
     ENDPOINTS = ("https://overpass-api.de/api/interpreter",
                  "https://overpass.kumi.systems/api/interpreter")
@@ -326,6 +342,31 @@ class OverpassDirectEmailExtractor:
                     break
                 time.sleep(self.RETRY_GAP_SECONDS)
         return []
+
+
+def _infer_role_relevance(result: dict, website_evidence: dict) -> tuple[bool, dict]:
+    """Infer category relevance only from a published official-business source."""
+    source_url = str(result.get("url") or result.get("source_reference") or "").strip()
+    category = str(result.get("business_category") or result.get("niche") or "").strip().lower()
+    known_categories = {
+        "medical_dental", "property_real_estate", "logistics_supply_chain",
+        "b2b_saas", "ecommerce", "local_services", "it_services",
+        "professional_services", "hospitality",
+    }
+    category_match = category in known_categories
+    published = website_evidence.get("publicly_published") is True
+    same_site = bool(source_url.startswith(("https://", "http://")) and website_evidence.get("domain"))
+    # Industry relevance is evidence of message relevance, not permission by itself.
+    # AU/CASL still require publication and no anti-solicitation statement.
+    confirmed = bool(category_match and published and same_site and website_evidence.get("no_unsolicited_statement") is True)
+    return confirmed, {
+        "source_url": source_url,
+        "business_category": category or "unknown",
+        "category_match": category_match,
+        "published_business_contact": published,
+        "no_unsolicited_statement": website_evidence.get("no_unsolicited_statement") is True,
+        "service_relevance": "web_platform_and_workflow_automation",
+    }
 
 
 class HunterDiscoveryEngine:
@@ -483,7 +524,8 @@ class HunterDiscoveryEngine:
             emails = [result["email"]]
         else:
             emails = crawler.crawl(url) if crawler else []
-        website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": []}
+        website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": [], "publicly_published": False}
+        role_relevance, role_evidence = _infer_role_relevance(result, website_evidence)
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
@@ -505,7 +547,9 @@ class HunterDiscoveryEngine:
                 "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,
                 "publicly_published":website_evidence.get("publicly_published") is True,
                 "no_unsolicited_statement":website_evidence.get("no_unsolicited_statement") is True,
-                "business_role_relevance_confirmed":result.get("business_role_relevance_confirmed") is True,
+                "business_role_relevance_confirmed": role_relevance,
+                "business_role_relevance_evidence": role_evidence,
+                "business_category": result.get("business_category") or result.get("niche") or "unknown",
                 "unsubscribe_functional":len(str(self.env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32,
                 "business_type": result.get("business_type") or result.get("entity_type"),
                 "corporate_subscriber_verified": result.get("corporate_registry_verified") is True,
@@ -517,7 +561,7 @@ class HunterDiscoveryEngine:
                     if website_evidence.get("company_number") else None
                 ),
                 "corporate_registry_entity_type": result.get("corporate_registry_entity_type"),
-                "website_crawl_evidence": website_evidence if website_evidence.get("business_content_verified") else None,
+                "website_crawl_evidence": website_evidence if website_evidence.get("pages_crawled", 0) > 0 else None,
                 "corporate_review_required": not bool(result.get("corporate_registry_verified") is True),
                 "lia_purpose": result.get("lia_purpose"), "lia_necessity": result.get("lia_necessity"),
                 "lia_balancing": result.get("lia_balancing"), "lia_source_url": result.get("lia_source_url") or result.get("source_reference") or url,
@@ -587,9 +631,19 @@ class HunterDiscoveryEngine:
                             email_type=audit.get("email_type", ""),
                             lia_recorded=audit.get("lia_recorded") == "true",
                             rejection_reason=reason)
-                    except Exception:
+                    except Exception as exc:
+                        # Preserve the exact underlying failure in Actions logs while
+                        # keeping the public rejection code stable and non-sensitive.
+                        logger.exception(
+                            "Lead staging failed source=%s email_domain=%s error_type=%s error=%s",
+                            candidate.get("source"), email.rsplit("@", 1)[-1],
+                            type(exc).__name__, str(exc)[:1000],
+                        )
                         rejected.append("STAGING_ERROR")
-                        record_gate_decision(self.db, candidate, rejection_reason="STAGING_ERROR")
+                        record_gate_decision(
+                            self.db, candidate,
+                            rejection_reason="STAGING_ERROR:" + type(exc).__name__ + ":" + str(exc)[:500],
+                        )
             return False
 
         # Primary live discovery first; catalog fallback runs if primary sources
