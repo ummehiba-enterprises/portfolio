@@ -152,7 +152,7 @@ class DomainContactCrawler:
                 if any(term in visible for term in business_terms):
                     proof_urls.append(_safe_log_url(page_url))
                 company_numbers.update(re.findall(
-                    r"(?:company|registration|registered)\\s*(?:number|no\\.?|#)\\s*[:#]?\\s*([a-z0-9]{6,10})",
+                    r"(?:company|registration|registered)\s*(?:number|no\.?|#)\s*[:#]?\s*([a-z0-9]{6,10})",
                     visible, re.I,
                 ))
             except Exception as exc:
