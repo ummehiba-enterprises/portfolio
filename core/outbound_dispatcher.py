@@ -170,13 +170,13 @@ def _emit_dispatch_telemetry(summary: dict, env: dict) -> None:
         # Telemetry failure must not re-send already accepted mail.
         pass
 
-def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sleep=time.sleep,mailer=None,now=None,staged_this_run:int=0)->dict:
+def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sleep=time.sleep,mailer=None,now=None,staged_this_run:int=0,pre_inspected:int|None=None,pre_rejection_reasons:dict|None=None)->dict:
     env=env or os.environ; current=now or _now()
     if env.get("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"OUTREACH_DISABLED"}
     if env.get("OUTBOUND_DISPATCHER_READY","false").lower()!="true": return {"sent":0,"skipped":len(candidates),"reason":"DISPATCHER_NOT_READY"}
     if not env.get("PUBLIC_SITE_URL") or not env.get("UNSUBSCRIBE_HMAC_SECRET"): raise DispatchError("public URL and unsubscribe signing secret required")
     if len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) < 32: raise DispatchError("unsubscribe signing secret must be at least 32 bytes")
-    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]; inspected=0; eligible=0; rejection_reasons={}
+    run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]; inspected=int(pre_inspected or 0); eligible=0; rejection_reasons=dict(pre_rejection_reasons or {})
     _trace_agent_phases(run_id)
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
@@ -189,7 +189,6 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     current = _now()
     for candidate in candidates[:20]:
         if sent>=MAX_PER_RUN: break
-        inspected += 1
         def reject(reason):
             nonlocal skipped
             skipped += 1
@@ -219,8 +218,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
         if not gate_ok:
             record_gate_decision(db, gate_lead, rejection_reason=gate_reason)
-            errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason)
-            reject("suppressed" if gate_reason == "SUPPRESSED" else "missing_permission"); errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason); continue
+            reject("suppressed" if gate_reason == "SUPPRESSED" else "missing_permission")
+            errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason); continue
         permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "consent_type", "consent_source", "consent_reference", "consent_granted_at") if key in candidate}
         compliance_lead=dict(candidate.get("compliance") or {})
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
@@ -325,6 +324,7 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
                 continue
             digest=email_hash(email)
             if ledger_recipient_exists(db,digest):
+                stats.setdefault("reasons", []).append({"business": row.get("title"), "reason": "duplicate_in_ledger"})
                 continue
             stats["eligible"] = stats.get("eligible", 0) + 1
             stats.setdefault("eligible_leads", []).append({
