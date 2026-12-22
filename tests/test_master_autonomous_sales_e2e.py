@@ -1,4 +1,10 @@
 """Mock-only master lifecycle test: no network, email, or Discord side effects."""
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def mock_gatekeeper_dns(monkeypatch):
+    monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
 import hashlib
 import hmac
 import json
