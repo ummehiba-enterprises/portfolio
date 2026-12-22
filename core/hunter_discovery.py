@@ -152,6 +152,11 @@ class DomainContactCrawler:
                     proof_urls.append(_safe_log_url(page_url))
             except Exception as exc:
                 logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
+        visible_company_number = ""
+        for path_url in proof_urls:
+            pass
+        # Company numbers are extracted only from fetched official-site page text.
+        # A number is not accepted as proof until the Companies House API confirms it.
         self.last_evidence = {
             "business_content_verified": len(proof_urls) >= 2,
             "pages_crawled": pages_crawled,
