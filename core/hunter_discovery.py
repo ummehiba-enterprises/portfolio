@@ -528,10 +528,13 @@ class HunterDiscoveryEngine:
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
         crawler = DomainContactCrawler(self._fetch, deadline=self.deadline) if url else None
-        if result.get("source") in {"overpass", "overpass_direct"} and result.get("email"):
-            emails = [result["email"]]
-        else:
-            emails = crawler.crawl(url) if crawler else []
+        crawled_emails = crawler.crawl(url) if crawler else []
+        direct_emails = (
+            [result["email"]]
+            if result.get("source") in {"overpass", "overpass_direct"} and result.get("email")
+            else []
+        )
+        emails = sorted(set(crawled_emails + direct_emails))
         website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": [], "publicly_published": False}
         role_relevance, role_evidence = _infer_role_relevance(result, website_evidence)
         found=[]
