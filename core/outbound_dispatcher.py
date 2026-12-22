@@ -243,11 +243,11 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         stamps=[_parse(row["sent_at"]) for row in recent if row.get("sent_at")]
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
             reject("missing_permission"); errors.append("MINIMUM_GAP"); break
-        eligible += 1
         # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
         claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"resend" if env.get("RESEND_API_KEY") else "smtp","status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
         try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
         except DispatchError as exc: reject("duplicate_in_ledger"); errors.append("CLAIM_FAILED"); continue
+        eligible += 1
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
         compliance_headers.pop("From", None)
         headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
