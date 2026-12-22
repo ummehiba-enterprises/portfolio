@@ -75,11 +75,16 @@ def detect_country_code(lead: Mapping[str, Any]) -> str:
         ".si": "SI",
     }
     tld_match = next((code for suffix, code in sorted(tld_country.items(), key=lambda item: -len(item[0])) if domain.endswith(suffix)), "")
-    declared = _country(lead.get("client_country") or lead.get("country") or lead.get("website_country") or lead.get("address_country"))
+    declared = ""
+    for value in (lead.get("client_country"), lead.get("country"), lead.get("website_country"), lead.get("address_country")):
+        candidate_country = _country(value)
+        if candidate_country not in {"", "GLOBAL", "UNKNOWN"}:
+            declared = candidate_country
+            break
     geo = lead.get("geographic_metadata") or lead.get("geo") or {}
     if isinstance(geo, Mapping):
         geo_country = _country(geo.get("country_code") or geo.get("country"))
-        if geo_country:
+        if geo_country not in {"", "GLOBAL", "UNKNOWN"}:
             declared = geo_country
     if tld_match and declared and declared != tld_match:
         return "UNKNOWN"
