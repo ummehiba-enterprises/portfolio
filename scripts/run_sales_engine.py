@@ -128,7 +128,7 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
         "Sentinel": "OK" if sent > 0 else ("ACTIVE" if staged > 0 else "STANDBY"),
         "Closer": "OK" if inbound > 0 or payment_intents > 0 else "STANDBY",
         "Settlement": "OK" if ipn_verified > 0 else "STANDBY",
-        "Booster": "OK" if str(counts.get("booster_status", "")).upper() == "OK" else ("ACTIVE" if sent > 0 else "STANDBY"),
+        "Booster": str(counts.get("booster_status", "STANDBY")).upper() if str(counts.get("booster_status", "STANDBY")).upper() in {"OK", "ACTIVE", "STANDBY"} else "DEGRADED",
         "Catalyst": "OK" if bool(counts.get("catalyst_activated")) and staged > 0 else ("ACTIVE" if bool(counts.get("catalyst_activated")) else "STANDBY"),
     }
     stages = {
