@@ -8,9 +8,10 @@ from typing import Any
 from core.institutional_memory import MemoryStore, get_memory_context_for_agent, update_memory_on_event
 
 AGENT_ORDER = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement")
+LEGACY_AGENT_ROLES = {"Hunter", "Scraper"}
 
 def build_agent_prompt(agent: str, base_prompt: str, memory_store: MemoryStore | None = None) -> str:
-    if agent not in AGENT_ORDER:
+    if agent not in AGENT_ORDER and agent not in LEGACY_AGENT_ROLES:
         raise ValueError("unknown agent role")
     if agent not in {"Strategist", "Closer"} or memory_store is None:
         return base_prompt
