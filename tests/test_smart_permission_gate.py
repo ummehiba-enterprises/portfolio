@@ -144,3 +144,57 @@ def test_official_company_registry_evidence_verifies_corporate_subscriber():
     ok, reason = verify_corporate_subscriber(corporate_lia())
     assert ok is True
     assert reason == "OFFICIAL_CORPORATE_REGISTRY_VERIFIED"
+
+
+
+def test_companies_house_api_verifies_active_limited_company(monkeypatch):
+    import json
+    from io import BytesIO
+    from core import lead_gatekeeper
+
+    class Response:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return json.dumps({
+                "company_status": "active",
+                "type": "ltd",
+                "company_name": "Example Limited",
+            }).encode()
+
+    monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "test-api-key")
+    monkeypatch.setattr(lead_gatekeeper, "urlopen", lambda _request, timeout: Response())
+    row = corporate_lia()
+    row.update(corporate_registry_verified=False,
+               corporate_registry_id="12345678",
+               corporate_registry_url="",
+               corporate_registry_entity_type="")
+    ok, reason = lead_gatekeeper.verify_corporate_subscriber(row)
+    assert ok is True
+    assert reason == "COMPANIES_HOUSE_ACTIVE_ENTITY_VERIFIED"
+    assert row["corporate_subscriber_verified"] is True
+
+
+def test_companies_house_inactive_entity_does_not_pass(monkeypatch):
+    import json
+    from core import lead_gatekeeper
+
+    class Response:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return json.dumps({"company_status": "dissolved", "type": "ltd"}).encode()
+
+    monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "test-api-key")
+    monkeypatch.setattr(lead_gatekeeper, "urlopen", lambda _request, timeout: Response())
+    row = corporate_lia(corporate_registry_verified=False,
+                        corporate_registry_id="12345678",
+                        corporate_registry_url="")
+    ok, _reason = lead_gatekeeper.verify_corporate_subscriber(row)
+    assert ok is False
