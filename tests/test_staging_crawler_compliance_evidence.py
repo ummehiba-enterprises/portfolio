@@ -97,3 +97,37 @@ def test_stage_payload_includes_database_required_columns(monkeypatch):
     assert result["lead"]["id"] == "lead-1"
     assert db.inserted["platform"] == "b2b_outreach"
     assert db.inserted["job_id"] == "987654"
+
+
+def test_direct_directory_email_lead_still_runs_website_crawler():
+    from core.hunter_discovery import HunterDiscoveryEngine
+
+    def fake_get(url, timeout=1.5):
+        return (
+            "<html><body>Clinic business services and online booking. "
+            "Contact: contact@clinic.au. No unsolicited email requests are listed."
+            "</body><footer>Contact us</footer></html>"
+        )
+
+    engine = HunterDiscoveryEngine(
+        db=object(),
+        env={"UNSUBSCRIBE_HMAC_SECRET": "x" * 40},
+        http_get=fake_get,
+    )
+    candidates = engine._extract(
+        {
+            "source": "overpass_direct",
+            "email": "contact@clinic.au",
+            "url": "https://clinic.au",
+            "title": "Clinic",
+            "country": "AU",
+            "niche": "medical_dental",
+            "public_listing": True,
+            "source_reference": "https://www.openstreetmap.org/node/123",
+        }
+    )
+    assert candidates
+    assert candidates[0]["website_crawl_evidence"]["pages_crawled"] >= 5
+    assert candidates[0]["publicly_published"] is True
+    assert candidates[0]["business_role_relevance_confirmed"] is True
+    assert candidates[0]["source_reference"].startswith("https://clinic.au/")
