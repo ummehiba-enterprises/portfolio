@@ -54,7 +54,7 @@ def test_discord_report_has_thirteen_stage_structure_and_eight_agent_health():
                  "✍️ Copywriter & Dispatch", "🤝 Closer & Negotiation", "💰 Settled Revenue"):
         assert name in names
     assert "10-Agent Health" in names
-    health = next(x["value"] for x in fields if x["name"] == "10-Agent Health"
+    health = next(x["value"] for x in fields if x["name"] == "10-Agent Health")
     for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement","Booster","Catalyst"):
         assert name + ": OK" in health
     assert "UNKNOWN" not in health
