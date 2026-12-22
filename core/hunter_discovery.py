@@ -90,6 +90,7 @@ class DomainContactCrawler:
     def __init__(self, http_get, *, deadline=None):
         self.http_get = http_get
         self.deadline = deadline
+        self.last_evidence = {"business_content_verified": False, "pages_crawled": 0, "proof_urls": []}
 
     def _get(self, url):
         if self.deadline is not None and time.monotonic() >= self.deadline:
@@ -137,12 +138,26 @@ class DomainContactCrawler:
             return []
         origin = f"{parsed.scheme}://{host}"
         found = set()
+        proof_urls = []
+        pages_crawled = 0
+        business_terms = ("services", "products", "solutions", "about us", "our company", "what we do", "contact us", "pricing")
         for path in self.PATHS:
             try:
-                page = urljoin(origin + "/", path.lstrip("/"))
-                found.update(self.extract_emails(self._get(page)))
+                page_url = urljoin(origin + "/", path.lstrip("/"))
+                document = self._get(page_url)
+                pages_crawled += 1
+                found.update(self.extract_emails(document))
+                visible = re.sub(r"<[^>]+>", " ", html.unescape(document or "")).lower()
+                if any(term in visible for term in business_terms):
+                    proof_urls.append(_safe_log_url(page_url))
             except Exception as exc:
-                logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page), type(exc).__name__)
+                logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
+        self.last_evidence = {
+            "business_content_verified": len(proof_urls) >= 2,
+            "pages_crawled": pages_crawled,
+            "proof_urls": proof_urls[:5],
+            "domain": host,
+        }
         return sorted(found)
 
 
@@ -440,10 +455,12 @@ class HunterDiscoveryEngine:
         url=result.get("url") or ""
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
+        crawler = DomainContactCrawler(self._fetch, deadline=self.deadline) if url else None
         if result.get("source") in {"overpass", "overpass_direct"} and result.get("email"):
             emails = [result["email"]]
         else:
-            emails = DomainContactCrawler(self._fetch, deadline=self.deadline).crawl(url) if url else []
+            emails = crawler.crawl(url) if crawler else []
+        website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": []}
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
@@ -464,7 +481,14 @@ class HunterDiscoveryEngine:
                 "business_relevance_score":0.8,
                 "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,
                 "business_type": result.get("business_type") or result.get("entity_type"),
-                "corporate_subscriber_verified": result.get("corporate_subscriber_verified") is True,
+                "corporate_subscriber_verified": result.get("corporate_registry_verified") is True,
+                "corporate_registry_verified": result.get("corporate_registry_verified") is True,
+                "corporate_registry_url": result.get("corporate_registry_url"),
+                "corporate_registry_id": result.get("corporate_registry_id"),
+                "corporate_registry_name": result.get("corporate_registry_name"),
+                "corporate_registry_entity_type": result.get("corporate_registry_entity_type"),
+                "website_crawl_evidence": website_evidence if website_evidence.get("business_content_verified") else None,
+                "corporate_review_required": not bool(result.get("corporate_registry_verified") is True),
                 "lia_purpose": result.get("lia_purpose"), "lia_necessity": result.get("lia_necessity"),
                 "lia_balancing": result.get("lia_balancing"), "lia_source_url": result.get("lia_source_url") or result.get("source_reference") or url,
                 "transparency_notice_included": result.get("transparency_notice_included") is True,
