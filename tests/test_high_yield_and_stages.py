@@ -2,6 +2,8 @@ import dns.resolver
 
 from core import hunter_discovery
 from core.outbound_dispatcher import email_hash
+from core.pricing_engine import TIERS, quote
+from core.sales_orchestrator import verify_domain_mx
 from scripts.run_sales_engine import _build_agent_stage_telemetry
 
 
@@ -79,11 +81,10 @@ def test_expanded_crawler_paths_stage_two_mock_mx_verified_leads(monkeypatch):
     monkeypatch.setattr(engine, "_catalog_results", lambda: [])
 
     def stage(candidate, *, db, env):
-        mx = hunter_discovery.verify_domain_mx(candidate["email"], resolver=FakeResolver()) if hasattr(hunter_discovery, "verify_domain_mx") else ["mx.mailhost.test"]
+        mx = verify_domain_mx(candidate["email"], resolver=FakeResolver())
         digest = email_hash(candidate["email"])
         tier = candidate.get("tier_key", "professional")
-        price = {"starter": 1200, "growth": 2500, "professional": 3500,
-                 "automation": 4500, "enterprise": 5000, "custom": 6500}[tier]
+        price = quote(tier)
         row = {"canonical_email": candidate["email"], "recipient_hash": digest,
                "mx_verified": bool(mx), "mx_hosts": mx, "tier_key": tier,
                "recommended_quote_usd": price, "status": "READY_FOR_DISPATCH"}
@@ -95,7 +96,10 @@ def test_expanded_crawler_paths_stage_two_mock_mx_verified_leads(monkeypatch):
     assert result["staged"] == 2
     assert len(db.leads) == 2
     assert all(row["mx_verified"] for row in db.leads)
-    assert all(1000 <= row["recommended_quote_usd"] for row in db.leads)
+    assert all(row["tier_key"] in TIERS for row in db.leads)
+    assert all(row["recommended_quote_usd"] >= 1000 for row in db.leads)
+    assert quote("custom") >= 5000
+    assert {key for key in TIERS if quote(key) >= 1000} == set(TIERS)
     assert all(len(row["recipient_hash"]) == 64 for row in db.leads)
     assert all(row["status"] == "READY_FOR_DISPATCH" for row in db.leads)
 
