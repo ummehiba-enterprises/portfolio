@@ -8,6 +8,7 @@ jurisdiction checks pass. No synthetic or fabricated leads are created.
 from __future__ import annotations
 
 import os
+import time
 from core.prospect_research_queue import is_blocked_domain
 
 
@@ -108,7 +109,7 @@ class QueueCatalyst:
                     errors.append(type(exc).__name__)
             # OSM direct-email metadata is a secondary fallback if official-site
             # crawling did not produce enough eligible, registry-verified leads.
-            if int(staged_count()) < goal and (engine.deadline is None or __import__("time").monotonic() < engine.deadline):
+            if int(staged_count()) < goal and (engine.deadline is None or time.monotonic() < engine.deadline):
                 try:
                     direct_contacts = engine._overpass("commercial contacts with explicit email tags")
                     targets_seen += len(direct_contacts)
