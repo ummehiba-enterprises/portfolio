@@ -25,7 +25,7 @@ def test_boss_missing_evidence_is_degraded_and_revenue_only_paid_confirmed():
 
 def test_all_health_evidence_required():
     stages={f"stage_{i}":"HEALTHY" for i in range(1,14)}
-    agents={n:"HEALTHY" for n in ("Scout","Crawler","Gatekeeper","Strategist","Copywriter","Dispatcher","Closer","Settlement")}
+    agents={n:"HEALTHY" for n in ("Scout","Crawler","Gatekeeper","Strategist","Copywriter","Sentinel","Closer","Settlement","Booster","Catalyst")}
     assert pipeline_health(stages, agents) == "HEALTHY"
     del agents["Closer"]
     assert pipeline_health(stages, agents) == "DEGRADED"
