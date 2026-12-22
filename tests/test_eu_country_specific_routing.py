@@ -105,3 +105,13 @@ def test_france_country_specific_rule_rejects_non_consent_basis():
     assert compliant is False
     assert jurisdiction == "EU"
     assert "Explicit consent" in reason
+
+
+
+def test_seed_country_used_when_client_country_is_global_placeholder():
+    lead = {
+        **_base("https://example.com", "DE"),
+        "client_country": "GLOBAL",
+    }
+    assert detect_country_code(lead) == "DE"
+    assert detect_jurisdiction(lead) == "EU"
