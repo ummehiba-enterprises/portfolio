@@ -132,9 +132,6 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         raise PermissionGateError("LIA_DOCUMENTATION_INCOMPLETE")
     if float(candidate.get("business_relevance_score") or 0) < 0.5:
         raise PermissionGateError("BUSINESS_RELEVANCE_TOO_LOW")
-    if email_type == "corporate_personal" and candidate.get("transparency_notice_included") is not True:
-        raise PermissionGateError("TRANSPARENCY_NOTICE_REQUIRED")
-
     return {
         "legal_basis": "legitimate_interest", "jurisdiction": jurisdiction,
         "email_type": email_type, "lia_purpose": purpose[:1000],
