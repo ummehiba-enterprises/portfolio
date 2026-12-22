@@ -155,7 +155,9 @@ class DomainContactCrawler:
                 if page_emails:
                     publicly_published = True
                 visible = re.sub(r"<[^>]+>", " ", html.unescape(document or "")).lower()
-                if re.search(r"\\b(no unsolicited|no marketing|do not send marketing|do not email|no promotional emails|not accept unsolicited)\\b", visible, re.I):\n                    no_unsolicited_statement = False\n                if any(term in visible for term in business_terms):
+                if re.search(r"\b(no unsolicited|no marketing|do not send marketing|do not email|no promotional emails|not accept unsolicited)\b", visible, re.I):
+                    no_unsolicited_statement = False
+                if any(term in visible for term in business_terms):
                     proof_urls.append(_safe_log_url(page_url))
                 company_numbers.update(re.findall(
                     r"(?:company|registration|registered)\s*(?:number|no\.?|#)\s*[:#]?\s*([a-z0-9]{6,10})",
@@ -568,7 +570,12 @@ class HunterDiscoveryEngine:
                             opt_out_included=audit.get("opt_out_included") == "true")
                         staged.append(digest)
                         passed_bases.append(audit.get("legal_basis", "unknown"))
-                        if len(staged) >= target_count:
+                    except LeadStagingError as exc:
+                        record_gate_decision(self.db, candidate, jurisdiction=detect_jurisdiction(candidate),
+                            rejection_reason=str(exc), consent_type=str(candidate.get("consent_type") or ""),
+                            source_url=str(candidate.get("source_reference") or ""),
+                            opt_out_included=candidate.get("unsubscribe_functional") is True)
+                        reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
                             return True
                     except LeadStagingError as exc:\n                        record_gate_decision(self.db, candidate, jurisdiction=detect_jurisdiction(candidate),\n                            rejection_reason=str(exc), consent_type=str(candidate.get("consent_type") or ""),\n                            source_url=str(candidate.get("source_reference") or ""),\n                            opt_out_included=candidate.get("unsubscribe_functional") is True)\n                        reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
