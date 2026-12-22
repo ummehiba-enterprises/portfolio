@@ -133,4 +133,4 @@ def test_simulation_has_no_live_side_effects():
     # The simulation intentionally exposes no network, mail, payment or Discord transport.
     result=dispatch(ROOM_APPROVAL,{"quote_usd":1000,"approval_token":"fake-token"})
     assert result.sent is False
-    assert AGENT_ORDER==("Scout","Crawler","Gatekeeper","Strategist","Copywriter","Dispatcher","Closer","Settlement")
+    assert AGENT_ORDER==("Scout","Crawler","Gatekeeper","Strategist","Copywriter","Sentinel","Closer","Settlement","Booster","Catalyst")
