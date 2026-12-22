@@ -49,6 +49,10 @@ def main() -> int:
     parsed = urlparse(supabase_url)
     url_ok = parsed.scheme == "https" and parsed.hostname and parsed.hostname.endswith(".supabase.co")
     key_ok = bool(values["SUPABASE_SERVICE_ROLE_KEY"])
+    if "--schema-only" in sys.argv:
+        accessible = bool(url_ok and key_ok and supabase_probe(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], "prospect_research_queue"))
+        report("SUPABASE_TABLE_PROSPECT_RESEARCH_QUEUE", accessible, "production table is accessible" if accessible else "public.prospect_research_queue is missing or inaccessible; apply migration 202612220003_prospect_research_queue.sql")
+        return 0 if accessible else 1
     ok &= report("SUPABASE_URL", bool(url_ok), "valid HTTPS Supabase project URL" if url_ok else "missing or invalid URL")
     ok &= report("SUPABASE_SERVICE_ROLE_KEY", key_ok, "non-empty" if key_ok else "missing")
     for table in ("outbound_delivery_ledger", "suppression_list", "prospect_research_queue"):
