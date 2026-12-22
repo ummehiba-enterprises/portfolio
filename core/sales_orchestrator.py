@@ -26,21 +26,22 @@ def _unsubscribe_url(email:str,secret:str)->str:
     if len(secret.encode())<32: raise LeadStagingError("UNSUBSCRIBE_HMAC_SECRET_TOO_SHORT")
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
     return f"{UNSUBSCRIBE_BASE}?email={quote(canonical_email(email))}&token={token}"
-def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None)->dict:
+def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False)->dict:
     canonical=canonical_email(email); unsubscribe=_unsubscribe_url(canonical,secret)
     subject=f"A practical platform improvement idea for {company}"
     compliance={"email":canonical,"client_country":country,"lia_basis":lia_basis,"business_relevance_score":relevance,
       "public_business_context":True,"public_founder_context":True,"subject":subject,"subject_is_truthful":True,"unsubscribe_functional":True}
     ok,jurisdiction,_headers,reason=evaluate_compliance(compliance,postal_address=REGISTERED_UK_OFFICE)
     if not ok: raise LeadStagingError(f"COMPLIANCE_BLOCK:{jurisdiction}:{reason}")
+    basis_notice = (f"Where applicable, this targeted B2B outreach is based on a documented legitimate-interest assessment: {lia_basis}. You can object at any time using the opt-out below.") if legal_basis == "legitimate_interest" else "You are receiving this because your business previously requested or authorized contact."
+    transparency = ("This message is addressed to your publicly listed professional contact. We use your business contact details only for relevant B2B communication; you can object at any time.\n\n" if transparency_notice else "")
     text=(f"Hello {company} team,\n\nWe help businesses scope and deliver reliable web platforms and workflow automation. "
       "I noticed a potentially relevant opportunity to improve your digital operations; if useful, I can share a short, no-obligation scope outline.\n\n"
-      f"Where applicable, this targeted B2B outreach is assessed under a documented legitimate-interest basis: {lia_basis}. "
-      "This is not a claim that consent is implied.\n\n"
-      f"Ummehiba Enterprises\nRegistered UK Office: {REGISTERED_UK_OFFICE}\nUnsubscribe: {unsubscribe}")
+      f"{transparency}{basis_notice}\n\n"
+      f"Ummehiba Enterprises\nRegistered UK Office: {REGISTERED_UK_OFFICE}\nReply STOP to unsubscribe.\nUnsubscribe: {unsubscribe}")
     html_body=(f"<p>Hello {company} team,</p><p>We help businesses scope and deliver reliable web platforms and workflow automation. I noticed a potentially relevant opportunity to improve your digital operations; if useful, I can share a short, no-obligation scope outline.</p>"
-      f"<p>Where applicable, this targeted B2B outreach is assessed under a documented legitimate-interest basis: {lia_basis}. This is not a claim that consent is implied.</p>"
-      f"<p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p><a href=\"{unsubscribe}\">Unsubscribe</a></p>")
+      + (f"<p>{transparency.strip()}</p>" if transparency_notice else "")
+      + f"<p>{basis_notice}</p><p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p>Reply STOP to unsubscribe. <a href=\"{unsubscribe}\">Unsubscribe</a></p>")
     if pitch_variant=="custom_web_platform_mvp":
         subject=f"A high-converting booking platform idea for {company}"
         text=(f"Hello {company} team,\n\nYour business could benefit from a high-converting web platform that improves Google search visibility, ranks for relevant local services, and lets customers book automatically without manual back-and-forth. Ummehiba can scope a Custom Web Platform MVP in the $1,000–$1,500 range, including conversion-focused pages, Google-ready technical foundations, and automated booking workflows.\n\n"
@@ -48,20 +49,24 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
         html_body=(f'<p>Hello {company} team,</p><p>A high-converting web platform can improve Google ranking, attract qualified search traffic, and automate customer bookings. Ummehiba can scope a Custom Web Platform MVP in the $1,000–$1,500 range, with conversion-focused pages, Google-ready technical foundations, and automated booking workflows.</p><p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p><a href="{unsubscribe}">Unsubscribe</a></p>')
     return {"subject":subject,"body_text":text,"body_html":html_body,"compliance":compliance,"jurisdiction":jurisdiction,"unsubscribe_url":unsubscribe}
 def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
+    email=canonical_email(str(candidate.get("email") or "")); digest=email_hash(email)
+    if db.request("suppression_list",query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"): raise LeadStagingError("SUPPRESSED")
+    if db.request("outbound_delivery_ledger",query=f"select=id,recipient_hash&recipient_hash=eq.{digest}&limit=1"): raise LeadStagingError("DUPLICATE")
     try:
         permission_audit = verify_permission(candidate)
     except PermissionGateError as exc:
-        raise LeadStagingError("PERMISSION_GATE:" + str(exc)) from exc
-    email=canonical_email(str(candidate.get("email") or "")); mx_hosts=verify_domain_mx(email,resolver=resolver); digest=email_hash(email)
-    if db.request("suppression_list",query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"): raise LeadStagingError("SUPPRESSED_RECIPIENT")
-    if db.request("outbound_delivery_ledger",query=f"select=id,recipient_hash&recipient_hash=eq.{digest}&limit=1"): raise LeadStagingError("ALREADY_DISPATCHED_IN_LEDGER")
+        raise LeadStagingError(str(exc)) from exc
+    mx_hosts=verify_domain_mx(email,resolver=resolver)
     tier=str(candidate.get("tier_key") or "professional")
     if tier not in TIER_LABELS: raise LeadStagingError("UNKNOWN_PRICING_TIER")
     base,sprint=price_quote(tier),price_quote(tier,sprint=True)
     if base<1000: raise LeadStagingError("PRICING_BELOW_HARD_FLOOR")
     pitch=build_compliant_pitch(email=email,company=str(candidate.get("company") or "your team"),
       country=str(candidate.get("country") or "GLOBAL"),secret=env.get("UNSUBSCRIBE_HMAC_SECRET",""),
-      lia_basis=str(candidate.get("lia_basis") or ""),relevance=float(candidate.get("business_relevance_score",0.9)),pitch_variant=candidate.get("pitch_variant"))
+      lia_basis=str(candidate.get("lia_purpose") or candidate.get("lia_basis") or ""),
+      relevance=float(candidate.get("business_relevance_score",0.9)),pitch_variant=candidate.get("pitch_variant"),
+      legal_basis=permission_audit.get("legal_basis", "consent"),
+      transparency_notice=permission_audit.get("transparency_notice_required") == "true")
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":True,"public_founder_context":bool(candidate.get("public_founder_context")),
@@ -72,4 +77,4 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     inserted=db.request("platform_leads",method="POST",body=row,prefer="return=representation")
     if not inserted: raise LeadStagingError("LEAD_STAGE_INSERT_FAILED")
     result=inserted[0] if isinstance(inserted,list) else inserted
-    return {"lead":result,"recipient_hash":digest,"mx_hosts":mx_hosts,"base_usd":base,"sprint_usd":sprint,"pitch":pitch}
+    return {"lead":result,"recipient_hash":digest,"mx_hosts":mx_hosts,"base_usd":base,"sprint_usd":sprint,"pitch":pitch,"permission_audit":permission_audit}
