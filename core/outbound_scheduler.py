@@ -61,8 +61,9 @@ def main()->int:
             })
         result["delivery_statuses"] = delivery_statuses
         research_queue_size = len(db.request("prospect_research_queue", query="select=id&limit=1000"))
+        pending_review_count = len(db.request("prospect_research_queue", query="select=id&status=eq.RESEARCHED&limit=1000"))
         import json
-        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads),"queue_diagnostics":queue_diagnostics,"research_queue_size":research_queue_size},sort_keys=True))
+        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads),"queue_diagnostics":queue_diagnostics,"research_queue_size":research_queue_size,"pending_review_count":pending_review_count},sort_keys=True))
         return 0
     except Exception as exc:
         # Do not leak provider credentials or raw response bodies into Actions logs.
