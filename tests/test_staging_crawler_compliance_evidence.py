@@ -105,7 +105,7 @@ def test_direct_directory_email_lead_still_runs_website_crawler():
     def fake_get(url, timeout=1.5):
         return (
             "<html><body>Clinic business services and online booking. "
-            "Contact: contact@clinic.au. No unsolicited email requests are listed."
+            "Contact: contact@clinic.au."
             "</body><footer>Contact us</footer></html>"
         )
 
