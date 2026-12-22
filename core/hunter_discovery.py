@@ -17,7 +17,8 @@ from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 from urllib.error import URLError, HTTPError
 
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
-from core.lead_gatekeeper import verify_permission, PermissionGateError\nfrom core.compliance_matrix import detect_jurisdiction
+from core.lead_gatekeeper import verify_permission, PermissionGateError
+from core.compliance_matrix import detect_jurisdiction
 from core.outbound_dispatcher import canonical_email, email_hash
 from core.prospect_research_queue import persist_research_prospects
 from core.prospect_research_queue import is_blocked_domain
@@ -140,14 +141,20 @@ class DomainContactCrawler:
         found = set()
         proof_urls = []
         company_numbers = set()
-        pages_crawled = 0\n        no_unsolicited_statement = True\n        publicly_published = False
+        pages_crawled = 0
+        no_unsolicited_statement = True
+        publicly_published = False
         business_terms = ("services", "products", "solutions", "about us", "our company", "what we do", "contact us", "pricing")
         for path in self.PATHS:
             try:
                 page_url = urljoin(origin + "/", path.lstrip("/"))
                 document = self._get(page_url)
                 pages_crawled += 1
-                page_emails = self.extract_emails(document)\n                found.update(page_emails)\n                if page_emails:\n                    publicly_published = True\n                visible = re.sub(r"<[^>]+>", " ", html.unescape(document or "")).lower()
+                page_emails = self.extract_emails(document)
+                found.update(page_emails)
+                if page_emails:
+                    publicly_published = True
+                visible = re.sub(r"<[^>]+>", " ", html.unescape(document or "")).lower()
                 if re.search(r"\\b(no unsolicited|no marketing|do not send marketing|do not email|no promotional emails|not accept unsolicited)\\b", visible, re.I):\n                    no_unsolicited_statement = False\n                if any(term in visible for term in business_terms):
                     proof_urls.append(_safe_log_url(page_url))
                 company_numbers.update(re.findall(
@@ -163,7 +170,9 @@ class DomainContactCrawler:
             "pages_crawled": pages_crawled,
             "proof_urls": proof_urls[:5],
             "domain": host,
-            "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",\n            "publicly_published": publicly_published,\n            "no_unsolicited_statement": no_unsolicited_statement and pages_crawled > 0,
+            "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
+            "publicly_published": publicly_published,
+            "no_unsolicited_statement": no_unsolicited_statement and pages_crawled > 0,
         }
         return sorted(found)
 
@@ -491,7 +500,11 @@ class HunterDiscoveryEngine:
                 "scope_label":"Custom Web Platform MVP" if no_website else None,
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
-                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,\n                "publicly_published":website_evidence.get("publicly_published") is True,\n                "no_unsolicited_statement":website_evidence.get("no_unsolicited_statement") is True,\n                "business_role_relevance_confirmed":result.get("business_role_relevance_confirmed") is True,\n                "unsubscribe_functional":len(str(self.env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32,
+                "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,
+                "publicly_published":website_evidence.get("publicly_published") is True,
+                "no_unsolicited_statement":website_evidence.get("no_unsolicited_statement") is True,
+                "business_role_relevance_confirmed":result.get("business_role_relevance_confirmed") is True,
+                "unsubscribe_functional":len(str(self.env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32,
                 "business_type": result.get("business_type") or result.get("entity_type"),
                 "corporate_subscriber_verified": result.get("corporate_registry_verified") is True,
                 "corporate_registry_verified": result.get("corporate_registry_verified") is True,
@@ -550,7 +563,9 @@ class HunterDiscoveryEngine:
                         audit = (staged_result.get("permission_audit") or {})
                         record_gate_decision(self.db, candidate, legal_basis=audit.get("legal_basis", ""),
                             jurisdiction=audit.get("jurisdiction", ""), email_type=audit.get("email_type", ""),
-                            lia_recorded=audit.get("lia_recorded") == "true",\n                            consent_type=audit.get("consent_type", ""), source_url=audit.get("source_url", ""),\n                            opt_out_included=audit.get("opt_out_included") == "true")
+                            lia_recorded=audit.get("lia_recorded") == "true",
+                            consent_type=audit.get("consent_type", ""), source_url=audit.get("source_url", ""),
+                            opt_out_included=audit.get("opt_out_included") == "true")
                         staged.append(digest)
                         passed_bases.append(audit.get("legal_basis", "unknown"))
                         if len(staged) >= target_count:

@@ -81,7 +81,9 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       "corporate_registry_url":candidate.get("corporate_registry_url"),
       "corporate_registry_id":candidate.get("corporate_registry_id"),
       "corporate_registry_name":candidate.get("corporate_registry_name"),
-      "corporate_registry_entity_type":candidate.get("corporate_registry_entity_type"),\n      "publicly_published":candidate.get("publicly_published") is True,"no_unsolicited_statement":candidate.get("no_unsolicited_statement") is True,\n      "business_role_relevance_confirmed":candidate.get("business_role_relevance_confirmed") is True,"unsubscribe_functional":True,
+      "corporate_registry_entity_type":candidate.get("corporate_registry_entity_type"),
+      "publicly_published":candidate.get("publicly_published") is True,"no_unsolicited_statement":candidate.get("no_unsolicited_statement") is True,
+      "business_role_relevance_confirmed":candidate.get("business_role_relevance_confirmed") is True,"unsubscribe_functional":True,
       "website_crawl_evidence":candidate.get("website_crawl_evidence"),**permission_audit,
       "lia_purpose":candidate.get("lia_purpose"),"lia_necessity":candidate.get("lia_necessity"),"lia_balancing":candidate.get("lia_balancing"),"source_url":permission_audit.get("source_url"),"consent_type":permission_audit.get("consent_type"),"opt_out_included":permission_audit.get("opt_out_included")}
     row={"title":str(candidate.get("company") or "B2B prospect"),"description":"Public-source B2B prospect staged after MX and compliance gates.",
