@@ -54,7 +54,7 @@ def test_named_corporate_email_requires_transparency_notice_in_audit():
 
 
 def test_personal_mailbox_requires_explicit_consent():
-    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+    with pytest.raises(PermissionGateError, match="PERSONAL_EMAIL_PROVIDER"):
         verify_permission(corporate_lia("owner@gmail.com"))
 
 
@@ -79,14 +79,14 @@ def test_unverified_public_source_or_corporate_status_fails_closed():
 
 def test_explicit_consent_is_independent_from_lia():
     row = {
-        "email": "person@gmail.com", "is_permission_verified": True, "unsubscribe_functional": True,
+        "email": "person@business.example", "is_permission_verified": True, "unsubscribe_functional": True,
         "consent_type": "explicit_opt_in", "consent_source": "signed opt-in form",
         "consent_reference": "https://example.test/consent/1",
         "consent_granted_at": "2026-01-01T00:00:00Z",
     }
     audit = verify_permission(row)
     assert audit["legal_basis"] == "consent"
-    assert audit["email_type"] == "sole_trader"
+    assert audit["email_type"] == "corporate_personal"
     assert audit["lia_recorded"] == "false"
 
 
@@ -137,7 +137,7 @@ def test_website_business_content_requires_entity_review_without_registry():
 def test_personal_email_provider_never_counts_as_corporate_subscriber():
     row = corporate_lia("person@gmail.com")
     row.update(corporate_registry_verified=True)
-    with pytest.raises(PermissionGateError, match="CONSENT_REQUIRED_SOLE_TRADER"):
+    with pytest.raises(PermissionGateError, match="PERSONAL_EMAIL_PROVIDER"):
         verify_permission(row)
 
 

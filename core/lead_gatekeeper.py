@@ -175,6 +175,9 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     source_url = str(candidate.get("source_reference") or candidate.get("public_source_url") or "").strip()
     if candidate.get("unsubscribe_functional") is not True:
         raise PermissionGateError("OPT_OUT_NOT_VERIFIED")
+    email_domain = email.rsplit("@", 1)[-1] if "@" in email else ""
+    if email_domain in PERSONAL_EMAIL_DOMAINS:
+        raise PermissionGateError("PERSONAL_EMAIL_PROVIDER")
     if email_type == "sole_trader" and candidate.get("is_permission_verified") is not True:
         raise PermissionGateError("CONSENT_REQUIRED_SOLE_TRADER")
 
