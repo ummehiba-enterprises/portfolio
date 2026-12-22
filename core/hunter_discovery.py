@@ -698,7 +698,7 @@ class HunterDiscoveryEngine:
             else:
                 process(self._catalog_results())
             if len(staged) >= target_count:
-                return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+                return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                         "junk_domains_filtered": len(junk_refs),
                         "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                         "passed_consent": passed_bases.count("consent"),
@@ -708,7 +708,7 @@ class HunterDiscoveryEngine:
                         "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
-        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected),
+        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                 "junk_domains_filtered": len(junk_refs),
                 "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                 "passed_consent": passed_bases.count("consent"),
