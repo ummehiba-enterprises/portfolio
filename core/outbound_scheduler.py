@@ -48,8 +48,9 @@ def main()->int:
             queue_diagnostics = {}
             leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
         result=dispatch_batch(leads[:MAX_PER_RUN],db=db)
+        research_queue_size = len(db.request("prospect_research_queue", query="select=id&limit=1000"))
         import json
-        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads),"queue_diagnostics":queue_diagnostics},sort_keys=True))
+        print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads),"queue_diagnostics":queue_diagnostics,"research_queue_size":research_queue_size},sort_keys=True))
         return 0
     except Exception as exc:
         # Do not leak provider credentials or raw response bodies into Actions logs.
