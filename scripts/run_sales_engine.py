@@ -82,6 +82,15 @@ def _counts_from_output(output: str) -> dict:
             continue
         discovery = data.get("discovery") or {}
         dispatch = data.get("dispatch") or data
+        queue_diagnostics = dict(data.get("queue_diagnostics") or {})
+        staged_leads = list(discovery.get("staged_leads") or [])
+        known_ids = {str(item.get("lead_id")) for item in staged_leads if item.get("lead_id")}
+        staged_leads.extend(
+            item for item in (queue_diagnostics.get("eligible_leads") or [])
+            if item.get("lead_id") and str(item.get("lead_id")) not in known_ids
+        )
+        rejected_leads = list(discovery.get("rejected_leads") or [])
+        rejected_leads.extend(queue_diagnostics.get("reasons") or [])
         return {
             "discovered": int(discovery.get("discovered", 0) or 0),
             "rejected": int(discovery.get("rejected", 0) or 0),
@@ -106,9 +115,9 @@ def _counts_from_output(output: str) -> dict:
             "payment_ipn_verified": int(dispatch.get("payment_ipn_verified", 0) or 0),
             "catalyst_activated": bool((discovery.get("catalyst") or {}).get("activated")),
             "booster_status": str(dispatch.get("booster_status") or "STANDBY"),
-            "staged_leads": list(discovery.get("staged_leads") or []),
-            "rejected_leads": list(discovery.get("rejected_leads") or []),
-            "queue_diagnostics": dict(data.get("queue_diagnostics") or {}),
+            "staged_leads": staged_leads,
+            "rejected_leads": rejected_leads,
+            "queue_diagnostics": queue_diagnostics,
             "candidate_queue": int(data.get("candidate_queue", 0) or 0),
             "research_queue_size": int(data.get("research_queue_size", 0) or 0),
             "dispatch_errors": list(dispatch.get("errors") or []),
