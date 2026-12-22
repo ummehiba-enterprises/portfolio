@@ -1,6 +1,6 @@
 import pytest
 
-from core.compliance_matrix import detect_country_code, detect_jurisdiction
+from core.compliance_matrix import detect_country_code, detect_jurisdiction, evaluate_compliance
 from core.lead_gatekeeper import PermissionGateError, verify_permission
 
 
@@ -63,3 +63,45 @@ def test_germany_requires_case_specific_uwg7_evidence():
 def test_netherlands_requires_documented_existing_customer_soft_opt_in():
     with pytest.raises(PermissionGateError, match="EU_SOFT_OPT_IN_CONDITIONS_NOT_DOCUMENTED:NL"):
         verify_permission(_base("https://example.nl", "NL"))
+
+
+def test_germany_case_specific_route_passes_only_with_documented_evidence():
+    lead = {
+        **_base("https://example.de", "DE"),
+        "legal_basis": "de_uwg7_case_specific_presumed_consent",
+        "eu_de_uwg7_presumed_consent_verified": True,
+        "eu_exception_evidence_url": "https://example.de/legal",
+        "corporate_subscriber_verified": True,
+        "business_role_relevance_confirmed": True,
+    }
+    compliant, jurisdiction, _, reason = evaluate_compliance(lead)
+    assert compliant is True
+    assert jurisdiction == "EU"
+    assert reason == ""
+
+
+def test_soft_opt_in_route_passes_only_with_existing_customer_evidence():
+    lead = {
+        **_base("https://example.nl", "NL"),
+        "legal_basis": "eu_existing_customer_soft_opt_in",
+        "eu_soft_opt_in_verified": True,
+        "eu_existing_customer": True,
+        "eu_similar_products_or_services": True,
+        "eu_soft_opt_in_evidence_url": "https://example.nl/customer-terms",
+    }
+    compliant, jurisdiction, _, reason = evaluate_compliance(lead)
+    assert compliant is True
+    assert jurisdiction == "EU"
+    assert reason == ""
+
+
+def test_france_country_specific_rule_rejects_non_consent_basis():
+    lead = {
+        **_base("https://example.fr", "FR"),
+        "legal_basis": "legitimate_interest",
+        "business_relevance_score": 0.9,
+    }
+    compliant, jurisdiction, _, reason = evaluate_compliance(lead)
+    assert compliant is False
+    assert jurisdiction == "EU"
+    assert "Explicit consent" in reason
