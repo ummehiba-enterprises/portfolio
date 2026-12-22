@@ -247,7 +247,8 @@ class GlobalCommercialSeedCatalog:
                     if is_blocked_domain(domain):
                         continue
                     if domain == "yelp.com":
-                        url = f"https://www.yelp.com/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"                    elif domain == "yelp.co.uk":
+                        url = f"https://www.yelp.com/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"
+                    elif domain == "yelp.co.uk":
                         url = f"https://www.yelp.co.uk/search?find_desc={quote_plus(terms[niche])}&find_loc={quote_plus(city)}"
                     else:
                         url = f"https://{domain}/"
@@ -263,7 +264,8 @@ class OverpassDirectEmailExtractor:
         ("New York", 40.7128, -74.0060, "US"),
         ("Toronto", 43.6532, -79.3832, "CA"),
         ("Sydney", -33.8688, 151.2093, "AU"),
-        ("Dubai", 25.2048, 55.2708, "AE"),        ("Berlin", 52.5200, 13.4050, "DE"),
+        ("Dubai", 25.2048, 55.2708, "AE"),
+        ("Berlin", 52.5200, 13.4050, "DE"),
     )
     ENDPOINTS = ("https://overpass-api.de/api/interpreter",
                  "https://overpass.kumi.systems/api/interpreter")
