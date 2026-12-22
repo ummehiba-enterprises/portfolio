@@ -39,7 +39,7 @@ def purge_junk_domains(db: Any) -> int:
     deleted = 0
     for domain in BLOCKED_DOMAINS:
         rows = db.request("prospect_research_queue", method="DELETE",
-                          query="domain=eq." + quote(domain, safe=".-"))
+                          query="or=(domain.eq." + quote(domain, safe=".-") + ",domain.like.*." + quote(domain, safe=".-") + ")")
         deleted += len(rows or []) if isinstance(rows, list) else 0
     return deleted
 
