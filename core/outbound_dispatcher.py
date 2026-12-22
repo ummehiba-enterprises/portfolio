@@ -268,7 +268,7 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True)->list[dict]:
                 "business_relevance_score":hints.get("business_relevance_score"),"lia_basis":hints.get("lia_basis"),
                 "public_business_context":hints.get("public_business_context"),"subject_is_truthful":hints.get("subject_is_truthful")}})
         return result
-    query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&limit=50"
+    query="select=id,canonical_email,tier_key,tier_label,recommended_quote_usd,title,description,contact_hints,client_country,status&status=eq.READY_FOR_DISPATCH&order=recommended_quote_usd.desc,created_at.asc&limit=50"
     candidates=convert(db.request("platform_leads",query=query))
     if discover and len(candidates)<4 and os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()=="true":
         from core.hunter_discovery import HunterDiscoveryEngine
