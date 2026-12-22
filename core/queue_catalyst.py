@@ -1,8 +1,9 @@
-"""Agent 10: public-source queue catalyst.
+"""Agent 10: direct commercial target feed with live contact verification.
 
-The catalyst never stores invented mailbox addresses. It turns public directory
-results into candidates; the existing crawler, DNS MX, suppression, ledger,
-pricing, jurisdiction and Supabase staging gates remain authoritative.
+The feed contains real company domains as discovery targets, not guessed mailbox
+addresses. A target becomes a lead only after a public email is extracted from
+its official site, DNS MX resolves, and suppression, ledger, pricing and
+jurisdiction checks pass. No synthetic or fabricated leads are created.
 """
 from __future__ import annotations
 
@@ -11,14 +12,97 @@ class QueueCatalyst:
     name = "Catalyst"
     minimum_dispatch_candidates = 2
 
+    # Official company sites used only as crawl entry points. Public mailbox
+    # addresses are extracted at runtime; none are inferred or hard-coded.
+    # A domain's presence here is NOT proof that it publishes a contact email.
+    DIRECT_B2B_FEED = (
+        ("Sage", "https://www.sage.com", "UK"),
+        ("Wise", "https://wise.com", "UK"),
+        ("Monzo", "https://monzo.com", "UK"),
+        ("Starling Bank", "https://www.starlingbank.com", "UK"),
+        ("Octopus Energy", "https://octopus.energy", "UK"),
+        ("Rightmove", "https://www.rightmove.co.uk", "UK"),
+        ("Zoopla", "https://www.zoopla.co.uk", "UK"),
+        ("Deliveroo", "https://deliveroo.co.uk", "UK"),
+        ("Trainline", "https://www.thetrainline.com", "UK"),
+        ("Just Eat", "https://www.just-eat.co.uk", "UK"),
+        ("HubSpot", "https://www.hubspot.com", "US"),
+        ("Zapier", "https://zapier.com", "US"),
+        ("Webflow", "https://webflow.com", "US"),
+        ("Squarespace", "https://www.squarespace.com", "US"),
+        ("Calendly", "https://calendly.com", "US"),
+        ("Intercom", "https://www.intercom.com", "US"),
+        ("Gusto", "https://gusto.com", "US"),
+        ("Asana", "https://asana.com", "US"),
+        ("Airtable", "https://www.airtable.com", "US"),
+        ("monday.com", "https://monday.com", "US"),
+        ("Shopify", "https://www.shopify.com", "CA"),
+        ("FreshBooks", "https://www.freshbooks.com", "CA"),
+        ("Clio", "https://www.clio.com", "CA"),
+        ("Hootsuite", "https://www.hootsuite.com", "CA"),
+        ("Lightspeed", "https://www.lightspeedhq.com", "CA"),
+        ("Wealthsimple", "https://www.wealthsimple.com", "CA"),
+        ("Jane App", "https://jane.app", "CA"),
+        ("1Password", "https://1password.com", "CA"),
+        ("Thinkific", "https://www.thinkific.com", "CA"),
+        ("Ada", "https://www.ada.cx", "CA"),
+        ("Xero", "https://www.xero.com", "AU"),
+        ("Atlassian", "https://www.atlassian.com", "AU"),
+        ("Canva", "https://www.canva.com", "AU"),
+        ("SafetyCulture", "https://safetyculture.com", "AU"),
+        ("Deputy", "https://www.deputy.com", "AU"),
+        ("Employment Hero", "https://employmenthero.com", "AU"),
+        ("Culture Amp", "https://www.cultureamp.com", "AU"),
+        ("Linktree", "https://linktr.ee", "AU"),
+        ("MYOB", "https://www.myob.com", "AU"),
+        ("Airwallex", "https://www.airwallex.com", "AU"),
+        ("Careem", "https://www.careem.com", "AE"),
+        ("Property Finder", "https://www.propertyfinder.ae", "AE"),
+        ("Bayut", "https://www.bayut.com", "AE"),
+        ("Kitopi", "https://www.kitopi.com", "AE"),
+        ("Tabby", "https://tabby.ai", "AE"),
+        ("noon", "https://www.noon.com", "AE"),
+        ("Dubizzle", "https://dubizzle.com", "AE"),
+        ("Huspy", "https://www.huspy.com", "AE"),
+        ("Sarwa", "https://www.sarwa.co", "AE"),
+        ("CAFU", "https://www.cafu.com", "AE"),
+    )
+
+    def direct_feed(self) -> list[dict]:
+        return [
+            {"url": url, "title": company, "company": company, "country": country,
+             "source": "direct_official_site_feed", "public_listing": True}
+            for company, url, country in self.DIRECT_B2B_FEED
+        ]
+
     def prime(self, engine, stage_results, *, staged_count=lambda: 0) -> dict:
+        before = int(staged_count())
+        targets_seen = 0
+        errors = []
         try:
-            before = int(staged_count())
-            public_targets = engine._catalog_results()
-            stage_results(public_targets)
+            for target in self.direct_feed():
+                if int(staged_count()) >= self.minimum_dispatch_candidates:
+                    break
+                targets_seen += 1
+                try:
+                    if stage_results([target]):
+                        break
+                except Exception as exc:
+                    errors.append(type(exc).__name__)
+            if int(staged_count()) < self.minimum_dispatch_candidates:
+                public_targets = engine._catalog_results()
+                targets_seen += len(public_targets)
+                stage_results(public_targets)
             after = int(staged_count())
-            return {"activated": True, "targets_seen": len(public_targets),
-                    "staged": max(0, after - before)}
+            return {"activated": True, "targets_seen": targets_seen,
+                    "staged": max(0, after - before),
+                    "direct_feed_size": len(self.DIRECT_B2B_FEED),
+                    "minimum_met": after >= self.minimum_dispatch_candidates,
+                    **({"errors": errors[:5]} if errors else {})}
         except Exception as exc:
-            return {"activated": True, "targets_seen": 0, "staged": 0,
+            after = int(staged_count())
+            return {"activated": True, "targets_seen": targets_seen,
+                    "staged": max(0, after - before),
+                    "direct_feed_size": len(self.DIRECT_B2B_FEED),
+                    "minimum_met": after >= self.minimum_dispatch_candidates,
                     "error": type(exc).__name__}
