@@ -135,7 +135,7 @@ def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_ha
     for i in (1, 2):
         email = f"buyer{i}@business.example"
         db.leads.append({
-            "id": f"lead-{i}", "canonical_email": email, "tier_key": "professional",
+            "id": f"lead-{i}", "canonical_email": email, "tier_key": "professional", "client_country": "US",
             "tier_label": dispatcher.TIERS[2], "recommended_quote_usd": 1500 + i,
             "title": "Business", "description": "B2B prospect",
             "client_country": "US", "status": "READY_FOR_DISPATCH",
@@ -151,6 +151,12 @@ def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_ha
                     "public_business_context": True, "subject_is_truthful": True},
                 "legal_basis": "legitimate_interest", "email_type": "corporate_personal",
                 "jurisdiction": "US", "lia_recorded": True,
+                "source_reference": "https://example.com/contact", "public_business_context": True,
+                "corporate_subscriber_verified": True, "lia_source_url": "https://example.com/contact",
+                "lia_purpose": "B2B software development services outreach",
+                "lia_necessity": "Published business email is the available direct professional contact channel",
+                "lia_balancing": "One personalized message, opt-out included, no sensitive data",
+                "business_relevance_score": 0.9,
             },
         })
     monkeypatch.setattr(dispatcher, "evaluate_compliance",
