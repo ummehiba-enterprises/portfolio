@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+from core.hunter_discovery import DomainContactCrawler, _infer_role_relevance
+import core.sales_orchestrator as sales
+
+
+def test_crawler_extracts_contact_about_and_legal_entity_evidence_for_five_sites():
+    for index in range(5):
+        domain = f"example{index}.co.uk"
+
+        def fake_get(url, timeout=1.5, domain=domain):
+            return (
+                f"<html><title>Example {index} Limited</title><body>"
+                f"Example {index} Limited provides business services. "
+                f"Company No: 12345{index:03d}. Contact: info@{domain}"
+                "</body><footer>Registered office. Example Limited</footer></html>"
+            )
+
+        crawler = DomainContactCrawler(fake_get)
+        emails = crawler.crawl("https://" + domain)
+        evidence = crawler.last_evidence
+        assert f"info@{domain}" in emails
+        assert evidence["pages_crawled"] >= 5
+        assert evidence["publicly_published"] is True
+        assert evidence["legal_entity_text_verified"] is True
+        assert evidence["registration_numbers"]
+        assert evidence["contact_page_urls"]
+        assert evidence["about_page_urls"]
+
+
+def test_role_relevance_requires_published_contact_and_no_objection_evidence():
+    ok, evidence = _infer_role_relevance(
+        {"url": "https://clinic.example/contact", "niche": "medical_dental"},
+        {
+            "domain": "clinic.example",
+            "contact_page_urls": ["https://clinic.example/contact"],
+            "publicly_published": True,
+            "no_unsolicited_statement": True,
+        },
+    )
+    assert ok is True
+    assert evidence["category_match"] is True
+    assert evidence["source_url"] == "https://clinic.example/contact"
+
+    blocked, _ = _infer_role_relevance(
+        {"url": "https://clinic.example/contact", "niche": "medical_dental"},
+        {
+            "domain": "clinic.example",
+            "contact_page_urls": ["https://clinic.example/contact"],
+            "publicly_published": True,
+            "no_unsolicited_statement": False,
+        },
+    )
+    assert blocked is False
+
+
+def test_stage_payload_includes_database_required_columns(monkeypatch):
+    class FakeDB:
+        def __init__(self):
+            self.inserted = None
+
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if method == "POST" and table == "platform_leads":
+                self.inserted = body
+                return [{"id": "lead-1"}]
+            return []
+
+    monkeypatch.setattr(sales, "verify_domain_mx", lambda email, resolver=None: ["mx.example"])
+    monkeypatch.setattr(
+        sales, "verify_permission",
+        lambda candidate: {
+            "legal_basis": "can_spam_compliant",
+            "jurisdiction": "US",
+            "consent_type": "not_required",
+            "source_url": "https://example.com/contact",
+            "opt_out_included": "true",
+        },
+    )
+    db = FakeDB()
+    result = sales.stage_candidate_lead(
+        {
+            "email": "sales@example.com",
+            "company": "Example Ltd",
+            "country": "US",
+            "tier_key": "starter",
+            "public_business_context": True,
+            "business_relevance_score": 0.8,
+            "source_reference": "https://example.com/contact",
+            "website": "https://example.com",
+        },
+        db=db,
+        env={
+            "UNSUBSCRIBE_HMAC_SECRET": "x" * 40,
+            "GITHUB_RUN_ID": "987654",
+        },
+    )
+    assert result["lead"]["id"] == "lead-1"
+    assert db.inserted["platform"] == "b2b_outreach"
+    assert db.inserted["job_id"] == "987654"
+
+
+def test_direct_directory_email_lead_still_runs_website_crawler():
+    from core.hunter_discovery import HunterDiscoveryEngine
+
+    def fake_get(url, timeout=1.5):
+        return (
+            "<html><body>Clinic business services and online booking. "
+            "Contact: contact@clinic.au."
+            "</body><footer>Contact us</footer></html>"
+        )
+
+    engine = HunterDiscoveryEngine(
+        db=object(),
+        env={"UNSUBSCRIBE_HMAC_SECRET": "x" * 40},
+        http_get=fake_get,
+    )
+    candidates = engine._extract(
+        {
+            "source": "overpass_direct",
+            "email": "contact@clinic.au",
+            "url": "https://clinic.au",
+            "title": "Clinic",
+            "country": "AU",
+            "niche": "medical_dental",
+            "public_listing": True,
+            "source_reference": "https://www.openstreetmap.org/node/123",
+        }
+    )
+    assert candidates
+    assert candidates[0]["website_crawl_evidence"]["pages_crawled"] >= 5
+    assert candidates[0]["publicly_published"] is True
+    assert candidates[0]["business_role_relevance_confirmed"] is True
+    assert candidates[0]["source_reference"].startswith("https://clinic.au/")
+
+
+def test_uk_website_entity_evidence_requires_domain_and_company_name_match(monkeypatch):
+    from core.lead_gatekeeper import verify_corporate_subscriber
+
+    monkeypatch.delenv("COMPANIES_HOUSE_API_KEY", raising=False)
+    candidate = {
+        "email": "info@example.co.uk",
+        "country": "UK",
+        "website": "https://example.co.uk",
+        "company": "Example",
+        "website_crawl_evidence": {
+            "domain": "example.co.uk",
+            "legal_entity_markers": ["limited"],
+            "registration_numbers": ["12345678"],
+            "legal_entity_name": "Example Limited",
+            "contact_page_urls": ["https://example.co.uk/contact"],
+        },
+    }
+    ok, reason = verify_corporate_subscriber(candidate)
+    assert ok is True
+    assert reason == "OFFICIAL_WEBSITE_LEGAL_ENTITY_DECLARATION"
+    assert candidate["corporate_subscriber_verified"] is True
+
+    candidate["website"] = "https://unrelated.co.uk"
+    ok, _ = verify_corporate_subscriber(candidate)
+    assert ok is False

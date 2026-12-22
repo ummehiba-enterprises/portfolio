@@ -145,7 +145,36 @@ def verify_corporate_subscriber(candidate: dict[str, Any]) -> tuple[bool, str]:
             candidate["corporate_subscriber_verified"] = True
             return True, "COMPANIES_HOUSE_ACTIVE_ENTITY_VERIFIED"
 
-    if candidate.get("website_crawl_evidence"):
+    evidence = candidate.get("website_crawl_evidence")
+    if isinstance(evidence, dict):
+        evidence_domain = str(evidence.get("domain") or "").lower().removeprefix("www.")
+        website_url = str(candidate.get("website") or "").strip()
+        website_domain = (urlparse(website_url).hostname or "").lower().removeprefix("www.")
+        markers = {str(item).lower().strip() for item in (evidence.get("legal_entity_markers") or [])}
+        registration_numbers = [str(item).strip().upper() for item in (evidence.get("registration_numbers") or []) if str(item).strip()]
+        entity_name = str(evidence.get("legal_entity_name") or "").strip()
+        normalized_entity_name = re.sub(r"[^a-z0-9]", "", entity_name.lower())
+        domain_stem = evidence_domain.split(".", 1)[0]
+        name_matches_domain = bool(domain_stem and domain_stem in normalized_entity_name)
+        recognized_legal_form = any(
+            re.search(r"\b(ltd\.?|limited|plc|llp|limited company|private limited|public limited company)\b", marker, re.I)
+            for marker in markers
+        )
+        same_official_domain = bool(
+            evidence_domain and website_domain == evidence_domain
+            and (domain == evidence_domain or domain.endswith("." + evidence_domain))
+        )
+        if recognized_legal_form and registration_numbers and entity_name and name_matches_domain and same_official_domain:
+            # A legal-form declaration plus registration number on the same
+            # official domain is accepted as documented corporate-subscriber
+            # evidence when the registry API is unavailable. It is not recorded
+            # as a Companies House registry verification or proof of active status.
+            candidate["corporate_subscriber_verified"] = True
+            candidate["corporate_evidence_type"] = "official_website_legal_declaration"
+            candidate["corporate_evidence_source_url"] = (
+                (evidence.get("contact_page_urls") or evidence.get("about_page_urls") or [website_url])[0]
+            )
+            return True, "OFFICIAL_WEBSITE_LEGAL_ENTITY_DECLARATION"
         return False, "WEBSITE_BUSINESS_EVIDENCE_REQUIRES_ENTITY_REVIEW"
     local = email.rsplit("@", 1)[0].split("+", 1)[0].lower()
     if local in GENERIC_MAILBOXES:
