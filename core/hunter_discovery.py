@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import time
+from collections import Counter
 from urllib.parse import urljoin, urlparse, quote, unquote
 from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 from urllib.error import URLError, HTTPError
@@ -465,7 +466,7 @@ class HunterDiscoveryEngine:
     def discover_and_stage_candidates(self, target_count: int = 4) -> dict:
         if target_count < 1 or target_count > 20:
             raise ValueError("target_count must be between 1 and 20")
-        staged, rejected, seen = [], [], set()
+        staged, rejected, seen, passed_bases = [], [], set(), []
         source_counts = {}
         self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
@@ -497,10 +498,13 @@ class HunterDiscoveryEngine:
                             jurisdiction=audit.get("jurisdiction", ""), email_type=audit.get("email_type", ""),
                             lia_recorded=audit.get("lia_recorded") == "true")
                         staged.append(digest)
+                        passed_bases.append(audit.get("legal_basis", "unknown"))
                         if len(staged) >= target_count:
                             return True
                     except LeadStagingError as exc:
                         reason = str(exc).split(":")[-1].strip().upper().replace(" ", "_")
+                        if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
+                            reason = "INVALID_MX"
                         rejected.append(reason)
                         record_gate_decision(self.db, candidate, rejection_reason=reason)
                     except Exception:
@@ -512,6 +516,9 @@ class HunterDiscoveryEngine:
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
             return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                    "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
+                    "passed_consent": passed_bases.count("consent"),
+                    "rejection_breakdown": dict(Counter(rejected)),
                     "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                     "reason": "TARGET_REACHED"}
         catalyst_result = {"activated": False, "targets_seen": 0, "staged": 0}
@@ -533,12 +540,18 @@ class HunterDiscoveryEngine:
                 process(self._catalog_results())
             if len(staged) >= target_count:
                 return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                        "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
+                        "passed_consent": passed_bases.count("consent"),
+                        "rejection_breakdown": dict(Counter(rejected)),
                         "catalyst": catalyst_result,
                         "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                         "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
         return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
+                "passed_consent": passed_bases.count("consent"),
+                "rejection_breakdown": dict(Counter(rejected)),
                 "catalyst": catalyst_result,
                 "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                 "reason": reason}
