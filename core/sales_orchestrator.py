@@ -93,3 +93,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     if not inserted: raise LeadStagingError("LEAD_STAGE_INSERT_FAILED")
     result=inserted[0] if isinstance(inserted,list) else inserted
     return {"lead":result,"recipient_hash":digest,"mx_hosts":mx_hosts,"base_usd":base,"sprint_usd":sprint,"pitch":pitch,"permission_audit":permission_audit}
+    if legal_basis == "can_spam_compliant":
+        text += "\n\nThis is a commercial message."
+        html_body += "<p>This is a commercial message.</p>"
+    return {"subject":subject,"body_text":text,"body_html":html_body,"compliance":compliance,"jurisdiction":jurisdiction,"unsubscribe_url":unsubscribe}
