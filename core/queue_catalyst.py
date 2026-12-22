@@ -96,14 +96,8 @@ class QueueCatalyst:
         run_index = int(os.getenv("GITHUB_RUN_NUMBER") or os.getenv("GITHUB_RUN_ID") or "0")
         batch = get_catalyst_batch(run_index, batch_size=20)
         try:
-            # Prefer explicit OSM email metadata before HTML directory fallbacks.
-            try:
-                direct_contacts = engine._overpass("commercial contacts with explicit email tags")
-                targets_seen += len(direct_contacts)
-                if direct_contacts:
-                    stage_results(direct_contacts)
-            except Exception as exc:
-                errors.append("OVERPASS_" + type(exc).__name__)
+            # Give the 20 official-site targets first use of the bounded crawl
+            # window; slow public mirrors must not starve this primary fallback.
             for target in batch:
                 if int(staged_count()) >= goal:
                     break
@@ -112,6 +106,16 @@ class QueueCatalyst:
                     stage_results([target])
                 except Exception as exc:
                     errors.append(type(exc).__name__)
+            # OSM direct-email metadata is a secondary fallback if official-site
+            # crawling did not produce enough eligible, registry-verified leads.
+            if int(staged_count()) < goal and (engine.deadline is None or __import__("time").monotonic() < engine.deadline):
+                try:
+                    direct_contacts = engine._overpass("commercial contacts with explicit email tags")
+                    targets_seen += len(direct_contacts)
+                    if direct_contacts:
+                        stage_results(direct_contacts)
+                except Exception as exc:
+                    errors.append("OVERPASS_" + type(exc).__name__)
             if int(staged_count()) < goal:
                 public_targets = engine._catalog_results()
                 targets_seen += len(public_targets)
