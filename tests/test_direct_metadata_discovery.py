@@ -95,7 +95,15 @@ def test_gatekeeper_mx_and_canonical_hash_duplicate_suppression():
         assert str(exc) == "MX_NOT_VERIFIED"
 
     db.ledger.append({"recipient_hash": digest, "status": "SENT"})
-    assert db.request("outbound_delivery_ledger", query=f"recipient_hash=eq.{digest}&limit=1")
+    try:
+        sales_orchestrator.stage_candidate_lead(
+            {"email": "F.o.o+sales@gmail.com", "company": "Duplicate", "country": "US",
+             "tier_key": "professional", "lia_basis": "Published commercial inquiry address."},
+            db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "x" * 40}, resolver=GoodResolver()
+        )
+        assert False, "Previously contacted canonical recipient must be rejected"
+    except sales_orchestrator.LeadStagingError as exc:
+        assert str(exc) == "ALREADY_DISPATCHED_IN_LEDGER"
 
 
 def test_staging_enforces_scope_tier_and_minimum_price(monkeypatch):
