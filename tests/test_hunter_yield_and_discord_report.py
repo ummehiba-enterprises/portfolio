@@ -139,7 +139,7 @@ def test_discord_report_renders_clickable_staged_and_rejected_lead_links():
     assert "[https://abc.example](https://abc.example)" in fields["🟢 STAGED LEAD #1"]
     assert "[Open source](https://abc.example/contact)" in fields["🟢 STAGED LEAD #1"]
     assert "info@abc.example" in fields["🟢 STAGED LEAD #1"]
-    assert "[https://rejected.example](https://rejected.example)" in fields["🔴 REJECTED LEAD #1"]
+    assert "[https://rejected.example](https://rejected.example)" in fields["🔴 REJECTED LEADS (first 10)"]
     assert "Total records: 44" in fields["📊 RESEARCH QUEUE"]
     assert "Websites crawled: 5 pages" in fields["📊 RESEARCH QUEUE"]
     assert "re_test_message_id" in fields["🚦 Dispatch diagnostics"]
