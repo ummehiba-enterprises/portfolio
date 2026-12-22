@@ -17,7 +17,7 @@ const TIERS = [
 ] as const;
 
 type Intent = "INTERESTED" | "TECHNICAL_OBJECTION" | "PRICING_NEGOTIATION" | "SCOPE_REQUEST" | "PAYMENT_INTENT" | "OPT_OUT";
-type Inbound = { provider?: string; provider_event_id?: string; from?: string; subject?: string; text?: string; received_at?: string; lead?: { company?: string; tier_key?: string; source_lead_id?: string; deal_lock?: boolean; sprint?: boolean; discount_percent?: number } };
+type Inbound = { provider?: string; provider_event_id?: string; from?: string; subject?: string; text?: string; received_at?: string; lead?: { id?: string; title?: string; company?: string; tier_key?: string; source_lead_id?: string; recommended_quote_usd?: number; deal_lock?: boolean; sprint?: boolean; discount_percent?: number } };
 
 function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
