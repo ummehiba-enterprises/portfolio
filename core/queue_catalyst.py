@@ -11,13 +11,12 @@ class QueueCatalyst:
     name = "Catalyst"
     minimum_dispatch_candidates = 2
 
-    def prime(self, engine, stage_results) -> dict:
-        before = 0
+    def prime(self, engine, stage_results, *, staged_count=lambda: 0) -> dict:
         try:
-            before = len(getattr(engine, "_catalyst_staged_hashes", []))
+            before = int(staged_count())
             public_targets = engine._catalog_results()
             stage_results(public_targets)
-            after = len(getattr(engine, "_catalyst_staged_hashes", []))
+            after = int(staged_count())
             return {"activated": True, "targets_seen": len(public_targets),
                     "staged": max(0, after - before)}
         except Exception as exc:
