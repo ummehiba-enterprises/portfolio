@@ -39,7 +39,7 @@ def test_reject_unverified_consent():
     lead = authorized_lead(is_permission_verified=False, consent_type="")
     approved, reason = validate_lead_compliance(lead, set())
     assert approved is False
-    assert reason == "CONSENT_UNVERIFIED"
+    assert reason == "PUBLIC_SOURCE_REQUIRED"
 
 
 def test_reject_sub_floor_pricing():
@@ -59,7 +59,7 @@ def test_reject_missing_consent_audit_fields():
     lead = authorized_lead(consent_reference="")
     approved, reason = validate_lead_compliance(lead, set())
     assert approved is False
-    assert reason == "CONSENT_UNVERIFIED"
+    assert reason == "CONSENT_AUDIT_METADATA_INCOMPLETE"
 
 
 def test_reject_suppressed_canonical_recipient():
