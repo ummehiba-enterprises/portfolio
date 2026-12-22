@@ -106,9 +106,9 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
 
     source_url = str(candidate.get("source_reference") or candidate.get("public_source_url") or "").strip()
     if not source_url.startswith(("https://", "http://")):
-        raise PermissionGateError("PUBLIC_SOURCE_REQUIRED")
+        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
     if candidate.get("public_business_context") is not True:
-        raise PermissionGateError("PUBLIC_BUSINESS_CONTEXT_REQUIRED")
+        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
     # A mailbox/domain pattern cannot establish the legal form of the recipient.
     if candidate.get("corporate_subscriber_verified") is not True:
         raise PermissionGateError("CORPORATE_SUBSCRIBER_NOT_VERIFIED")
