@@ -71,8 +71,10 @@ def test_canada_does_not_get_blanket_legitimate_interest_route():
 
 
 def test_unverified_public_source_or_corporate_status_fails_closed():
+    row = corporate_lia(corporate_subscriber_verified=False, corporate_registry_verified=False,
+                        corporate_registry_url="", corporate_registry_id="", corporate_registry_name="")
     with pytest.raises(PermissionGateError, match="CORPORATE_SUBSCRIBER_NOT_VERIFIED"):
-        verify_permission(corporate_lia(corporate_subscriber_verified=False))
+        verify_permission(row)
 
 
 def test_explicit_consent_is_independent_from_lia():

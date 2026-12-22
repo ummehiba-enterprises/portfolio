@@ -59,6 +59,7 @@ def test_catalyst_batch_is_the_same_batch_used_by_prime(monkeypatch):
     seen = []
     class Engine:
         discovery_target_count = 2
+        deadline = None
         def _overpass(self, query):
             return []
         def _catalog_results(self):
