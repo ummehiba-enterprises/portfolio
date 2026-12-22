@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
-CONTACT_PATHS = ("/contact", "/contact-us", "/about", "/about-us", "/team")
+CONTACT_PATHS = ("", "/contact", "/contact-us", "/about", "/about-us", "/team", "/get-in-touch")
 GLOBAL_COMMERCIAL_HUBS = (("New York",40.7128,-74.0060,"US"),("San Francisco",37.7749,-122.4194,"US"),("Austin",30.2672,-97.7431,"US"),("Miami",25.7617,-80.1918,"US"),("London",51.5072,-0.1276,"UK"),("Manchester",53.4808,-2.2426,"UK"),("Berlin",52.5200,13.4050,"DE"),("Amsterdam",52.3676,4.9041,"NL"),("Dubai",25.2048,55.2708,"AE"),("Abu Dhabi",24.4539,54.3773,"AE"),("Riyadh",24.7136,46.6753,"SA"),("Toronto",43.6532,-79.3832,"CA"),("Sydney",-33.8688,151.2093,"AU"),("Singapore",1.3521,103.8198,"SG"))
 
 def _http(url: str, *, timeout: float = 3.5, max_bytes: int = 1_000_000) -> str:
@@ -75,7 +75,7 @@ def _business_domain_context(email: str, business_url: str, public_listing: bool
 
 class DomainContactCrawler:
     """Fetch public business contact pages and extract visible commercial email addresses."""
-    PATHS = ("", "/contact", "/about", "/team")
+    PATHS = CONTACT_PATHS
     HEADERS = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Accept-Language": "en-US,en;q=0.9",
@@ -154,12 +154,12 @@ class GlobalCommercialSeedCatalog:
         ("Sydney", "AU"), ("Melbourne", "AU"),
     )
     DIRECTORY_DOMAINS = {
-        "medical_dental": ("doctify.com", "healthgrades.com", "zocdoc.com", "hotdoc.com.au", "ratemds.com", "doctoruna.com"),
-        "property_real_estate": ("rightmove.co.uk", "zoopla.co.uk", "propertyfinder.ae", "bayut.com", "realtor.ca", "realtor.com", "realestate.com.au"),
-        "logistics_supply_chain": ("clutch.co", "goodfirms.co", "yellowpages.com", "yellowpages.ca", "yellowpages.com.au"),
+        "medical_dental": ("doctify.com", "healthgrades.com", "zocdoc.com", "hotdoc.com.au", "ratemds.com", "doctoruna.com", "whatclinic.com", "yell.com"),
+        "property_real_estate": ("rightmove.co.uk", "zoopla.co.uk", "propertyfinder.ae", "bayut.com", "realtor.ca", "realtor.com", "realestate.com.au", "domain.com.au", "zillow.com"),
+        "logistics_supply_chain": ("clutch.co", "goodfirms.co", "yellowpages.com", "yellowpages.ca", "yellowpages.com.au", "yellowpages.ae", "hotfrog.com"),
         "b2b_saas": ("g2.com", "capterra.com", "clutch.co", "goodfirms.co"),
         "ecommerce": ("shopify.com", "clutch.co", "sortlist.com", "goodfirms.co"),
-        "local_services": ("yelp.com", "yelp.co.uk", "yellowpages.com", "yellowpages.ca", "yellowpages.com.au"),
+        "local_services": ("yelp.com", "yelp.co.uk", "yellowpages.com", "yellowpages.ca", "yellowpages.com.au", "yell.com", "thomsonlocal.com", "chamberofcommerce.com"),
     }
     EXCLUDED_HOSTS = {"facebook.com", "instagram.com", "linkedin.com", "youtube.com", "tiktok.com", "x.com"}
 
