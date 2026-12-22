@@ -59,7 +59,7 @@ def test_only_verified_and_approved_candidates_dispatch():
 def test_compliance_failure_prevents_send():
     lead=candidate();lead["compliance"]={"client_country":"UK","business_relevance_score":0.1}
     result=dispatch_batch([lead],db=FakeDB(),env=env(),mailer=lambda *a:"id")
-    assert result["sent"]==0 and any(x.startswith("COMPLIANCE_BLOCK") for x in result["errors"])
+    assert result["sent"]==0 and "LEAD_GATE:BUSINESS_RELEVANCE_TOO_LOW" in result["errors"]
 
 def test_success_records_provider_message_id_and_hash():
     db=FakeDB(); captured=[]
