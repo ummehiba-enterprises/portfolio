@@ -34,6 +34,8 @@ jobs:
         run: python -m pytest -v tests/test_hunter_fast_crawler_and_telemetry.py
       - name: Focused PR #34 mailto and rich Discord report tests
         run: python -m pytest -v tests/test_hunter_yield_and_discord_report.py
+      - name: Focused PR #35 agent telemetry and high-yield crawler tests
+        run: python -m pytest -v tests/test_high_yield_and_stages.py
       - name: Full repository test suite
         run: python -m pytest -v
       - uses: actions/setup-node@v4

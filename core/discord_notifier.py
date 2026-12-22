@@ -55,12 +55,15 @@ def pipeline_health(stages: Mapping[str, Any], agents: Mapping[str, Any]) -> str
     expected_agents = {"Hunter", "Scraper", "Strategist", "Copywriter", "Closer"}
     if not expected_stages.issubset(stages) or not expected_agents.issubset(agents):
         return "DEGRADED"
-    valid = {"HEALTHY", "DEGRADED", "FAILED"}
-    if any(stages[k] not in valid for k in expected_stages):
+    stage_ok = {"HEALTHY", "COMPLETED"}
+    stage_known = stage_ok | {"ACTIVE", "STANDBY", "DEGRADED", "FAILED"}
+    agent_ok = {"HEALTHY", "OK"}
+    agent_known = agent_ok | {"IDLE", "STANDBY", "DEGRADED", "FAILED"}
+    if any(stages[k] not in stage_known for k in expected_stages):
         return "DEGRADED"
-    if any(agents[k] not in valid for k in expected_agents):
+    if any(agents[k] not in agent_known for k in expected_agents):
         return "DEGRADED"
-    return "HEALTHY" if all(stages[k] == "HEALTHY" for k in expected_stages) and all(agents[k] == "HEALTHY" for k in expected_agents) else "DEGRADED"
+    return "HEALTHY" if all(stages[k] in stage_ok for k in expected_stages) and all(agents[k] in agent_ok for k in expected_agents) else "DEGRADED"
 
 def settled_revenue(events: list[Mapping[str, Any]]) -> float:
     """Only explicitly settled PAID_CONFIRMED events count as revenue."""
@@ -75,8 +78,8 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     paid = [e for e in payment_events if e.get("status") == "PAID_CONFIRMED"]
     txids = [str(e.get("provider_payment_id") or e.get("payment_id") or e.get("txid") or "") for e in paid]
     txids = [x for x in txids if x]
-    agents = event.get("agents") or {}
-    stages = event.get("stages") or {}
+    agents = event.get("agent_health") or event.get("agents") or {}
+    stages = event.get("pipeline_stages") or event.get("stages") or {}
     fields = [
         {"name": "Pipeline health", "value": pipeline_health(stages, agents), "inline": True},
         {"name": "Settled revenue (USD)", "value": str(revenue), "inline": True},
