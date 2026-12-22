@@ -310,6 +310,13 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
             if ledger_recipient_exists(db,digest):
                 continue
             stats["eligible"] = stats.get("eligible", 0) + 1
+            stats.setdefault("eligible_leads", []).append({
+                "lead_id": row.get("id"), "business": row.get("title"),
+                "website": permission.get("website"), "source_url": permission.get("source_reference") or permission.get("source_url"),
+                "email": canonical_email(email), "jurisdiction": permission.get("jurisdiction") or row.get("client_country"),
+                "legal_basis": permission.get("legal_basis"), "tier": labels.get(str(row.get("tier_key") or "").lower(), row.get("tier_label")),
+                "crawler_evidence_captured": bool(permission.get("website_crawl_evidence")),
+            })
             result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":canonical_email(email),
                 "tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),
                 "target_budget":row.get("recommended_quote_usd"),
