@@ -122,13 +122,17 @@ def test_sender_email_alias_fallbacks():
 
 
 
-def test_dispatch_reports_inspected_eligible_and_rejected_counts():
+def test_dispatch_reports_inspected_eligible_and_rejected_counts(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    clock = {"now": datetime.now(timezone.utc)}
+    monkeypatch.setattr(dispatcher, "_now", lambda: clock["now"])
+    def advance(seconds): clock["now"] += timedelta(seconds=seconds)
     db = FakeDB()
     leads = [candidate("one@example.com"), candidate("two@example.com")]
     result = dispatch_batch(
         leads, db=db, env=env(),
         mailer=lambda lead, headers, environment: "re_" + lead["email"],
-        sleep=lambda _: None,
+        sleep=advance,
         pre_inspected=20,
         pre_rejection_reasons={"missing_permission": 18},
     )
