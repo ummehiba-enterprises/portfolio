@@ -460,7 +460,7 @@ class HunterDiscoveryEngine:
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
                 "public_founder_context":domain in PERSONAL_DOMAINS,"public_business_context":True,
-                "corporate_subscriber_verified": result.get("corporate_subscriber_verified") is True,
+                "business_type": result.get("business_type") or result.get("entity_type"),\n                "corporate_subscriber_verified": result.get("corporate_subscriber_verified") is True,
                 "lia_purpose": result.get("lia_purpose"), "lia_necessity": result.get("lia_necessity"),
                 "lia_balancing": result.get("lia_balancing"), "lia_source_url": result.get("lia_source_url") or result.get("source_reference") or url,
                 "transparency_notice_included": result.get("transparency_notice_included") is True,
