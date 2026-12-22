@@ -12,15 +12,16 @@ import os
 import re
 import time
 from collections import Counter
-from urllib.parse import urljoin, urlparse, quote, unquote
+from urllib.parse import urljoin, urlparse, quote, quote_plus, unquote
 from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 from urllib.error import URLError, HTTPError
 
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.outbound_dispatcher import canonical_email, email_hash
-from core.prospect_research_queue import (persist_research_prospects, is_blocked_domain,
-    record_gate_decision, purge_junk_domains)
+from core.prospect_research_queue import persist_research_prospects
+from core.prospect_research_queue import is_blocked_domain
+from core.prospect_research_queue import record_gate_decision, purge_junk_domains
 
 QUERIES = (
     "high ticket custom web platform",
