@@ -214,7 +214,7 @@ class OverpassDirectEmailExtractor:
 
     @staticmethod
     def query_for(lat, lon, radius=25000):
-        return (f'[out:json][timeout:25];('
+        return (f'[out:json][timeout:3];('
             f'nwr(around:{radius},{lat},{lon})[amenity~"^(clinic|dentist|doctors|hospital)$"]["contact:email"];'
             f'nwr(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics|it)$"]["email"];'
             f'nwr(around:{radius},{lat},{lon})[shop~"^(beauty|car_repair|furniture)$"]["contact:email"];'
@@ -253,22 +253,29 @@ class OverpassDirectEmailExtractor:
         self.http_post = http_post
         self.endpoints = tuple(endpoints or self.ENDPOINTS)
 
-    def fetch(self, *, region, lat, lon, country, timeout=8.0):
+    def fetch(self, *, region, lat, lon, country, timeout=3.0):
+        """Try endpoints within one strict three-second total query budget."""
         query = self.query_for(lat, lon)
-        if self.http_post is not None:
-            payload = self.http_post(self.endpoints[0], query, timeout)
-            data = payload if isinstance(payload, dict) else json.loads(payload)
-            return self.parse(data, region=region, country=country)
-        for endpoint in self.endpoints:
+        started = time.monotonic()
+        budget = min(3.0, max(0.05, float(timeout)))
+        endpoints = self.endpoints[:1] if self.http_post is not None else self.endpoints
+        for endpoint in endpoints:
+            remaining = budget - (time.monotonic() - started)
+            if remaining <= 0:
+                break
             try:
-                request = Request(endpoint, data=query.encode(),
-                    headers={"Content-Type": "application/x-www-form-urlencoded",
-                             "User-Agent": "UmmehibaB2BResearch/1.0"}, method="POST")
-                with urlopen(request, timeout=timeout) as response:
-                    data = json.loads(response.read(3000000))
+                if self.http_post is not None:
+                    payload = self.http_post(endpoint, query, remaining)
+                    data = payload if isinstance(payload, dict) else json.loads(payload)
+                else:
+                    request = Request(endpoint, data=query.encode(),
+                        headers={"Content-Type": "application/x-www-form-urlencoded",
+                                 "User-Agent": "UmmehibaB2BResearch/1.0"}, method="POST")
+                    with urlopen(request, timeout=remaining) as response:
+                        data = json.loads(response.read(3000000))
                 return self.parse(data, region=region, country=country)
             except Exception as exc:
-                logger.warning("Overpass endpoint unavailable (%s)", type(exc).__name__)
+                logger.warning("Overpass endpoint unavailable (%s); trying next endpoint", type(exc).__name__)
         return []
 
 
@@ -282,6 +289,7 @@ class HunterDiscoveryEngine:
         self.http_get = http_get or _http
         self.clock = clock
         self.deadline = None
+        self.serpapi_circuit_open = False
 
     def _fetch(self, url):
         if self.deadline is not None and time.monotonic() >= self.deadline:
@@ -295,6 +303,8 @@ class HunterDiscoveryEngine:
             return self.http_get(url)
 
     def _serp(self, query: str) -> list[dict]:
+        if self.serpapi_circuit_open:
+            return []
         key = str(self.env.get("SERPAPI_API_KEY", "")).strip()
         if not key or not re.fullmatch(r"[A-Za-z0-9_-]{20,}", key):
             logger.warning("SerpApi unavailable or invalid; using free discovery sources")
@@ -305,7 +315,8 @@ class HunterDiscoveryEngine:
             data = json.loads(raw)
             message = str(data.get("error", "")).lower()
             if "searches are exhausted" in message or "quota" in message or "429" in message:
-                logger.warning("SerpApi quota exhausted; falling back to DuckDuckGo and Overpass")
+                self.serpapi_circuit_open = True
+                logger.warning("SerpApi quota exhausted; circuit open for this run; using fallback sources")
                 return []
             return [{"url": x.get("link"), "title": x.get("title", ""), "snippet": x.get("snippet", ""), "source": "serpapi"}
                     for x in data.get("organic_results", []) if x.get("link")]
@@ -314,7 +325,11 @@ class HunterDiscoveryEngine:
                 detail = exc.read(2000).decode("utf-8", "replace").lower()
             except Exception:
                 detail = ""
-            logger.warning("SerpApi unavailable/quota limited (HTTP %s); using free sources", exc.code)
+            if exc.code == 429:
+                self.serpapi_circuit_open = True
+                logger.warning("SerpApi HTTP 429; circuit open for this run; no retry")
+            else:
+                logger.warning("SerpApi unavailable (HTTP %s); using free sources", exc.code)
             return []
         except Exception as exc:
             logger.warning("SerpApi unavailable (%s); using free sources", type(exc).__name__)
@@ -338,7 +353,7 @@ class HunterDiscoveryEngine:
         region, lat, lon, country = OverpassDirectEmailExtractor.HUBS[
             int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
         ]
-        remaining = 8.0 if self.deadline is None else min(8.0, max(0.05, self.deadline-time.monotonic()))
+        remaining = 3.0 if self.deadline is None else min(3.0, max(0.05, self.deadline-time.monotonic()))
         return OverpassDirectEmailExtractor().fetch(
             region=region, lat=lat, lon=lon, country=country, timeout=remaining
         )
