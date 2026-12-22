@@ -139,7 +139,7 @@ def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     dispatch_reason = str(event.get("dispatch_reason") or "")
     fields.append({
         "name": "🚦 Dispatch diagnostics",
-        "value": f"Reason: {_safe(dispatch_reason or 'Not reported', 200)}\\nQueue eligible: {int((event.get('queue_diagnostics') or {}).get('eligible', 0) or 0)}\\nErrors: {_safe(', '.join(dispatch_errors) or 'None', 700)}\\nResend IDs: {_safe(', '.join(event.get('resend_message_ids') or []) or 'None', 300)}",
+        "value": f"Reason: {_safe(dispatch_reason or 'Not reported', 200)}\\nQueue eligible: {int((event.get('queue_diagnostics') or {}).get('eligible', 0) or 0)}\\nErrors: {_safe(', '.join(dispatch_errors) or 'None', 700)}\\nResend IDs: {_safe(', '.join(event.get('resend_message_ids') or []) or 'None', 300)}\\nDelivery: {_safe(', '.join(str(item.get('message_id')) + '=' + str(item.get('status')) for item in (event.get('delivery_statuses') or [])) or 'Awaiting provider webhook', 300)}",
         "inline": False,
     })
     fields.append({"name": "10-Agent Health", "value": " | ".join(name + ": " + safe_agents[name] for name in agent_names), "inline": False})
