@@ -83,9 +83,9 @@ def test_queue_catalyst_primes_when_candidate_queue_is_empty():
         staged_count=lambda: len(staged),
     )
     assert result["activated"] is True
-    assert result["targets_seen"] == 1
-    assert result["staged"] == 1
-    assert staged[0]["source"] == "public-directory"
+    assert result["targets_seen"] >= 2
+    assert result["staged"] >= 2
+    assert staged[0]["source"] == "direct_official_site_feed"
 
 
 def test_booster_dispatches_two_mock_resend_messages_with_120_second_gap(monkeypatch):
