@@ -38,14 +38,14 @@ def test_all_eight_agents_and_thirteen_stages_are_populated_without_unknown():
         "cold_sent": 1, "replies_sent": 0,
         "inbound_replies_handled": 1, "payment_intents": 0,
     })
-    assert set(agents) == {"Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement"}
+    assert set(agents) == {"Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement","Booster","Catalyst"}
     assert len(stages) == 13
     assert all(value not in {"UNKNOWN", None, ""} for value in agents.values())
     assert all(value not in {"UNKNOWN", None, ""} for value in stages.values())
     assert agents == {
         "Scout": "OK", "Crawler": "OK", "Gatekeeper": "OK",
-        "Strategist": "OK", "Copywriter": "OK", "Dispatcher": "OK",
-        "Closer": "OK", "Settlement": "STANDBY",
+        "Strategist": "OK", "Copywriter": "OK", "Sentinel": "OK",
+        "Closer": "OK", "Settlement": "STANDBY", "Booster": "STANDBY", "Catalyst": "STANDBY", "Booster": "STANDBY", "Catalyst": "STANDBY",
     }
 
 
