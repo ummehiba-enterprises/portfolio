@@ -173,10 +173,6 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         jurisdiction_input["domain"] = candidate.get("website") or (email.rsplit("@", 1)[-1] if "@" in email else "")
     jurisdiction = detect_jurisdiction(jurisdiction_input)
     source_url = str(candidate.get("source_reference") or candidate.get("public_source_url") or "").strip()
-    if not source_url.startswith(("https://", "http://")):
-        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
-    if candidate.get("public_business_context") is not True:
-        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
     if candidate.get("unsubscribe_functional") is not True:
         raise PermissionGateError("OPT_OUT_NOT_VERIFIED")
     if email_type == "sole_trader" and candidate.get("is_permission_verified") is not True:
@@ -192,6 +188,7 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
             raise PermissionGateError("INVALID_CONSENT_TYPE")
         if not source or not reference or not granted_at:
             raise PermissionGateError("CONSENT_AUDIT_METADATA_INCOMPLETE")
+        source_url = source_url or reference
         return {
             "legal_basis": "consent", "consent_type": consent_type,
             "consent_source": source, "consent_reference": reference,
@@ -201,6 +198,10 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
             "lia_recorded": "false", "transparency_notice_required": "false",
         }
 
+    if not source_url.startswith(("https://", "http://")):
+        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
+    if candidate.get("public_business_context") is not True:
+        raise PermissionGateError("PERMISSION_NOT_VERIFIED")
     relevance = candidate.get("business_relevance_score") or (candidate.get("compliance") or {}).get("business_relevance_score") or 0
     try:
         relevant = float(relevance) >= 0.5

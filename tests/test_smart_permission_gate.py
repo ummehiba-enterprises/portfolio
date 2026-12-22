@@ -17,7 +17,7 @@ def mock_mx(monkeypatch):
 
 def corporate_lia(email="info@example.co.uk", **overrides):
     row = {
-        "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact",
+        "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact", "unsubscribe_functional": True,
         "public_business_context": True, "corporate_subscriber_verified": True,
         "corporate_registry_verified": True,
         "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
@@ -79,7 +79,7 @@ def test_unverified_public_source_or_corporate_status_fails_closed():
 
 def test_explicit_consent_is_independent_from_lia():
     row = {
-        "email": "person@gmail.com", "is_permission_verified": True,
+        "email": "person@gmail.com", "is_permission_verified": True, "unsubscribe_functional": True,
         "consent_type": "explicit_opt_in", "consent_source": "signed opt-in form",
         "consent_reference": "https://example.test/consent/1",
         "consent_granted_at": "2026-01-01T00:00:00Z",
@@ -210,3 +210,61 @@ def test_us_business_lia_does_not_require_uk_corporate_subscriber_registry():
     audit = verify_permission(row)
     assert audit["legal_basis"] == "legitimate_interest"
     assert audit["jurisdiction"] == "US"
+
+
+
+def test_us_can_spam_route_needs_us_business_context_not_domain_tld():
+    row = corporate_lia("info@us-example.com", country="US")
+    row.update(corporate_registry_verified=False, corporate_registry_url="",
+               corporate_registry_id="", corporate_registry_name="")
+    audit = verify_permission(row)
+    assert audit["legal_basis"] == "can_spam_compliant"
+    assert audit["consent_type"] == "not_required"
+    assert audit["jurisdiction"] == "US"
+
+
+def test_dot_com_alone_does_not_establish_us_jurisdiction():
+    row = corporate_lia("info@us-example.com", country="UNKNOWN", client_country="UNKNOWN")
+    row.update(country="UNKNOWN", client_country="UNKNOWN")
+    with pytest.raises(PermissionGateError, match="UNKNOWN_JURISDICTION"):
+        verify_permission(row)
+
+
+def test_uk_lia_template_is_populated_and_audited():
+    row = corporate_lia(lia_purpose="", lia_necessity="", lia_balancing="")
+    audit = verify_permission(row)
+    assert audit["legal_basis"] == "legitimate_interest_pecr"
+    assert audit["lia_purpose"]
+    assert audit["lia_necessity"]
+    assert audit["lia_balancing"]
+    assert audit["opt_out_included"] == "true"
+
+
+def test_australia_publication_requires_no_objection_and_role_relevance():
+    row = corporate_lia("sales@example.com.au", country="AU")
+    row.update(publicly_published=True, no_unsolicited_statement=True,
+               business_role_relevance_confirmed=True)
+    audit = verify_permission(row)
+    assert audit["legal_basis"] == "inferred_consent_spam_act"
+    assert audit["consent_type"] == "inferred"
+
+
+def test_australia_public_email_alone_does_not_pass():
+    row = corporate_lia("sales@example.com.au", country="AU", publicly_published=True)
+    with pytest.raises(PermissionGateError, match="AU_PUBLICATION_OR_NO_OBJECTION"):
+        verify_permission(row)
+
+
+def test_canada_conspicuous_publication_requires_no_objection_and_role_relevance():
+    row = corporate_lia("sales@example.ca", country="CA")
+    row.update(publicly_published=True, no_unsolicited_statement=True,
+               business_role_relevance_confirmed=True)
+    audit = verify_permission(row)
+    assert audit["legal_basis"] == "implied_consent_casl"
+    assert audit["consent_type"] == "implied"
+
+
+def test_unknown_jurisdiction_fails_closed():
+    row = corporate_lia("info@example.unknown", country="UNKNOWN", client_country="UNKNOWN")
+    with pytest.raises(PermissionGateError, match="UNKNOWN_JURISDICTION"):
+        verify_permission(row)
