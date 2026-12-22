@@ -17,6 +17,7 @@ from urllib.error import URLError, HTTPError
 
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.outbound_dispatcher import canonical_email, email_hash
+from core.lead_gatekeeper import sandbox_consent_metadata
 
 QUERIES = (
     "high ticket custom web platform",
