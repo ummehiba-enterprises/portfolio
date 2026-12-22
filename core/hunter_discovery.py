@@ -423,13 +423,17 @@ class HunterDiscoveryEngine:
                     "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                     "reason": "TARGET_REACHED"}
         catalyst_result = {"activated": False, "targets_seen": 0, "staged": 0}
-        if len(staged) < target_count and time.monotonic() < self.deadline:
-            logger.info("Primary discovery yielded %s/%s staged leads; invoking public-source Queue Catalyst", len(staged), target_count)
+        if len(staged) < target_count:
+            logger.info("Primary discovery yielded %s/%s staged leads; invoking direct-feed Queue Catalyst", len(staged), target_count)
             if len(staged) < 2:
                 from core.queue_catalyst import QueueCatalyst
                 before = len(staged)
+                # Give the direct feed its own bounded crawl window. Primary
+                # discovery may have exhausted its budget or been blocked by
+                # datacenter egress filters; do not fabricate fallback leads.
+                self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
                 catalyst_result = QueueCatalyst().prime(
-                    self, lambda rows: process(rows),
+                    self, process,
                     staged_count=lambda: len(staged),
                 )
                 catalyst_result["staged"] = max(0, len(staged) - before)
