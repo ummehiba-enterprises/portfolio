@@ -115,7 +115,7 @@ def test_master_twelve_stage_simulated_lifecycle():
     assert not _verify_ipn(body,sig,"wrong-secret")
     repo.deal["status"]="PAID_CONFIRMED"
     trace.append("PAYMENT_SETTLEMENT_SIMULATED")
-    # 12 Boss Room telemetry + settled revenue + five-agent health + memory hook.
+    # 12 Boss Room telemetry + settled revenue + eight-agent health + memory hook.
     stages={f"stage_{i}":"HEALTHY" for i in range(1,14)}
     agents={name:"HEALTHY" for name in AGENT_ORDER}
     assert pipeline_health(stages,agents)=="HEALTHY"
@@ -133,4 +133,4 @@ def test_simulation_has_no_live_side_effects():
     # The simulation intentionally exposes no network, mail, payment or Discord transport.
     result=dispatch(ROOM_APPROVAL,{"quote_usd":1000,"approval_token":"fake-token"})
     assert result.sent is False
-    assert AGENT_ORDER==("Hunter","Scraper","Strategist","Copywriter","Closer")
+    assert AGENT_ORDER==("Scout","Crawler","Gatekeeper","Strategist","Copywriter","Dispatcher","Closer","Settlement")
