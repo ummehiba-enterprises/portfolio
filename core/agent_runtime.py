@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any
 from core.institutional_memory import MemoryStore, get_memory_context_for_agent, update_memory_on_event
 
-AGENT_ORDER = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Dispatcher", "Closer", "Settlement")
+AGENT_ORDER = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement", "Booster", "Catalyst")
 LEGACY_AGENT_ROLES = {"Hunter", "Scraper"}
 
 def build_agent_prompt(agent: str, base_prompt: str, memory_store: MemoryStore | None = None) -> str:

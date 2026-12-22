@@ -38,6 +38,8 @@ jobs:
         run: python -m pytest -v tests/test_high_yield_and_stages.py
       - name: Focused PR #36 eight-agent swarm and reservoir tests
         run: python -m pytest -v tests/test_8_agent_swarm.py
+      - name: Focused PR #37 ten-agent booster and catalyst tests
+        run: python -m pytest -v tests/test_10_agent_swarm_and_dispatch.py
       - name: Full repository test suite
         run: python -m pytest -v
       - uses: actions/setup-node@v4

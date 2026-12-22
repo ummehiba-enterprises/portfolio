@@ -422,14 +422,27 @@ class HunterDiscoveryEngine:
             return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
                     "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                     "reason": "TARGET_REACHED"}
+        catalyst_result = {"activated": False, "targets_seen": 0, "staged": 0}
         if len(staged) < target_count and time.monotonic() < self.deadline:
-            logger.info("Primary discovery yielded %s/%s staged leads; trying 100+ target public-source reservoir", len(staged), target_count)
-            if process(self._catalog_results()):
+            logger.info("Primary discovery yielded %s/%s staged leads; invoking public-source Queue Catalyst", len(staged), target_count)
+            if len(staged) < 2:
+                from core.queue_catalyst import QueueCatalyst
+                before = len(staged)
+                catalyst_result = QueueCatalyst().prime(
+                    self, lambda rows: process(rows),
+                    staged_count=lambda: len(staged),
+                )
+                catalyst_result["staged"] = max(0, len(staged) - before)
+            else:
+                process(self._catalog_results())
+            if len(staged) >= target_count:
                 return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                        "catalyst": catalyst_result,
                         "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                         "reason": "TARGET_REACHED"}
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
         return {"discovered": len(seen), "staged": len(staged), "rejected": len(rejected),
+                "catalyst": catalyst_result,
                 "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                 "reason": reason}

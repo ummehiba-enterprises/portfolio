@@ -81,17 +81,17 @@ def _fixture_engine(monkeypatch):
     return engine, db
 
 
-def test_eight_agents_initialize_and_report_observed_pipeline_execution():
+def test_ten_agents_initialize_and_report_observed_pipeline_execution():
     counts = {
         "discovered": 4, "crawler_pages": 4, "contacts_extracted": 4,
         "mx_verified": 4, "staged": 4, "cold_sent": 2,
         "inbound_replies_handled": 1, "payment_intents": 1,
-        "payment_ipn_verified": 1,
+        "payment_ipn_verified": 1, "booster_status": "OK", "catalyst_activated": True,
     }
     agents, stages = _build_agent_stage_telemetry(counts)
     expected = {
         "Scout", "Crawler", "Gatekeeper", "Strategist",
-        "Copywriter", "Dispatcher", "Closer", "Settlement",
+        "Copywriter", "Sentinel", "Closer", "Settlement", "Booster", "Catalyst",
     }
     assert set(agents) == expected
     assert all(value in {"OK", "ACTIVE", "STANDBY", "DEGRADED"} for value in agents.values())
@@ -120,11 +120,11 @@ def test_reservoir_contains_100_plus_discovery_targets_and_staged_pricing_floor(
     assert all(row["mx_hosts"] for row in db.leads)
 
 
-def test_discord_report_has_complete_eight_agent_health_matrix_without_unknown():
+def test_discord_report_has_complete_ten_agent_health_matrix_without_unknown():
     agents = {
         "Scout": "OK", "Crawler": "ACTIVE", "Gatekeeper": "OK",
-        "Strategist": "OK", "Copywriter": "STANDBY", "Dispatcher": "ACTIVE",
-        "Closer": "STANDBY", "Settlement": "STANDBY",
+        "Strategist": "OK", "Copywriter": "STANDBY", "Sentinel": "ACTIVE",
+        "Closer": "STANDBY", "Settlement": "STANDBY", "Booster": "STANDBY", "Catalyst": "STANDBY",
     }
     stages = {f"stage_{i}": "STANDBY" for i in range(1, 14)}
     report = build_production_sales_cycle_report({
@@ -132,7 +132,7 @@ def test_discord_report_has_complete_eight_agent_health_matrix_without_unknown()
         "agent_health": agents, "pipeline_stages": stages,
     })
     fields = report["embeds"][0]["fields"]
-    health = next(field["value"] for field in fields if field["name"] == "8-Agent Health")
+    health = next(field["value"] for field in fields if field["name"] == "10-Agent Health")
     for name in agents:
         assert f"{name}: {agents[name]}" in health
     assert "UNKNOWN" not in health
