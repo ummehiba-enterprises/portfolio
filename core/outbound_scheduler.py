@@ -46,7 +46,7 @@ def main()->int:
         discovery={
             "reason": "QUEUE_SUFFICIENT",
             "discovered": len(leads),
-            "staged": len(leads),
+            "staged": 0,
             "rejected": 0,
             "mx_verified": len(leads),
             "staged_leads": list(queue_diagnostics.get("eligible_leads") or []),
