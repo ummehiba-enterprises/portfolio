@@ -182,44 +182,35 @@ def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkey
     assert all(row["status"] == "READY_FOR_DISPATCH" for row in db.leads)
 
 
-def test_discord_report_renders_clickable_staged_and_rejected_lead_links():
+def test_discord_report_plain_text_contract_replaces_legacy_lead_embeds():
     report = build_production_sales_cycle_report({
         "run_id": "links-test",
         "status": "PARTIAL",
+        "discovered": 4,
+        "qualified": 0,
         "staged": 1,
+        "sent": 0,
+        "rejection_breakdown": {"CORPORATE_SUBSCRIBER_NOT_VERIFIED": 1},
         "staged_leads": [{
             "business": "ABC Corp Ltd",
             "website": "https://abc.example",
             "source_url": "https://abc.example/contact",
             "email": "info@abc.example",
-            "jurisdiction": "UK (PECR)",
+            "jurisdiction": "UK",
             "legal_basis": "legitimate_interest_pecr",
-            "tier": "Custom Enterprise",
-            "crawler_evidence_captured": True,
         }],
         "rejected_leads": [{
             "business": "Rejected Ltd",
             "website": "https://rejected.example",
             "reason": "CORPORATE_SUBSCRIBER_NOT_VERIFIED",
         }],
-        "websites_crawled": 3,
-        "crawler_pages": 5,
-        "crawler_evidence_count": 1,
-        "pending_review_count": 36,
-        "contacts_extracted": 2,
-        "research_queue_size": 44,
-        "candidate_queue": 1,
-        "queue_diagnostics": {"eligible": 1, "permission_rejected": 2},
-        "dispatch_errors": ["RESEND_TEST_NOT_RUN"],
-        "resend_message_ids": ["re_test_message_id"],
     })
-    fields = {item["name"]: item["value"] for item in report["embeds"][0]["fields"]}
-    assert "[https://abc.example](https://abc.example)" in fields["🟢 STAGED LEAD #1"]
-    assert "[Open source](https://abc.example/contact)" in fields["🟢 STAGED LEAD #1"]
-    assert "info@abc.example" in fields["🟢 STAGED LEAD #1"]
-    assert "[https://rejected.example](https://rejected.example)" in fields["🔴 REJECTED LEADS (first 10)"]
-    assert "Total records: 44" in fields["📊 RESEARCH QUEUE"]
-    assert "Websites crawled: 3" in fields["📊 RESEARCH QUEUE"]
-    assert "Crawler pages: 5" in fields["📊 RESEARCH QUEUE"]
-    assert "Pending review: 36" in fields["📊 RESEARCH QUEUE"]
-    assert "re_test_message_id" in fields["🚦 Dispatch diagnostics"]
+    assert report["embeds"] == []
+    content = report["content"]
+    assert "Run:** `links-test`" in content
+    assert "Discovered: 4" in content
+    assert "Staged: 1" in content
+    assert "Emails Sent: 0" in content
+    assert "CORPORATE_SUBSCRIBER_NOT_VERIFIED: 1" in content
+    assert "https://ummehiba-agency-hq.vercel.app" in content
+
