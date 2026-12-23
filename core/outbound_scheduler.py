@@ -31,8 +31,10 @@ def _log_queue_diagnostics(db):
         rows = db.request("prospect_research_queue", query="select=status&limit=1000")
         breakdown = Counter(str(row.get("status") or "UNKNOWN") for row in (rows or []))
         logger.info("[QUEUE BREAKDOWN] %s", dict(breakdown))
+        queue_count = len(rows or [])
     except Exception as exc:
         logger.warning("[QUEUE BREAKDOWN] unavailable error=%s", type(exc).__name__)
+        queue_count = 0
     try:
         samples = db.request("prospect_research_queue", query="select=*&limit=5")
         expected = ("email", "mx_verified", "outbound_approved", "legal_basis", "business_name", "domain")
@@ -42,6 +44,7 @@ def _log_queue_diagnostics(db):
                         row.get("id"), row.get("status"), missing)
     except Exception as exc:
         logger.warning("[QUEUE SAMPLE] unavailable error=%s", type(exc).__name__)
+    return queue_count
 
 
 def canonical_email(value:str)->str: return value.strip().lower()
@@ -86,7 +89,7 @@ def main()->int:
             db.request("prospect_research_queue", query="select=id&limit=1")
         except Exception as schema_exc:
             raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
-        _log_queue_diagnostics(db)
+        queue_total = _log_queue_diagnostics(db)
         queue_diagnostics = {}
         leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
         queue_eligible = len(leads)
@@ -117,7 +120,7 @@ def main()->int:
             except Exception as hunter_exc:
                 logger.exception("[HUNTER] discovery: failed error=%s: %s", type(hunter_exc).__name__, str(hunter_exc)[:1000])
                 raise
-            _log_queue_diagnostics(db)
+            queue_total = _log_queue_diagnostics(db)
             queue_diagnostics = {}
             leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
             queue_eligible = len(leads)
@@ -142,16 +145,17 @@ def main()->int:
             })
         result["delivery_statuses"] = delivery_statuses
         dispatch_summary = {
-            "inspected": int(result.get("inspected") or 0),
+            "inspected": int(result.get("inspected") or queue_diagnostics.get("rows_seen") or len(leads)),
             "eligible": int(result.get("eligible") or 0),
             "sent": int(result.get("sent") or 0),
             "throttled": sum(1 for item in result.get("errors", []) if item in {"MINIMUM_GAP", "ROLLING_24H_CAP"}),
-            "errors": len(result.get("errors", [])),
+            "errors": len(result.get("errors", [])) + (1 if result.get("reason") else 0),
             "resend_ids": list(result.get("resend_message_ids") or []),
         }
         telemetry_persisted = bool(result.get("telemetry_persisted"))
         gatekeeper_summary["passed_li"] = int(discovery.get("passed_legitimate_interest") or 0)
         gatekeeper_summary["passed_consent"] = int(discovery.get("passed_consent") or 0)
+        gatekeeper_summary["suppressed"] = int((discovery.get("rejection_breakdown") or {}).get("SUPPRESSED") or 0)
         gatekeeper_summary["rejected"] += int(discovery.get("rejected") or 0)
         gatekeeper_summary["mx_verified"] = max(gatekeeper_summary["mx_verified"], int(discovery.get("mx_verified") or 0))
         research_queue_size = _research_queue_exact_count(db)
