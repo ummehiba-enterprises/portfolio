@@ -75,7 +75,7 @@ def build_production_report(run_data: dict) -> str:
     top_rejections = run_data.get("top_rejections")
     if not top_rejections:
         breakdown = run_data.get("rejection_breakdown") or {}
-        top_rejections = "\\n".join(
+        top_rejections = "\n".join(
             f"• {_safe(reason, 100)}: {int(count)}"
             for reason, count in sorted(
                 breakdown.items(), key=lambda item: (-int(item[1]), str(item[0]))
