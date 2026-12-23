@@ -120,8 +120,9 @@ def test_pricing_tiers_floor_and_ledger_deduplication(monkeypatch):
         {"url": "https://clinic.example", "title": "Clinic", "country": "UK",
          "source": "seed_catalog", "public_listing": True},
     ])
-    # Keep this pricing/deduplication test independent of live Overpass results.
+    # Keep this pricing/deduplication test independent of fallback sources.
     monkeypatch.setattr(engine, "_overpass", lambda query: [])
+    monkeypatch.setattr(engine, "_catalog_results", lambda: [])
     result = engine.discover_and_stage_candidates(target_count=1)
     assert result["staged"] == 0
     assert result["rejected"] == 1
