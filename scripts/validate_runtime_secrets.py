@@ -34,7 +34,7 @@ def report(name: str, ok: bool, detail: str) -> bool:
 
 
 def email_ok(value: str) -> bool:
-    return bool(re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", value or ""))
+    return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value or ""))
 
 
 def supabase_probe(base_url: str, key: str, table: str) -> bool:
