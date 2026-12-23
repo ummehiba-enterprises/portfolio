@@ -70,7 +70,7 @@ def eligible_to_dispatch(email:str,*,suppression_rows:list[Mapping[str,Any]],rec
     return True,"eligible"
 
 def main()->int:
-    gatekeeper_summary = {"evaluated": 0, "passed_li": 0, "passed_consent": 0, "rejected": 0, "mx_verified": 0, "suppressed": 0}
+    gatekeeper_summary = {"evaluated": 0, "passed_li": 0, "passed_consent": 0, "passed_can_spam": 0, "rejected": 0, "mx_verified": 0, "suppressed": 0}
     dispatch_summary = {"inspected": 0, "eligible": 0, "sent": 0, "throttled": 0, "errors": 0, "resend_ids": []}
     telemetry_persisted = False
     queue_total = 0
@@ -153,8 +153,31 @@ def main()->int:
             "resend_ids": list(result.get("resend_message_ids") or []),
         }
         telemetry_persisted = bool(result.get("telemetry_persisted"))
-        gatekeeper_summary["passed_li"] = int(discovery.get("passed_legitimate_interest") or 0)
-        gatekeeper_summary["passed_consent"] = int(discovery.get("passed_consent") or 0)
+        staged_leads = list(discovery.get("staged_leads") or [])
+        if staged_leads:
+            basis_counts = {"legitimate_interest": 0, "consent": 0, "can_spam_compliant": 0}
+            for staged_lead in staged_leads:
+                legal_basis = str(staged_lead.get("legal_basis") or staged_lead.get("lawful_basis") or "").strip().lower()
+                if legal_basis.startswith("legitimate_interest"):
+                    basis_counts["legitimate_interest"] += 1
+                elif legal_basis == "consent":
+                    basis_counts["consent"] += 1
+                elif legal_basis == "can_spam_compliant":
+                    basis_counts["can_spam_compliant"] += 1
+                else:
+                    logger.warning("[GATEKEEPER] staged lead=%s legal_basis field missing or unknown: %r", staged_lead.get("email") or staged_lead.get("lead_id") or "UNKNOWN", legal_basis)
+            gatekeeper_summary["passed_li"] = basis_counts["legitimate_interest"]
+            gatekeeper_summary["passed_consent"] = basis_counts["consent"]
+            gatekeeper_summary["passed_can_spam"] = basis_counts["can_spam_compliant"]
+        else:
+            gatekeeper_summary["passed_li"] = int(discovery.get("passed_legitimate_interest") or 0)
+            gatekeeper_summary["passed_consent"] = int(discovery.get("passed_consent") or 0)
+        logger.info("[TELEMETRY CHECK] staged=%s passed_li=%s passed_consent=%s passed_can_spam=%s mismatch=%s",
+                    len(staged_leads), gatekeeper_summary["passed_li"], gatekeeper_summary["passed_consent"],
+                    gatekeeper_summary["passed_can_spam"],
+                    len(staged_leads) != (gatekeeper_summary["passed_li"] + gatekeeper_summary["passed_consent"] + gatekeeper_summary["passed_can_spam"]))
+        if staged_leads:
+            logger.info("[STAGED LEAD FIELDS] %s", dict(staged_leads[0]))
         gatekeeper_summary["suppressed"] = int((discovery.get("rejection_breakdown") or {}).get("SUPPRESSED") or 0)
         gatekeeper_summary["rejected"] += int(discovery.get("rejected") or 0)
         gatekeeper_summary["mx_verified"] = max(gatekeeper_summary["mx_verified"], int(discovery.get("mx_verified") or 0))
@@ -170,9 +193,9 @@ def main()->int:
         print(f"[SCHEDULER ERROR] {type(exc).__name__}: {str(exc)[:1500]}")
         return 1
     finally:
-        logger.info("[GATEKEEPER] evaluated=%s passed_li=%s passed_consent=%s rejected=%s mx_verified=%s suppressed=%s",
+        logger.info("[GATEKEEPER] evaluated=%s passed_li=%s passed_consent=%s passed_can_spam=%s rejected=%s mx_verified=%s suppressed=%s",
                     gatekeeper_summary["evaluated"], gatekeeper_summary["passed_li"],
-                    gatekeeper_summary["passed_consent"], gatekeeper_summary["rejected"],
+                    gatekeeper_summary["passed_consent"], gatekeeper_summary["passed_can_spam"], gatekeeper_summary["rejected"],
                     gatekeeper_summary["mx_verified"], gatekeeper_summary["suppressed"])
         logger.info("[DISPATCH] inspected=%s eligible=%s sent=%s throttled=%s errors=%s resend_ids=%s",
                     dispatch_summary["inspected"], dispatch_summary["eligible"], dispatch_summary["sent"],
