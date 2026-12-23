@@ -98,6 +98,7 @@ def _counts_from_output(output: str) -> dict:
             "staged": int(discovery.get("staged", 0) or 0),
             "passed_legitimate_interest": int(discovery.get("passed_legitimate_interest", 0) or 0),
             "passed_consent": int(discovery.get("passed_consent", 0) or 0),
+            "passed_can_spam": sum(1 for lead in staged_leads if str(lead.get("legal_basis") or lead.get("lawful_basis") or "").lower() == "can_spam_compliant"),
             "rejection_breakdown": dict(discovery.get("rejection_breakdown") or {}),
             "junk_domains_filtered": int(discovery.get("junk_domains_filtered", 0) or 0),
             "cold_sent": int(dispatch.get("cold_sent", 0) or 0),
