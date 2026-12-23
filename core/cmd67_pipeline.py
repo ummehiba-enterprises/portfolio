@@ -67,6 +67,7 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
             _checkpoint_queue_progress(db, counts, started)
             continue
         operation = "crawl_public_contact_pages"
+        crawler = None
         try:
             crawler = DomainContactCrawler(
                 http_get or __import__("core.hunter_discovery", fromlist=["_http"])._http,
@@ -163,11 +164,12 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
             diagnostic_traceback = _safe_error_message(traceback.format_exc(), env)
             logger.error(
                 "[QUEUE ENRICH ERROR] record_id=%s domain=%s operation=%s "
-                "error_type=%s error_message=%s traceback=%s",
+                "error_type=%s crawler_type=%s error_message=%s traceback=%s",
                 record.get("id"),
                 str(record.get("domain") or "")[:253],
                 operation,
                 type(exc).__name__,
+                type(crawler).__name__ if crawler is not None else "uninitialized",
                 _safe_error_message(exc, env),
                 diagnostic_traceback,
             )
