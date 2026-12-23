@@ -4,7 +4,7 @@ import hashlib,hmac,re,logging
 from urllib.parse import quote
 import dns.resolver
 from core.compliance_matrix import evaluate_compliance
-from core.outbound_dispatcher import canonical_email,email_hash
+from core.outbound_dispatcher import canonical_email,email_hash,ledger_recipient_exists
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.pricing_engine import quote as price_quote
 REGISTERED_UK_OFFICE="71-75 Shelton Street, Covent Garden, London, WC2H 9JQ, United Kingdom"
@@ -61,7 +61,7 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
 def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
     email=canonical_email(str(candidate.get("email") or "")); digest=email_hash(email)
     if db.request("suppression_list",query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"): raise LeadStagingError("SUPPRESSED")
-    if db.request("outbound_delivery_ledger",query=f"select=id,recipient_hash&recipient_hash=eq.{digest}&limit=1"): raise LeadStagingError("DUPLICATE")
+    if ledger_recipient_exists(db, digest): raise LeadStagingError("DUPLICATE")
     candidate["unsubscribe_functional"] = bool(len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32)
     try:
         permission_audit = verify_permission(candidate)
