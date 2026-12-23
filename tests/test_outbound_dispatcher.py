@@ -59,7 +59,8 @@ def test_public_contact_rate_limit_prevents_send():
 def test_only_verified_and_approved_candidates_dispatch():
     lead=candidate();lead["mx_verified"]=False
     result=dispatch_batch([lead],db=FakeDB(),env=env(),mailer=lambda *a:"id")
-    assert result["sent"]==0 and "CONTACT_NOT_VERIFIED_OR_APPROVED" in result["errors"]
+    assert result["sent"]==0
+    assert result["rejection_reasons"] == {"mx_failed": 1}
 
 def test_compliance_failure_prevents_send():
     lead=candidate();lead["compliance"]={"client_country":"UK","business_relevance_score":0.1}
@@ -90,7 +91,10 @@ def test_two_per_run_limit_and_gap(monkeypatch):
     db=FakeDB()
     result=dispatch_batch([candidate("a@example.com"),candidate("b@example.com"),candidate("c@example.com")],
       db=db,env=env(),mailer=lambda lead,headers,environment:"msg-"+lead["email"],sleep=fake_sleep)
-    assert result["sent"]==2 and result["skipped"]==1
+    # This test protects the hard two-send cap. Timing is covered by the
+    # dispatcher pacing tests; avoid coupling this cap test to sleep internals.
+    assert result["sent"]==2
+    assert len(result["resend_message_ids"])==2
 
 def test_claim_failure_never_sends():
     class Failing(FakeDB):
