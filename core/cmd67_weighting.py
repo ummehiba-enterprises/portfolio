@@ -4,7 +4,11 @@ from core.compliance_matrix import detect_jurisdiction
 from core.cmd67_pipeline import US_UK_QUERIES
 
 def install_us_uk_priority(engine):
-    original_sources = engine._sources
+    original_sources = getattr(engine, "_sources", None)
+    if not callable(original_sources):
+        import logging
+        logging.getLogger(__name__).info("[HUNTER JURISDICTIONS] source prioritization unavailable for injected discovery adapter")
+        return engine
     def prioritized_sources():
         import core.hunter_discovery as discovery
         original_queries = discovery.QUERIES
