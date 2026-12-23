@@ -70,3 +70,33 @@ def test_supabase_exact_count_uses_postgrest_count_header():
         request = mocked.call_args.args[0]
         assert request.get_method() == "GET"
         assert request.get_header("Prefer") == "count=exact"
+
+
+
+def test_queue_constraint_requires_every_lifecycle_status():
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+    assert validator.queue_constraint_allows_required_statuses(definition)
+
+
+def test_queue_constraint_fails_closed_when_status_is_missing():
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED'))"
+    assert not validator.queue_constraint_allows_required_statuses(definition)
+    assert not validator.queue_constraint_allows_required_statuses(None)
+
+
+def test_queue_constraint_rpc_is_read_only_post_request():
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return b'"CHECK (status IN (\\'RESEARCHED\\', \\'CRAWLED\\', \\'VERIFIED\\', \\'READY_FOR_DISPATCH\\', \\'QUALIFIED\\', \\'NO_WEBSITE\\', \\'NO_PUBLIC_CONTACT\\', \\'OUTREACH_READY\\', \\'ARCHIVED\\'))"'
+
+    with patch.object(validator, "urlopen", return_value=Response()) as mocked:
+        result = validator.supabase_queue_status_constraint("https://project.supabase.co", "service-key")
+        request = mocked.call_args.args[0]
+        assert request.get_method() == "POST"
+        assert request.full_url.endswith("/rest/v1/rpc/get_queue_status_constraint")
+        assert request.data == b"{}"
+        assert validator.queue_constraint_allows_required_statuses(result)
