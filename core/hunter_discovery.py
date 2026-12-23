@@ -34,6 +34,8 @@ QUERIES = (
     "B2B SaaS agency founder custom software",
 )
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
+# Publisher/editorial sites are not business prospects; these were observed in noisy search results.
+NON_PROSPECT_PUBLISHER_DOMAINS = {"dailymail.co.uk", "forbes.com", "healthline.com"}
 logger = logging.getLogger(__name__)
 
 
@@ -94,6 +96,11 @@ def _http(url: str, *, timeout: float = 3.5, max_bytes: int = 1_000_000) -> str:
 def _host(url: str) -> str:
     parsed = urlparse(url if "://" in url else "https://" + url)
     return (parsed.hostname or "").lower().removeprefix("www.")
+
+
+def _is_non_prospect_publisher(host: str) -> bool:
+    host = str(host or "").lower().removeprefix("www.")
+    return any(host == domain or host.endswith("." + domain) for domain in NON_PROSPECT_PUBLISHER_DOMAINS)
 
 
 def _safe_log_url(url: str) -> str:
@@ -550,7 +557,7 @@ class HunterDiscoveryEngine:
                     continue
                 if host == seed["directory_domain"] or host.endswith("." + seed["directory_domain"]):
                     continue
-                if is_blocked_domain(host) or host in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS or any(host.endswith("." + x) for x in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS):
+                if is_blocked_domain(host) or _is_non_prospect_publisher(host) or host in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS or any(host.endswith("." + x) for x in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS):
                     continue
                 if host in seen_hosts or host.endswith((".gov", ".edu", ".invalid")):
                     continue
@@ -605,7 +612,7 @@ class HunterDiscoveryEngine:
             url = row.get("url", "")
             host = _host(url)
             key = host or ("osm:" + canonical_email(row.get("email", "")))
-            if key and key not in unique and not is_blocked_domain(host) and not any(host.endswith(x) for x in (".gov", ".edu")):
+            if key and key not in unique and not is_blocked_domain(host) and not _is_non_prospect_publisher(host) and not any(host.endswith(x) for x in (".gov", ".edu")):
                 unique[key] = row
         return list(unique.values())
 
@@ -614,6 +621,10 @@ class HunterDiscoveryEngine:
         url=result.get("url") or ""
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
+        if _is_non_prospect_publisher(host):
+            self._last_extract_rejections.append("NON_BUSINESS_PUBLISHER")
+            logger.info("[HUNTER REJECT] source=%s domain=%s reason=NON_BUSINESS_PUBLISHER", result.get("source") or "unknown", host)
+            return []
         crawler = DomainContactCrawler(self._fetch, deadline=self.deadline) if url else None
         crawled_emails = crawler.crawl(url) if crawler else []
         if crawler:
