@@ -54,3 +54,19 @@ def test_validator_never_prints_secret_values(capsys):
     for secret in env.values():
         assert secret not in output
     assert "Runtime secrets preflight: PASS" in output
+
+
+
+def test_supabase_exact_count_uses_postgrest_count_header():
+    class Response:
+        headers = {"Content-Range": "0-0/37"}
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    with patch.object(validator, "urlopen", return_value=Response()) as mocked:
+        assert validator.supabase_exact_count("https://project.supabase.co", "service-key", "prospect_research_queue") == 37
+        request = mocked.call_args.args[0]
+        assert request.get_method() == "GET"
+        assert request.get_header("Prefer") == "count=exact"
