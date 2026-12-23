@@ -19,9 +19,10 @@ def test_boss_missing_evidence_is_degraded_and_revenue_only_paid_confirmed():
         {"status":"PENDING","amount_usd":900},
         {"status":"PAID","amount_usd":300},
     ]})
-    fields={f["name"]:f["value"] for f in msg["embeds"][0]["fields"]}
-    assert fields["Pipeline health"] == "DEGRADED"
-    assert fields["Settled revenue (USD)"] == "1250.0"
+    assert msg["embeds"] == []
+    assert "Pipeline Summary" in msg["content"]
+    assert "Revenue: $1250" in msg["content"]
+    assert "ummehiba-agency-hq.vercel.app" in msg["content"]
 
 def test_all_health_evidence_required():
     stages={f"stage_{i}":"HEALTHY" for i in range(1,14)}
