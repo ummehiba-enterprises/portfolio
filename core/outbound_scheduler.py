@@ -1,12 +1,28 @@
 """Scheduled autonomous discovery and outbound dispatcher; fail-closed by default."""
 from __future__ import annotations
 import os
+import logging
+import time
+from urllib.request import Request, urlopen
 from datetime import datetime,timezone
 from typing import Any,Mapping
 from urllib.parse import quote
 MAX_PER_RUN=2
 MAX_PER_24H=24
 MIN_GAP_SECONDS=120
+logger = logging.getLogger(__name__)
+
+def _research_queue_exact_count(db):
+    """Ask PostgREST for an exact database count without fetching the table."""
+    url = db.base + "prospect_research_queue?select=id"
+    request = Request(url, headers={"apikey": db.key, "Authorization": "Bearer " + db.key,
+        "Accept": "application/json", "Prefer": "count=exact", "Range": "0-0"}, method="GET")
+    with urlopen(request, timeout=15) as response:
+        content_range = response.headers.get("Content-Range", "")
+    total = content_range.rsplit("/", 1)[-1]
+    if not total.isdigit():
+        raise RuntimeError("Research queue exact count unavailable; Content-Range missing")
+    return int(total)
 
 def canonical_email(value:str)->str: return value.strip().lower()
 
@@ -57,7 +73,16 @@ def main()->int:
             "contacts_extracted": 0,
         }
         if len(leads)<10:
-            discovery=HunterDiscoveryEngine(db=db).discover_and_stage_candidates(target_count=min(20, max(0, 10-len(leads))))
+            hunter = HunterDiscoveryEngine(db=db)
+            target_count = min(20, max(0, 10-len(leads)))
+            logger.info("[HUNTER] discovery: started target=%s initial_candidates=%s", target_count, len(leads))
+            hunter_started = time.monotonic()
+            try:
+                discovery=hunter.discover_and_stage_candidates(target_count=target_count)
+                logger.info("[HUNTER] discovery: completed discovered=%s staged=%s rejected=%s time=%.2fs", discovery.get("discovered", 0), discovery.get("staged", 0), discovery.get("rejected", 0), time.monotonic()-hunter_started)
+            except Exception as hunter_exc:
+                logger.exception("[HUNTER] discovery: failed error=%s: %s", type(hunter_exc).__name__, str(hunter_exc)[:1000])
+                raise
             queue_diagnostics = {}
             leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
         pre_rejections = {}
@@ -77,17 +102,15 @@ def main()->int:
                 "status": str(rows[0].get("status") or "SENT") if rows else "SENT",
             })
         result["delivery_statuses"] = delivery_statuses
-        research_queue_size = len(db.request("prospect_research_queue", query="select=id&limit=1000"))
+        research_queue_size = _research_queue_exact_count(db)
+        logger.info("[RESEARCH QUEUE] actual SQL COUNT=%s", research_queue_size)
         pending_review_count = len(db.request("prospect_research_queue", query="select=id&status=eq.RESEARCHED&limit=1000"))
         import json
         print(json.dumps({"discovery":discovery,"dispatch":result,"candidate_queue":len(leads),"queue_diagnostics":queue_diagnostics,"research_queue_size":research_queue_size,"pending_review_count":pending_review_count},sort_keys=True))
         return 0
     except Exception as exc:
-        # Do not leak provider credentials or raw response bodies into Actions logs.
-        if isinstance(exc, RuntimeError) and str(exc).startswith("PRODUCTION_SCHEMA_MISSING:"):
-            print(str(exc))
-        else:
-            print("SAFE_ABORT: "+type(exc).__name__)
+        # Exception messages are bounded; configured credentials are never interpolated here.
+        print(f"[SCHEDULER ERROR] {type(exc).__name__}: {str(exc)[:1500]}")
         return 1
 
 if __name__=="__main__":raise SystemExit(main())
