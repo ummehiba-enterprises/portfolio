@@ -20,9 +20,9 @@ def _safe_error_message(exc, env):
     for value in (env or {}).values():
         if isinstance(value, str) and len(value) >= 8:
             message = message.replace(value, "[redacted-secret]")
-    message = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", message)
-    message = re.sub(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", "[redacted-email]", message, flags=re.I)
-    message = re.sub(r"([?&](?:token|key|secret|signature)=)[^&\\s]+", r"\\1[redacted]", message, flags=re.I)
+    message = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", message)
+    message = re.sub(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", "[redacted-email]", message, flags=re.I)
+    message = re.sub(r"([?&](?:token|key|secret|signature)=)[^&\s]+", r"\1[redacted]", message, flags=re.I)
     return message
 
 
