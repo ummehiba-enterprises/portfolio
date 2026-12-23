@@ -215,7 +215,7 @@ def run() -> int:
         scheduler_output = captured.getvalue()
         scheduler_errors = captured_err.getvalue()
         if scheduler_output:
-            print(scheduler_output, end="" if scheduler_output.endswith("\\n") else "\\n")
+            print(scheduler_output, end="" if scheduler_output.endswith("\n") else "\n")
         if scheduler_errors:
             print(scheduler_errors, file=sys.stderr, end="" if scheduler_errors.endswith("\\n") else "\\n")
         if exit_code != 0:
