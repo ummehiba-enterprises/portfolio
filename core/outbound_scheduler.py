@@ -73,7 +73,11 @@ def main()->int:
     queue_total = 0
     queue_eligible = 0
     if os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true":
-        print("SAFE_SKIP: ENABLE_AUTONOMOUS_OUTREACH is false; no discovery or outbound mail attempted.");return 0
+        print("SAFE_SKIP: ENABLE_AUTONOMOUS_OUTREACH is false; no discovery or outbound mail attempted.")
+        logger.info("[GATEKEEPER] evaluated=0 passed_li=0 passed_consent=0 rejected=0 mx_verified=0 suppressed=0")
+        logger.info("[DISPATCH] inspected=0 eligible=0 sent=0 throttled=0 errors=0 resend_ids=[]")
+        logger.info("[TELEMETRY] persisted=False queue_total=0 queue_eligible=0")
+        return 0
     try:
         from core.outbound_dispatcher import SupabaseREST,load_candidates,dispatch_batch
         from core.hunter_discovery import HunterDiscoveryEngine
