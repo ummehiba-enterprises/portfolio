@@ -226,6 +226,11 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         gate_lead["email"] = email
         gate_lead["target_budget"] = candidate.get("target_budget", candidate.get("budget"))
         gate_lead["unsubscribe_functional"] = len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32
+        staged_mx_hosts = gate_lead.get("mx_hosts")
+        if gate_lead.get("mx_verified") is True and isinstance(staged_mx_hosts, (list, tuple)) and staged_mx_hosts:
+            logger.info("[DISPATCH] domain=%s MX pre-verified, proceeding hosts=%s", email.rsplit("@", 1)[-1], list(staged_mx_hosts))
+        else:
+            logger.info("[DISPATCH] domain=%s has no staging MX proof; Gatekeeper will perform live MX verification", email.rsplit("@", 1)[-1])
         gate_ok, gate_reason = validate_lead_compliance(gate_lead, suppression_set)
         if not gate_ok:
             record_gate_decision(db, gate_lead, rejection_reason=gate_reason)
@@ -316,7 +321,7 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
                 stats.setdefault("reasons", []).append({"business": row.get("title"), "website": hints.get("website"), "reason": "MISSING_" + ",".join(missing)})
                 continue
             permission = {key: hints.get(key) for key in (
-                "is_permission_verified", "consent_type", "consent_source", "consent_reference",
+                "mx_hosts", "mx_verified", "is_permission_verified", "consent_type", "consent_source", "consent_reference",
                 "consent_granted_at", "legal_basis", "jurisdiction", "email_type", "lia_recorded",
                 "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url", "source_url", "consent_type",
                 "corporate_subscriber_verified", "corporate_registry_verified", "corporate_registry_url",
