@@ -76,6 +76,16 @@ def test_preverified_mx_skips_dispatch_dns_lookup(monkeypatch):
     assert result["sent"] == 1
 
 
+def test_mx_without_staging_hosts_still_requires_live_dns(monkeypatch):
+    import core.lead_gatekeeper as gatekeeper
+    monkeypatch.setattr(gatekeeper, "check_dns_mx", lambda _domain: False)
+    lead = candidate()
+    lead.pop("mx_hosts")
+    result = dispatch_batch([lead], db=FakeDB(), env=env(), mailer=lambda *args: "must-not-send")
+    assert result["sent"] == 0
+    assert "LEAD_GATE:INVALID_MX" in result["errors"]
+
+
 def test_success_records_provider_message_id_and_hash():
     db=FakeDB(); captured=[]
     def mailer(lead,headers,environment):
