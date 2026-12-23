@@ -67,6 +67,15 @@ def test_compliance_failure_prevents_send():
     result=dispatch_batch([lead],db=FakeDB(),env=env(),mailer=lambda *a:"id")
     assert result["sent"]==0 and "LEAD_GATE:BUSINESS_RELEVANCE_TOO_LOW" in result["errors"]
 
+def test_preverified_mx_skips_dispatch_dns_lookup(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    monkeypatch.setattr(dispatcher, "validate_lead_compliance", lambda lead, suppressed: (True, "APPROVED"))
+    lead = candidate()
+    lead["mx_hosts"] = ["mx.example.com"]
+    result = dispatch_batch([lead], db=FakeDB(), env=env(), mailer=lambda *args: "mx-proof-ok", sleep=lambda _: None)
+    assert result["sent"] == 1
+
+
 def test_success_records_provider_message_id_and_hash():
     db=FakeDB(); captured=[]
     def mailer(lead,headers,environment):
