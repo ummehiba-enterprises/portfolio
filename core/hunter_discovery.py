@@ -36,6 +36,17 @@ QUERIES = (
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
 logger = logging.getLogger(__name__)
 
+def _logged_source(name, callback, *args):
+    started = time.monotonic()
+    logger.info("[SOURCE] %s: started", name)
+    try:
+        rows = callback(*args)
+        logger.info("[SOURCE] %s: completed, results=%s, time=%.2fs", name, len(rows or []), time.monotonic()-started)
+        return rows
+    except Exception as exc:
+        logger.warning("[SOURCE] %s: failed, error=%s: %s", name, type(exc).__name__, str(exc)[:300])
+        raise
+
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
 CONTACT_PATHS = ("", "/about", "/about-us", "/company", "/corporate", "/contact", "/contact-us", "/legal", "/terms", "/privacy", "/team", "/get-in-touch", "/imprint", "/registered-office")
@@ -432,12 +443,16 @@ class HunterDiscoveryEngine:
 
     def _serp(self, query: str) -> list[dict]:
         if self.serpapi_circuit_open:
+            logger.info("[SOURCE] SerpApi: skipped, circuit open")
             return []
         key = str(self.env.get("SERPAPI_API_KEY", "")).strip()
         if not key or not re.fullmatch(r"[A-Za-z0-9_-]{20,}", key):
             logger.warning("SerpApi unavailable or invalid; using free discovery sources")
             return []
         url = "https://serpapi.com/search.json?engine=google&q=" + quote(query) + "&api_key=" + quote(key)
+        return _logged_source("SerpApi", self._serp_request, url)
+
+    def _serp_request(self, url: str) -> list[dict]:
         try:
             raw = self._fetch(url)
             data = json.loads(raw)
@@ -482,7 +497,7 @@ class HunterDiscoveryEngine:
             int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
         ]
         remaining = 200.0 if self.deadline is None else min(200.0, max(0.05, self.deadline-time.monotonic()))
-        return OverpassDirectEmailExtractor().fetch(
+        return _logged_source("Overpass", OverpassDirectEmailExtractor().fetch,
             region=region, lat=lat, lon=lon, country=country, timeout=remaining
         )
 
@@ -490,6 +505,8 @@ class HunterDiscoveryEngine:
     def _catalog_results(self) -> list[dict]:
         """Fetch curated directory seeds and extract outbound business-domain links."""
         results = []
+        source_started = time.monotonic()
+        logger.info("[SOURCE] catalog_seed: started")
         seeds = GlobalCommercialSeedCatalog.reservoir_targets()
         offset = int(self.clock() // 7200) % len(seeds)
         seeds = (seeds[offset:] + seeds[:offset])[:48]
@@ -522,6 +539,7 @@ class HunterDiscoveryEngine:
                                 "niche": seed["niche"]})
                 if len(results) >= 240:
                     return results
+        logger.info("[SOURCE] catalog_seed: completed, results=%s, time=%.2fs", len(results), time.monotonic()-source_started)
         return results
 
 
@@ -543,7 +561,7 @@ class HunterDiscoveryEngine:
         for query in queries:
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
-            results.extend(self._ddg(query))
+            results.extend(_logged_source("DDG", self._ddg, query))
         unique = {}
         for row in results:
             url = row.get("url", "")
@@ -735,10 +753,8 @@ class HunterDiscoveryEngine:
                 # discovery may have exhausted its budget or been blocked by
                 # datacenter egress filters; do not fabricate fallback leads.
                 self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
-                catalyst_result = QueueCatalyst().prime(
-                    self, process,
-                    staged_count=lambda: len(staged),
-                )
+                catalyst_result = _logged_source("direct_feed", QueueCatalyst().prime,
+                    self, process, staged_count=lambda: len(staged))
                 catalyst_result["staged"] = max(0, len(staged) - before)
             else:
                 process(self._catalog_results())
