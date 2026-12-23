@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+import traceback
 from collections import Counter
 from urllib.parse import quote
 
@@ -13,6 +14,9 @@ from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 
 logger = logging.getLogger(__name__)
+
+BATCH_SIZE = 20
+PER_RECORD_TIMEOUT = 30  # seconds
 
 def _safe_error_message(exc, env):
     """Keep actionable provider diagnostics while redacting credentials and mailboxes."""
@@ -44,14 +48,16 @@ def _checkpoint_queue_progress(db, counts, started):
         counts.get("ready", 0), time.monotonic() - started, write_state)
 
 
-def process_researched_queue(db, env, *, limit=50, http_get=None):
+def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
+    batch_limit = min(BATCH_SIZE, max(1, int(limit)))
     rows = db.request("prospect_research_queue",
-        query="select=*&status=in.(RESEARCHED,CRAWLED,VERIFIED)&order=last_seen_at.desc&limit=" + str(min(50, max(1, int(limit)))))
+        query="select=*&status=in.(RESEARCHED,CRAWLED,VERIFIED)&order=last_seen_at.desc&limit=" + str(batch_limit))
     logger.info("[QUEUE LIFECYCLE] found %s RESEARCHED/CRAWLED records to process", len(rows or []))
     counts = Counter()
     started = time.monotonic()
-    crawler = DomainContactCrawler(http_get or __import__("core.hunter_discovery", fromlist=["_http"])._http)
     for record in rows or []:
+        record_started = time.monotonic()
+        deadline = record_started + PER_RECORD_TIMEOUT
         missing = [field for field in ("email", "mx_verified", "legal_basis", "outbound_approved") if not record.get(field)]
         logger.info("[QUEUE ENRICH] id=%s missing=%s status=%s", record.get("id"), missing, record.get("status"))
         counts["processed"] += 1
@@ -61,8 +67,15 @@ def process_researched_queue(db, env, *, limit=50, http_get=None):
             _checkpoint_queue_progress(db, counts, started)
             continue
         operation = "crawl_public_contact_pages"
+        crawler = None
         try:
+            crawler = DomainContactCrawler(
+                http_get or __import__("core.hunter_discovery", fromlist=["_http"])._http,
+                deadline=deadline,
+            )
             emails = crawler.crawl(domain)
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"record processing exceeded {PER_RECORD_TIMEOUT}s")
             evidence = dict(crawler.last_evidence or {})
             if not emails:
                 operation = "persist_no_public_contact"
@@ -140,14 +153,33 @@ def process_researched_queue(db, env, *, limit=50, http_get=None):
                     "permission_evidence":{**(candidate.get("website_crawl_evidence") or {}),
                         "business_role_relevance_evidence":candidate.get("business_role_relevance_evidence")}})
             counts["ready"] += 1
+        except TimeoutError:
+            logger.warning("[QUEUE ENRICH] record=%s timeout after %ss",
+                record.get("id"), PER_RECORD_TIMEOUT)
+            counts["incomplete"] += 1
         except (PermissionGateError, LeadStagingError) as exc:
             logger.info("[QUEUE ENRICH REJECT] id=%s reason=%s", record.get("id"), str(exc))
             counts["incomplete"] += 1
         except Exception as exc:
-            logger.error("[QUEUE ENRICH ERROR] id=%s operation=%s error_type=%s error=%s",
-                record.get("id"), operation, type(exc).__name__, _safe_error_message(exc, env))
+            diagnostic_traceback = _safe_error_message(traceback.format_exc(), env)
+            logger.error(
+                "[QUEUE ENRICH ERROR] record_id=%s domain=%s operation=%s "
+                "error_type=%s crawler_type=%s error_message=%s traceback=%s",
+                record.get("id"),
+                str(record.get("domain") or "")[:253],
+                operation,
+                type(exc).__name__,
+                type(crawler).__name__ if crawler is not None else "uninitialized",
+                _safe_error_message(exc, env),
+                diagnostic_traceback,
+            )
             counts["incomplete"] += 1
+        elapsed = time.monotonic() - record_started
+        if elapsed > PER_RECORD_TIMEOUT:
+            logger.warning("[QUEUE ENRICH] record=%s slow: %.1fs",
+                record.get("id"), elapsed)
         _checkpoint_queue_progress(db, counts, started)
+    logger.info("[QUEUE LIFECYCLE] batch_limit=%s per_record_timeout=%ss", batch_limit, PER_RECORD_TIMEOUT)
     logger.info("[QUEUE LIFECYCLE] processed=%s enriched=%s ready_for_dispatch=%s still_incomplete=%s",
         counts["processed"], counts["crawled"] + counts["verified"], counts["ready"], counts["incomplete"])
     return dict(counts)

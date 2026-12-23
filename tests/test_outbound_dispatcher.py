@@ -6,7 +6,7 @@ import pytest
 def mock_gatekeeper_dns(monkeypatch):
     monkeypatch.setattr("core.lead_gatekeeper.check_dns_mx", lambda _domain: True)
 
-from core.outbound_dispatcher import dispatch_batch, DispatchError, email_hash
+from core.outbound_dispatcher import dispatch_batch, DispatchError, email_hash, ledger_recipient_exists
 
 class FakeDB:
     def __init__(self, suppression=None, limits=None, recent=None, bounce=None):
@@ -186,3 +186,64 @@ def test_dispatch_rejects_missing_copy_and_permission_with_exact_reasons():
         "missing_body": 1,
         "missing_permission": 1,
     }
+
+
+
+@pytest.mark.parametrize("status,age_hours,expected_block", [
+    ("FAILED", 23, True),
+    ("FAILED", 24, False),
+    ("FAILED", 30, False),
+    ("DELIVERED", 900, True),
+    ("SUPPRESSED", 900, True),
+    ("HARD_BOUNCED", 900, True),
+    ("COMPLAINED", 900, True),
+    ("SENT", 900, True),
+    ("CLAIMED", 900, True),
+])
+def test_ledger_retry_policy_by_status_and_age(monkeypatch, status, age_hours, expected_block):
+    import core.outbound_dispatcher as dispatcher
+    current = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(dispatcher, "_now", lambda: current)
+    db = FakeDB()
+    db.rows = [{
+        "id": "ledger-1",
+        "recipient_hash": email_hash("buyer@example.com"),
+        "recipient_email": "buyer@example.com",
+        "created_at": (current - timedelta(hours=age_hours)).isoformat(),
+        "status": status,
+    }]
+    assert ledger_recipient_exists(db, email_hash("buyer@example.com")) is expected_block
+
+
+def test_ledger_failed_entry_without_or_with_invalid_timestamp_stays_blocked(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    monkeypatch.setattr(dispatcher, "_now", lambda: datetime(2026, 12, 24, tzinfo=timezone.utc))
+    digest = email_hash("buyer@example.com")
+    for created_at in ("", "not-a-timestamp"):
+        db = FakeDB()
+        db.rows = [{
+            "id": "ledger-1", "recipient_hash": digest,
+            "recipient_email": "buyer@example.com",
+            "created_at": created_at, "status": "FAILED",
+        }]
+        assert ledger_recipient_exists(db, digest) is True
+
+
+def test_no_prior_ledger_entry_allows_candidate():
+    assert ledger_recipient_exists(FakeDB(), email_hash("buyer@example.com")) is False
+
+
+
+def test_older_delivered_entry_blocks_retry_even_if_newest_entry_failed(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    current = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(dispatcher, "_now", lambda: current)
+    digest = email_hash("buyer@example.com")
+    db = FakeDB()
+    db.rows = [
+        {"id": "failed-new", "recipient_hash": digest, "recipient_email": "buyer@example.com",
+         "created_at": (current - timedelta(hours=30)).isoformat(), "status": "FAILED"},
+        {"id": "delivered-old", "recipient_hash": digest, "recipient_email": "buyer@example.com",
+         "created_at": (current - timedelta(days=40)).isoformat(), "status": "DELIVERED"},
+    ]
+    assert ledger_recipient_exists(db, digest) is True

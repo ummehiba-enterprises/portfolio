@@ -36,6 +36,7 @@ QUERIES = (
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
 logger = logging.getLogger(__name__)
 
+
 def _logged_source(name, callback, *args, **kwargs):
     started = time.monotonic()
     logger.info("[SOURCE] %s: started", name)
@@ -47,6 +48,20 @@ def _logged_source(name, callback, *args, **kwargs):
     except Exception as exc:
         logger.warning("[SOURCE] %s: failed, error=%s: %s", name, type(exc).__name__, str(exc)[:300])
         raise
+
+
+
+def _count_hunter_jurisdictions(all_discovered):
+    """Count jurisdiction coverage for every raw lead returned by discovery sources."""
+    jurisdictions = Counter()
+    for lead in all_discovered or []:
+        try:
+            jurisdictions[detect_jurisdiction(lead)] += 1
+        except Exception:
+            # Telemetry must remain visible without changing discovery/staging flow.
+            jurisdictions["CLASSIFICATION_ERROR"] += 1
+            logger.exception("[HUNTER JURISDICTIONS] classification failed")
+    return jurisdictions
 
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
@@ -204,6 +219,10 @@ class DomainContactCrawler:
                     legal_entity_name = re.sub(r"\s+", " ", name_match.group(1)).strip()[:120]
                 if any(term in visible for term in business_terms) or legal_entity_markers or company_numbers:
                     proof_urls.append(_safe_log_url(page_url))
+            except TimeoutError:
+                # Preserve the per-record deadline so the queue worker can mark
+                # this record incomplete instead of silently treating it as empty.
+                raise
             except Exception as exc:
                 logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
         # A visible company number is only a lookup key, not proof until the
@@ -683,9 +702,11 @@ class HunterDiscoveryEngine:
         staged, rejected, seen, passed_bases, junk_refs = [], [], set(), [], set()
         staged_leads, rejected_leads = [], []
         source_counts = {}
+        jurisdiction_counts = Counter()
         self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
+            logger.info("[HUNTER JURISDICTIONS] %s", {})
             logger.info("[HUNTER SUMMARY] discovered=0 staged=0 rejected=0 top_reasons=[]")
             return {"discovered": 0, "staged": 0, "rejected": 0,
                     "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled,
@@ -694,11 +715,15 @@ class HunterDiscoveryEngine:
                     "reason": "OUTREACH_DISABLED"}
 
         def log_summary():
+            logger.info("[HUNTER JURISDICTIONS] %s", dict(jurisdiction_counts))
             logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s",
                         len(seen) + len(junk_refs), len(staged), len(rejected),
                         Counter(rejected).most_common(5))
 
         def process(results):
+            # Telemetry covers raw discovered leads before extraction/rejection,
+            # including leads that never produce an email address.
+            jurisdiction_counts.update(_count_hunter_jurisdictions(results))
             # Queue every grounded business prospect separately from the strictly
             # gated outbound-ready queue. Queue A is research, not send approval.
             persist_research_prospects(self.db, results)
