@@ -120,7 +120,7 @@ def test_reservoir_contains_100_plus_discovery_targets_and_staged_pricing_floor(
     assert all(row["mx_hosts"] for row in db.leads)
 
 
-def test_discord_report_has_complete_ten_agent_health_matrix_without_unknown():
+def test_discord_report_uses_plain_text_contract_for_agent_run():
     agents = {
         "Scout": "OK", "Crawler": "ACTIVE", "Gatekeeper": "OK",
         "Strategist": "OK", "Copywriter": "STANDBY", "Sentinel": "ACTIVE",
@@ -131,8 +131,6 @@ def test_discord_report_has_complete_ten_agent_health_matrix_without_unknown():
         "run_id": "test-run", "status": "PARTIAL",
         "agent_health": agents, "pipeline_stages": stages,
     })
-    fields = report["embeds"][0]["fields"]
-    health = next(field["value"] for field in fields if field["name"] == "10-Agent Health")
-    for name in agents:
-        assert f"{name}: {agents[name]}" in health
-    assert "UNKNOWN" not in health
+    assert report["embeds"] == []
+    assert "**Run:** `test-run` | **Status:** PARTIAL" in report["content"]
+    assert "https://ummehiba-agency-hq.vercel.app" in report["content"]
