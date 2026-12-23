@@ -430,6 +430,7 @@ class HunterDiscoveryEngine:
         self.websites_crawled = 0
         self.crawler_evidence_count = 0
         self.mx_verified = 0
+        self._last_extract_rejections = []
 
     def _fetch(self, url):
         if self.deadline is not None and time.monotonic() >= self.deadline:
@@ -601,6 +602,7 @@ class HunterDiscoveryEngine:
         return list(unique.values())
 
     def _extract(self, result: dict) -> list[dict]:
+        self._last_extract_rejections = []
         url=result.get("url") or ""
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
@@ -621,6 +623,7 @@ class HunterDiscoveryEngine:
         emails = sorted(set(crawled_emails + direct_emails))
         website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": [], "publicly_published": False}
         if not emails:
+            self._last_extract_rejections.append("MISSING_EMAIL")
             logger.info("[HUNTER REJECT] source=%s domain=%s email_present=false reason=MISSING_EMAIL",
                         result.get("source") or "unknown", host or "UNKNOWN")
         found=[]
@@ -628,21 +631,26 @@ class HunterDiscoveryEngine:
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
             if is_blocked_domain(domain):
+                self._last_extract_rejections.append("BLOCKED_DOMAIN")
                 logger.info("[HUNTER REJECT] source=%s domain=%s email_present=true reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain)
                 continue
             if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}:
+                self._last_extract_rejections.append("JUNK_TLD")
                 logger.info("[HUNTER REJECT] source=%s domain=%s email_present=true reason=JUNK_TLD", result.get("source") or "unknown", domain)
                 continue
             public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog","reservoir"})
             no_website=bool(result.get("commercial_without_website"))
             if no_website:
                 if result.get("source") not in {"overpass", "overpass_direct"} or not result.get("public_listing"):
+                    self._last_extract_rejections.append("MISSING_BUSINESS_NAME")
                     logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=MISSING_BUSINESS_NAME", result.get("source") or "unknown", domain, bool(email))
                     continue
             elif not _business_domain_context(email,url,public_listing):
+                self._last_extract_rejections.append("BLOCKED_DOMAIN")
                 logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, bool(email))
                 continue
             if email.startswith(("privacy@","abuse@","postmaster@","security@")):
+                self._last_extract_rejections.append("BLOCKED_DOMAIN")
                 logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, bool(email))
                 continue
             role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
@@ -719,6 +727,11 @@ class HunterDiscoveryEngine:
                 source = str(result.get("source") or "unknown")
                 source_counts[source] = source_counts.get(source, 0) + 1
                 extracted_candidates = self._extract(result)
+                for extraction_reason in self._last_extract_rejections:
+                    rejected.append(extraction_reason)
+                    rejected_leads.append({"business": result.get("title") or result.get("company"),
+                                           "website": result.get("url") or result.get("website"),
+                                           "reason": extraction_reason})
                 self.contacts_extracted += len(extracted_candidates)
                 for candidate in extracted_candidates:
                     email = canonical_email(candidate["email"])
@@ -814,7 +827,7 @@ class HunterDiscoveryEngine:
                     "crawler_evidence_count": self.crawler_evidence_count,
                     "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                     "junk_domains_filtered": len(junk_refs),
-                    "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
+                    "passed_legitimate_interest": sum(1 for basis in passed_bases if str(basis).startswith("legitimate_interest")),
                     "passed_consent": passed_bases.count("consent"),
                     "rejection_breakdown": dict(Counter(rejected)),
                     "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
@@ -840,7 +853,7 @@ class HunterDiscoveryEngine:
                     "crawler_evidence_count": self.crawler_evidence_count,
                     "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                     "junk_domains_filtered": len(junk_refs),
-                    "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
+                    "passed_legitimate_interest": sum(1 for basis in passed_bases if str(basis).startswith("legitimate_interest")),
                     "passed_consent": passed_bases.count("consent"),
                     "rejection_breakdown": dict(Counter(rejected)), "catalyst": catalyst_result,
                     "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
@@ -857,7 +870,7 @@ class HunterDiscoveryEngine:
                 "crawler_evidence_count": self.crawler_evidence_count,
                 "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                 "junk_domains_filtered": len(junk_refs),
-                "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
+                "passed_legitimate_interest": sum(1 for basis in passed_bases if str(basis).startswith("legitimate_interest")),
                 "passed_consent": passed_bases.count("consent"),
                 "rejection_breakdown": dict(Counter(rejected)), "catalyst": catalyst_result,
                 "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
