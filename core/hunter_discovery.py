@@ -36,6 +36,21 @@ QUERIES = (
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
 logger = logging.getLogger(__name__)
 
+
+def _log_hunter_jurisdictions(all_discovered):
+    """Log jurisdiction coverage for every raw lead returned by discovery sources."""
+    jurisdictions = Counter()
+    for lead in all_discovered or []:
+        try:
+            jurisdictions[detect_jurisdiction(lead)] += 1
+        except Exception:
+            # Telemetry must remain visible without changing discovery/staging flow.
+            jurisdictions["CLASSIFICATION_ERROR"] += 1
+            logger.exception("[HUNTER JURISDICTIONS] classification failed")
+    summary = dict(jurisdictions)
+    logger.info("[HUNTER JURISDICTIONS] %s", summary)
+    return summary
+
 def _logged_source(name, callback, *args, **kwargs):
     started = time.monotonic()
     logger.info("[SOURCE] %s: started", name)
@@ -703,6 +718,9 @@ class HunterDiscoveryEngine:
                         Counter(rejected).most_common(5))
 
         def process(results):
+            # Telemetry covers raw discovered leads before extraction/rejection,
+            # including leads that never produce an email address.
+            _log_hunter_jurisdictions(results)
             # Queue every grounded business prospect separately from the strictly
             # gated outbound-ready queue. Queue A is research, not send approval.
             persist_research_prospects(self.db, results)
