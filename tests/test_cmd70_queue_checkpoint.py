@@ -8,9 +8,11 @@ class QueueDB:
     def __init__(self, rows):
         self.rows = rows
         self.flush_count = 0
+        self.queries = []
 
     def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
         if method == "GET":
+            self.queries.append(query)
             match = re.search(r"(?:^|&)limit=(\\d+)", query)
             return self.rows[:int(match.group(1))] if match else self.rows
         return []
@@ -34,7 +36,7 @@ def test_queue_progress_checkpoints_every_ten_records_and_flushes(caplog):
     assert "db_writes=flushed" in checkpoints[0]
     assert db.flush_count == 2
     assert result["processed"] == 20
-    assert "limit=20" in next(record.getMessage() for record in caplog.records if "[QUEUE LIFECYCLE] found" in record.getMessage())
+    assert any("limit=20" in query for query in db.queries)
 
 
 def test_queue_enrichment_error_logs_operation_and_actual_safe_message(monkeypatch, caplog):
