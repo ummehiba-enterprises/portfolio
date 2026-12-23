@@ -331,7 +331,13 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
             try:
                 verify_permission(permission)
             except PermissionGateError as exc:
-                record_gate_decision(db, permission, rejection_reason=str(exc))
+                reason = str(exc)
+                domain = permission["email"].rsplit("@", 1)[-1] if "@" in permission["email"] else ""
+                logger.info("[GATEKEEPER REJECT] domain=%s email_present=%s jurisdiction=%s legal_basis=%s reason=%s detail=%s",
+                            domain or "UNKNOWN", bool(permission.get("email")),
+                            permission.get("jurisdiction") or row.get("client_country") or "UNKNOWN",
+                            permission.get("legal_basis") or "NONE", "MISSING_PERMISSION_EVIDENCE", reason)
+                record_gate_decision(db, permission, rejection_reason=reason)
                 stats["permission_rejected"] = stats.get("permission_rejected", 0) + 1
                 stats.setdefault("reasons", []).append({"business": row.get("title"), "website": hints.get("website"), "reason": str(exc)})
                 continue
