@@ -48,7 +48,7 @@ def test_validator_never_prints_secret_values(capsys):
         "NOWPAYMENTS_IPN_SECRET": "NOWPAYMENTS_IPN_SENTINEL",
         "DEAL_APPROVAL_HMAC_SECRET": "H" * 40,
     }
-    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True):
+    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0):
         assert validator.main() == 0
     output = capsys.readouterr().out
     for secret in env.values():
