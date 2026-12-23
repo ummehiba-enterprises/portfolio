@@ -49,7 +49,6 @@ def test_discovery_sources_drop_known_editorial_publishers():
         [],
         [],
     ])
-    monkeypatch = None
     engine._ddg = lambda query: next(batches, [])
     results = engine._sources()
     assert [row["title"] for row in results] == ["Clinic Example"]
