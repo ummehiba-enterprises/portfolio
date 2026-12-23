@@ -37,6 +37,20 @@ PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com",
 logger = logging.getLogger(__name__)
 
 
+def _logged_source(name, callback, *args, **kwargs):
+    started = time.monotonic()
+    logger.info("[SOURCE] %s: started", name)
+    try:
+        rows = callback(*args, **kwargs)
+        result_count = rows.get("targets_seen", rows.get("results", 0)) if isinstance(rows, dict) else len(rows or [])
+        logger.info("[SOURCE] %s: completed, results=%s, time=%.2fs", name, result_count, time.monotonic()-started)
+        return rows
+    except Exception as exc:
+        logger.warning("[SOURCE] %s: failed, error=%s: %s", name, type(exc).__name__, str(exc)[:300])
+        raise
+
+
+
 def _count_hunter_jurisdictions(all_discovered):
     """Count jurisdiction coverage for every raw lead returned by discovery sources."""
     jurisdictions = Counter()
