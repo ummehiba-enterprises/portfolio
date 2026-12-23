@@ -86,7 +86,9 @@ def test_discord_report_counts_only_confirmed_payments_as_revenue():
     })
     assert "Revenue: $199.0" in report["content"]
     assert "9999.00" not in report["content"]
-\ndef test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkeypatch):
+
+
+def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkeypatch):
     db = FakeDB()
     pages = {
         "clinic.example": '<footer><a href="mailto:contact@clinic.example?subject=Booking">Contact</a></footer>',
