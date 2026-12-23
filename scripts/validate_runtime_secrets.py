@@ -92,14 +92,11 @@ def queue_constraint_allows_required_statuses(definition: str | None) -> bool:
 
 def report_queue_constraint(base_url: str, key: str) -> bool:
     definition = supabase_queue_status_constraint(base_url, key)
-    valid = queue_constraint_allows_required_statuses(definition)
-    if valid:
-        detail = "live CHECK constraint includes all required lifecycle statuses"
-    elif definition:
-        detail = "live CHECK constraint is missing one or more required lifecycle statuses"
-    else:
-        detail = "constraint RPC unavailable or constraint missing"
-    return report("PROSPECT_RESEARCH_QUEUE_STATUS_CONSTRAINT", valid, detail)
+    allowed = sorted(set(re.findall(r"'([A-Z][A-Z0-9_]*)'", definition or "")))
+    valid = REQUIRED_QUEUE_STATUSES.issubset(allowed)
+    status = "PASS" if valid else "FAIL"
+    print(f"[PREFLIGHT] queue_status_constraint: {status} (allowed: {allowed})")
+    return valid
 
 
 def main() -> int:
