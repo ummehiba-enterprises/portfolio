@@ -85,13 +85,17 @@ def test_queue_constraint_fails_closed_when_status_is_missing():
 
 
 def test_queue_constraint_rpc_is_read_only_post_request():
+    import json
+
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+
     class Response:
         def __enter__(self):
             return self
         def __exit__(self, *args):
             return False
         def read(self):
-            return b'"CHECK (status IN (\\'RESEARCHED\\', \\'CRAWLED\\', \\'VERIFIED\\', \\'READY_FOR_DISPATCH\\', \\'QUALIFIED\\', \\'NO_WEBSITE\\', \\'NO_PUBLIC_CONTACT\\', \\'OUTREACH_READY\\', \\'ARCHIVED\\'))"'
+            return json.dumps(definition).encode("utf-8")
 
     with patch.object(validator, "urlopen", return_value=Response()) as mocked:
         result = validator.supabase_queue_status_constraint("https://project.supabase.co", "service-key")
