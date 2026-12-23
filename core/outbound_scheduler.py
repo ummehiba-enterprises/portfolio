@@ -10,6 +10,7 @@ from urllib.parse import quote
 MAX_PER_RUN=2
 MAX_PER_24H=24
 MIN_GAP_SECONDS=120
+QUEUE_ENRICHMENT_BATCH_SIZE=20
 logger = logging.getLogger(__name__)
 
 def _research_queue_exact_count(db):
@@ -91,7 +92,7 @@ def main()->int:
             raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
         queue_total = _log_queue_diagnostics(db)
         from core.cmd67_pipeline import process_researched_queue
-        lifecycle = process_researched_queue(db, os.environ, limit=50)
+        lifecycle = process_researched_queue(db, os.environ, limit=QUEUE_ENRICHMENT_BATCH_SIZE)
         logger.info("[QUEUE LIFECYCLE RESULT] %s", lifecycle)
         queue_total = _log_queue_diagnostics(db)
         queue_diagnostics = {}
