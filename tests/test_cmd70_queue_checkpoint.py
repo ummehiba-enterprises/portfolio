@@ -53,4 +53,8 @@ def test_queue_enrichment_error_logs_operation_and_actual_safe_message(monkeypat
     assert "operation=crawl_public_contact_pages" in message
     assert "error_type=RuntimeError" in message
     assert "provider returned diagnostic failure" in message
+    assert "record_id=row-1" in message
+    assert "domain=example.test" in message
+    assert "traceback=" in message
+    assert "BrokenCrawler" in message
     assert result["incomplete"] == 1
