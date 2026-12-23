@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 from urllib.parse import urlparse
@@ -37,6 +38,25 @@ SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "fre
 
 class PermissionGateError(ValueError):
     """Raised when permission or lawful-basis evidence is missing or invalid."""
+
+logger = logging.getLogger(__name__)
+
+
+def _gate_reason_code(reason: str) -> str:
+    value = str(reason or "").upper()
+    if "EU_CONSENT" in value or value.startswith("EU_"):
+        return "EU_CONSENT_REQUIRED"
+    if value.startswith("AU_"):
+        return "AU_NO_INFERRED_CONSENT"
+    if value.startswith("CASL_") or value.startswith("CA_"):
+        return "CA_NO_IMPLIED_CONSENT"
+    if "MX" in value:
+        return "MISSING_MX"
+    if "SUPPRESS" in value:
+        return "SUPPRESSED_DOMAIN"
+    if "LEGAL_BASIS" in value:
+        return "NO_LEGAL_BASIS"
+    return "MISSING_PERMISSION_EVIDENCE"
 
 
 def classify_email_type(email: str, business_type: str | None = None) -> str:
@@ -371,5 +391,12 @@ def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) ->
     try:
         verify_permission(lead)
     except PermissionGateError as exc:
-        return False, str(exc)
+        reason = str(exc)
+        domain = email.rsplit("@", 1)[-1] if "@" in email else str(lead.get("domain") or "")
+        jurisdiction = detect_jurisdiction(lead)
+        basis = str(lead.get("legal_basis") or "")
+        logger.info("[GATEKEEPER REJECT] domain=%s email=%s jurisdiction=%s legal_basis=%s reason=%s detail=%s",
+                    domain or "UNKNOWN", email or "NONE", jurisdiction, basis or "NONE",
+                    _gate_reason_code(reason), reason)
+        return False, reason
     return True, "APPROVED"
