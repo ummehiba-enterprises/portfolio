@@ -127,6 +127,20 @@ def test_discord_report_uses_compact_professional_format_and_website_link():
         assert expected in content
 
 
+def test_discord_report_uses_ready_candidate_count_when_explicit_counts_absent():
+    report = build_production_sales_cycle_report({
+        "run_id": "queue-count-test",
+        "status": "PARTIAL",
+        "candidate_queue": 3,
+        "research_queue_size": 80,
+        "pending_review_count": 60,
+    })
+    assert "Qualified: 3" in report["content"]
+    assert "Ready: 3" in report["content"]
+    assert "Total Records: 80" in report["content"]
+    assert "Pending: 60" in report["content"]
+
+
 def test_discord_report_counts_only_confirmed_payments_as_revenue():
     report = build_production_sales_cycle_report({
         "run_id": "revenue-test",
