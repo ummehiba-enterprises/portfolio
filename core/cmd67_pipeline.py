@@ -14,8 +14,8 @@ logger = logging.getLogger(__name__)
 
 def process_researched_queue(db, env, *, limit=50, http_get=None):
     rows = db.request("prospect_research_queue",
-        query="select=*&status=eq.RESEARCHED&order=last_seen_at.desc&limit=" + str(min(50, max(1, int(limit)))))
-    logger.info("[QUEUE LIFECYCLE] found %s RESEARCHED records to process", len(rows or []))
+        query="select=*&status=in.(RESEARCHED,CRAWLED)&order=last_seen_at.desc&limit=" + str(min(50, max(1, int(limit)))))
+    logger.info("[QUEUE LIFECYCLE] found %s RESEARCHED/CRAWLED records to process", len(rows or []))
     counts = Counter()
     crawler = DomainContactCrawler(http_get or __import__("core.hunter_discovery", fromlist=["_http"])._http)
     for record in rows or []:
