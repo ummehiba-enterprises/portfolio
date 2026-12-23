@@ -40,7 +40,7 @@ def test_discovery_uses_keyless_duckduckgo_without_serpapi_dependency(monkeypatc
         return '<a class="result__a" href="https://clinic.example">Clinic</a>'
 
     engine = hunter_discovery.HunterDiscoveryEngine(
-        db=FakeDB(), env={"SERPAPI_API_KEY": "A" * 32}, http_get=http_get
+        db=FakeDB(), env={}, http_get=http_get
     )
     monkeypatch.setattr(engine, "_ddg", lambda query: calls.__setitem__("ddg", calls["ddg"] + 1) or [])
     monkeypatch.setattr(engine, "_overpass", lambda query: calls.__setitem__("overpass", calls["overpass"] + 1) or [])
