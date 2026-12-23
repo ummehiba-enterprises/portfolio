@@ -65,7 +65,7 @@ def detect_country_code(lead: Mapping[str, Any]) -> str:
     """
     domain = _domain(lead)
     tld_country = {
-        ".co.uk": "UK", ".uk": "UK", ".de": "DE", ".nl": "NL",
+        ".co.uk": "UK", ".uk": "UK", ".ca": "CA", ".de": "DE", ".nl": "NL",
         ".se": "SE", ".dk": "DK", ".fi": "FI", ".ie": "IE",
         ".fr": "FR", ".it": "IT", ".es": "ES", ".pl": "PL",
         ".at": "AT", ".be": "BE", ".bg": "BG", ".hr": "HR",
