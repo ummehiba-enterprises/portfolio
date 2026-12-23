@@ -39,6 +39,36 @@ def test_overpass_direct_no_website_business_is_extracted():
     assert result[0]["price_range_usd"] == [1000, 1500]
 
 
+def test_discovery_sources_drop_known_editorial_publishers():
+    engine = hunter_discovery.HunterDiscoveryEngine(db=FakeDB(), env={})
+    batches = iter([
+        [
+            {"url": "https://www.forbes.com/article", "title": "Forbes article", "source": "duckduckgo"},
+            {"url": "https://clinic.example", "title": "Clinic Example", "source": "duckduckgo"},
+        ],
+        [],
+        [],
+    ])
+    monkeypatch = None
+    engine._ddg = lambda query: next(batches, [])
+    results = engine._sources()
+    assert [row["title"] for row in results] == ["Clinic Example"]
+
+
+def test_extractor_rejects_editorial_publisher_before_crawling():
+    def unexpected_fetch(url, *, timeout):
+        raise AssertionError("publisher domain must be rejected before crawling")
+
+    engine = hunter_discovery.HunterDiscoveryEngine(
+        db=FakeDB(), env={}, http_get=unexpected_fetch
+    )
+    assert engine._extract({
+        "url": "https://healthline.com", "title": "Healthline",
+        "source": "duckduckgo",
+    }) == []
+    assert engine._last_extract_rejections == ["NON_BUSINESS_PUBLISHER"]
+
+
 def test_mailto_parser_extracts_clean_addresses_and_removes_query():
     html = (
         '<a href="mailto:info%40clinic.example?subject=Inquiry">Email</a>'
