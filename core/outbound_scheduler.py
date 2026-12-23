@@ -90,6 +90,10 @@ def main()->int:
         except Exception as schema_exc:
             raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
         queue_total = _log_queue_diagnostics(db)
+        from core.cmd67_pipeline import process_researched_queue
+        lifecycle = process_researched_queue(db, os.environ, limit=50)
+        logger.info("[QUEUE LIFECYCLE RESULT] %s", lifecycle)
+        queue_total = _log_queue_diagnostics(db)
         queue_diagnostics = {}
         leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
         queue_eligible = len(leads)
@@ -111,6 +115,8 @@ def main()->int:
         }
         if len(leads)<10:
             hunter = HunterDiscoveryEngine(db=db)
+            from core.cmd67_weighting import install_us_uk_priority
+            install_us_uk_priority(hunter)
             target_count = min(20, max(0, 10-len(leads)))
             logger.info("[HUNTER] discovery: started target=%s initial_candidates=%s", target_count, len(leads))
             hunter_started = time.monotonic()

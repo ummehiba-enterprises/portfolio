@@ -19,7 +19,7 @@ from urllib.error import URLError, HTTPError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.compliance_matrix import detect_jurisdiction
-from core.outbound_dispatcher import canonical_email, email_hash
+from core.outbound_dispatcher import canonical_email, email_hash, ledger_recipient_exists
 from core.prospect_research_queue import persist_research_prospects
 from core.prospect_research_queue import is_blocked_domain
 from core.prospect_research_queue import record_gate_decision, purge_junk_domains
@@ -551,18 +551,7 @@ class HunterDiscoveryEngine:
         """Try DDG briefly, then use paid search only when the free source is empty."""
         ddg_results = []
         ddg_empty_streak = 0
-        queries = (
-            '"B2B software company" "contact" "London"',
-            '"dental clinic" "contact us" "New York"',
-            '"property management" "contact" "Toronto"',
-            '"SaaS company" "contact us" "San Francisco"',
-            '"commercial services" "contact" "Dubai"',
-            '"logistics company" "contact us" "Sydney"',
-            '"web development" "business" "Manchester"',
-            '"professional services" "contact" "Austin"',
-            '"IT services company" "contact" "Abu Dhabi"',
-            '"ecommerce company" "contact us" "Melbourne"',
-        )
+        queries = tuple(QUERIES)
         for query in queries:
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
@@ -751,7 +740,7 @@ class HunterDiscoveryEngine:
                             rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": "SUPPRESSED"})
                             record_gate_decision(self.db, candidate, rejection_reason="SUPPRESSED")
                             continue
-                        if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
+                        if ledger_recipient_exists(self.db, digest):
                             rejected.append("DUPLICATE")
                             logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=DUPLICATE",
                                         source, domain or "UNKNOWN", bool(email))
