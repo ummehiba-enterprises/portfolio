@@ -36,11 +36,11 @@ QUERIES = (
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
 logger = logging.getLogger(__name__)
 
-def _logged_source(name, callback, *args):
+def _logged_source(name, callback, *args, **kwargs):
     started = time.monotonic()
     logger.info("[SOURCE] %s: started", name)
     try:
-        rows = callback(*args)
+        rows = callback(*args, **kwargs)
         logger.info("[SOURCE] %s: completed, results=%s, time=%.2fs", name, len(rows or []), time.monotonic()-started)
         return rows
     except Exception as exc:
