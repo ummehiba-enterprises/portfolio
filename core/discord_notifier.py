@@ -99,7 +99,7 @@ def build_production_report(run_data: dict) -> str:
 
 📊 **Pipeline Summary**
 • Discovered: {int(run_data.get('discovered', 0) or 0)}
-• Qualified: {int(run_data.get('qualified', run_data.get('staged', 0)) or 0)}
+• Qualified: {int(run_data.get('qualified', 0) or 0)}
 • Staged: {int(run_data.get('staged', 0) or 0)}
 • Emails Sent: {int(sent or 0)}
 • Revenue: ${_safe(revenue, 40)}
@@ -118,7 +118,7 @@ def build_production_report(run_data: dict) -> str:
 
 📋 **Queue Status**
 • Total Records: {int(run_data.get('queue_total', run_data.get('research_queue_size', 0)) or 0)}
-• Ready: {int(run_data.get('queue_ready', run_data.get('candidate_queue', 0)) or 0)}
+• Ready: {int(run_data.get('queue_ready', 0) or 0)}
 • Pending: {int(run_data.get('queue_pending', run_data.get('pending_review_count', 0)) or 0)}
 
 ⚠️ **Top Rejections**
