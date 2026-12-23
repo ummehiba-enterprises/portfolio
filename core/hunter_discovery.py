@@ -204,6 +204,10 @@ class DomainContactCrawler:
                     legal_entity_name = re.sub(r"\s+", " ", name_match.group(1)).strip()[:120]
                 if any(term in visible for term in business_terms) or legal_entity_markers or company_numbers:
                     proof_urls.append(_safe_log_url(page_url))
+            except TimeoutError:
+                # Preserve the per-record deadline so the queue worker can mark
+                # this record incomplete instead of silently treating it as empty.
+                raise
             except Exception as exc:
                 logger.debug("Contact crawl failed for %s (%s)", _safe_log_url(page_url), type(exc).__name__)
         # A visible company number is only a lookup key, not proof until the
