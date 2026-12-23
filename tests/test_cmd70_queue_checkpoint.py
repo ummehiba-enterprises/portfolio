@@ -13,7 +13,7 @@ class QueueDB:
     def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
         if method == "GET":
             self.queries.append(query)
-            match = re.search(r"(?:^|&)limit=(\\d+)", query)
+            match = re.search(r"(?:^|&)limit=(\d+)", query)
             return self.rows[:int(match.group(1))] if match else self.rows
         return []
 
@@ -44,7 +44,7 @@ def test_queue_enrichment_error_logs_operation_and_actual_safe_message(monkeypat
 
     class BrokenCrawler:
         last_evidence = {}
-        def __init__(self, _http_get):
+        def __init__(self, _http_get, *, deadline=None):
             pass
         def crawl(self, _domain):
             raise RuntimeError("provider returned diagnostic failure")
