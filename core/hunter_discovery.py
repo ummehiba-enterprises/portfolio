@@ -446,7 +446,7 @@ class HunterDiscoveryEngine:
         if self.serpapi_circuit_open:
             logger.info("[SOURCE] SerpApi: skipped, circuit open")
             return []
-        key = str(self.env.get("SERPAPI_API_KEY", "")).strip()
+        key = str(self.env.get("SERPAPI_API_KEY") or self.env.get("SERPAPI_KEY") or "").strip()
         if not key or not re.fullmatch(r"[A-Za-z0-9_-]{20,}", key):
             logger.warning("SerpApi unavailable or invalid; using free discovery sources")
             return []
@@ -547,9 +547,9 @@ class HunterDiscoveryEngine:
 
 
     def _sources(self) -> list[dict]:
-        """Use keyless public search first; SerpApi is not a discovery dependency."""
-        results = []
-        logger.info("[SOURCE] SerpApi: skipped, reason=DDG-first discovery policy; no SerpApi request issued")
+        """Try DDG briefly, then use paid search only when the free source is empty."""
+        ddg_results = []
+        ddg_empty_streak = 0
         queries = (
             '"B2B software company" "contact" "London"',
             '"dental clinic" "contact us" "New York"',
@@ -565,7 +565,32 @@ class HunterDiscoveryEngine:
         for query in queries:
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
-            results.extend(_logged_source("DDG", self._ddg, query))
+            batch = _logged_source("DDG", self._ddg, query)
+            if not batch:
+                ddg_empty_streak += 1
+                if ddg_empty_streak >= 2:
+                    logger.info("[SOURCE] DDG: 2 consecutive empty results, likely rate-limited. Switching to fallback.")
+                    break
+            else:
+                ddg_empty_streak = 0
+                ddg_results.extend(batch)
+        results = ddg_results
+        if not ddg_results:
+            logger.info("[SOURCE] DDG: 0 total results, activating fallback chain")
+            serp_key = str(self.env.get("SERPAPI_API_KEY") or self.env.get("SERPAPI_KEY") or "").strip()
+            if serp_key:
+                logger.info("[SOURCE] SerpApi fallback: started")
+                for query in queries[:3]:
+                    if self.deadline is not None and time.monotonic() >= self.deadline:
+                        break
+                    results.extend(self._serp(query))
+                    if results:
+                        break
+                logger.info("[SOURCE] SerpApi fallback: completed, results=%s", len(results))
+            else:
+                logger.info("[SOURCE] SerpApi fallback: skipped, reason=API key unavailable")
+            if not results:
+                logger.info("[SOURCE] direct_feed: next fallback=QueueCatalyst official-site feed")
         unique = {}
         for row in results:
             url = row.get("url", "")
@@ -595,18 +620,31 @@ class HunterDiscoveryEngine:
         )
         emails = sorted(set(crawled_emails + direct_emails))
         website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": [], "publicly_published": False}
+        if not emails:
+            logger.info("[HUNTER REJECT] source=%s domain=%s email=NONE reason=MISSING_EMAIL",
+                        result.get("source") or "unknown", host or "UNKNOWN")
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
-            if is_blocked_domain(domain): continue
-            if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}: continue
+            if is_blocked_domain(domain):
+                logger.info("[HUNTER REJECT] source=%s domain=%s email=NONE reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain)
+                continue
+            if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}:
+                logger.info("[HUNTER REJECT] source=%s domain=%s email=NONE reason=JUNK_TLD", result.get("source") or "unknown", domain)
+                continue
             public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog","reservoir"})
             no_website=bool(result.get("commercial_without_website"))
             if no_website:
-                if result.get("source") not in {"overpass", "overpass_direct"} or not result.get("public_listing"): continue
-            elif not _business_domain_context(email,url,public_listing): continue
-            if email.startswith(("privacy@","abuse@","postmaster@","security@")): continue
+                if result.get("source") not in {"overpass", "overpass_direct"} or not result.get("public_listing"):
+                    logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=MISSING_BUSINESS_NAME", result.get("source") or "unknown", domain, email)
+                    continue
+            elif not _business_domain_context(email,url,public_listing):
+                logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, email)
+                continue
+            if email.startswith(("privacy@","abuse@","postmaster@","security@")):
+                logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, email)
+                continue
             role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
             found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
                 "tier_key":"starter" if no_website else "professional",
@@ -674,11 +712,13 @@ class HunterDiscoveryEngine:
                     email = canonical_email(candidate["email"])
                     digest = email_hash(email)
                     if digest in seen:
+                        logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=DUPLICATE", source, email.rsplit("@", 1)[-1], email)
                         continue
                     seen.add(digest)
                     try:
                         if self.db.request("suppression_list", query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"):
                             rejected.append("SUPPRESSED")
+                            logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=SUPPRESSED", source, email.rsplit("@", 1)[-1], email)
                             rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": "SUPPRESSED"})
                             record_gate_decision(self.db, candidate, rejection_reason="SUPPRESSED"); continue
                         if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
@@ -709,6 +749,8 @@ class HunterDiscoveryEngine:
                         reason = str(exc).split(":", 1)[0].strip().upper().replace(" ", "_")
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                             reason = "INVALID_MX"
+                        reason_code = "NO_MX_RECORD" if reason in {"INVALID_MX", "MX_NOT_VERIFIED", "DNS_MX_FAILED"} else ("SUPPRESSED" if reason == "SUPPRESSED" else "MISSING_PERMISSION_EVIDENCE")
+                        logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=%s detail=%s", source, email.rsplit("@", 1)[-1], email, reason_code, reason)
                         rejected.append(reason)
                         rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": reason})
                         try:
@@ -729,6 +771,7 @@ class HunterDiscoveryEngine:
                             candidate.get("source"), email.rsplit("@", 1)[-1],
                             type(exc).__name__, str(exc)[:1000],
                         )
+                        logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=MISSING_PERMISSION_EVIDENCE detail=STAGING_ERROR", source, email.rsplit("@", 1)[-1], email)
                         rejected.append("STAGING_ERROR")
                         rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": "STAGING_ERROR"})
                         record_gate_decision(
@@ -771,6 +814,9 @@ class HunterDiscoveryEngine:
                         "catalyst": catalyst_result,
                         "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                         "reason": "TARGET_REACHED"}
+        total = len(seen) + len(junk_refs)
+        logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s",
+                    total, len(staged), len(rejected), Counter(rejected).most_common(5))
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
         return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
