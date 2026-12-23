@@ -34,7 +34,9 @@ def test_uk_private_mailbox_is_rejected_and_eu_country_rules_remain_strict():
     assert not evaluate_compliance(uk_personal)[0]
 
     # Germany does not inherit a blanket EU LIA pass; its UWG §7 evidence is required.
-    de = {**uk_personal, "client_country": "DE", "email": "john@example.de"}
+    de = {**uk_personal, "client_country": "DE", "email": "john@example.de",
+          "legal_basis": "de_uwg7_case_specific_presumed_consent"}
+    # The special German basis must fail closed without its UWG evidence fields.
     assert not evaluate_compliance(de)[0]
 
     # France requires explicit consent; ordinary LIA is insufficient.
