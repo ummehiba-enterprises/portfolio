@@ -7,9 +7,12 @@ jurisdiction checks pass. No synthetic or fabricated leads are created.
 """
 from __future__ import annotations
 
+import logging
 import os
 import time
 from core.prospect_research_queue import is_blocked_domain
+
+logger = logging.getLogger(__name__)
 
 
 class QueueCatalyst:
@@ -135,7 +138,6 @@ class QueueCatalyst:
             feed_deadline = time.monotonic() + 60.0
             engine.deadline = min(original_deadline, feed_deadline) if original_deadline is not None else feed_deadline
             feed_started = time.monotonic()
-            logger = __import__("logging").getLogger(__name__)
             logger.info("[SOURCE] direct_feed: started targets=%s budget_seconds=60", len(batch))
             try:
                 for target in batch:
