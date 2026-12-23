@@ -395,8 +395,8 @@ def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) ->
         domain = email.rsplit("@", 1)[-1] if "@" in email else str(lead.get("domain") or "")
         jurisdiction = detect_jurisdiction(lead)
         basis = str(lead.get("legal_basis") or "")
-        logger.info("[GATEKEEPER REJECT] domain=%s email=%s jurisdiction=%s legal_basis=%s reason=%s detail=%s",
-                    domain or "UNKNOWN", email or "NONE", jurisdiction, basis or "NONE",
+        logger.info("[GATEKEEPER REJECT] domain=%s email_present=%s jurisdiction=%s legal_basis=%s reason=%s detail=%s",
+                    domain or "UNKNOWN", bool(email), jurisdiction, basis or "NONE",
                     _gate_reason_code(reason), reason)
         return False, reason
     return True, "APPROVED"
