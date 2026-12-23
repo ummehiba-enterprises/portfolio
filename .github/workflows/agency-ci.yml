@@ -66,5 +66,5 @@ jobs:
         run: python -m pip install requests
       - name: Verify live production website
         env:
-          E2E_BASE_URL: https://ummehiba-enterprises.vercel.app
+          E2E_BASE_URL: https://ummehiba-agency-hq.vercel.app
         run: python scripts/e2e_health_check.py
