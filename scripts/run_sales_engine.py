@@ -5,6 +5,7 @@ from contextlib import redirect_stdout, redirect_stderr
 from datetime import datetime, timezone
 from io import StringIO
 import json
+import logging
 import os
 from pathlib import Path
 import signal
@@ -176,6 +177,7 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
     return agents, stages
 
 def run() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     env = os.environ
     run_id = str(env.get("GITHUB_RUN_ID") or uuid.uuid4())
     started = datetime.now(timezone.utc)
