@@ -39,6 +39,30 @@ def test_overpass_direct_no_website_business_is_extracted():
     assert result[0]["price_range_usd"] == [1000, 1500]
 
 
+def test_media_news_domain_filter_removes_all_requested_hosts_before_counts(caplog):
+    expected = {
+        "dailymail.co.uk", "forbes.com", "healthline.com", "bbc.com",
+        "bbc.co.uk", "cnn.com", "nytimes.com", "theguardian.com",
+        "reuters.com", "bloomberg.com", "huffpost.com", "buzzfeed.com",
+        "vice.com", "medium.com", "wikipedia.org", "reddit.com",
+        "youtube.com", "facebook.com", "twitter.com", "instagram.com",
+        "linkedin.com", "tiktok.com",
+    }
+    assert set(hunter_discovery.MEDIA_NEWS_DOMAINS) == expected
+    rows = [
+        {"url": f"https://www.{domain}/article", "title": domain}
+        for domain in sorted(expected)
+    ]
+    rows.extend([
+        {"url": "https://news.bbc.co.uk/story", "title": "BBC subdomain"},
+        {"url": "https://clinic.example/contact", "title": "Clinic"},
+    ])
+    with caplog.at_level("INFO"):
+        filtered = hunter_discovery._filter_media_news_sources(rows)
+    assert [row["title"] for row in filtered] == ["Clinic"]
+    assert "[SOURCE FILTER] removed 23 media/social domains" in caplog.text
+
+
 def test_discovery_sources_drop_known_editorial_publishers():
     engine = hunter_discovery.HunterDiscoveryEngine(db=FakeDB(), env={})
     batches = iter([
