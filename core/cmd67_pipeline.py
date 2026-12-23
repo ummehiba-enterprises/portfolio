@@ -16,7 +16,7 @@ from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 20
-PER_RECORD_TIMEOUT = 30  # seconds
+PER_RECORD_TIMEOUT = 60  # seconds
 
 def _safe_error_message(exc, env):
     """Keep actionable provider diagnostics while redacting credentials and mailboxes."""
