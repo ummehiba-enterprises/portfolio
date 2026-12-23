@@ -68,8 +68,8 @@ def test_compliance_failure_prevents_send():
     assert result["sent"]==0 and "LEAD_GATE:BUSINESS_RELEVANCE_TOO_LOW" in result["errors"]
 
 def test_preverified_mx_skips_dispatch_dns_lookup(monkeypatch):
-    import core.outbound_dispatcher as dispatcher
-    monkeypatch.setattr(dispatcher, "validate_lead_compliance", lambda lead, suppressed: (True, "APPROVED"))
+    import core.lead_gatekeeper as gatekeeper
+    monkeypatch.setattr(gatekeeper, "check_dns_mx", lambda _domain: (_ for _ in ()).throw(AssertionError("DNS lookup should be skipped for staged MX proof")))
     lead = candidate()
     lead["mx_hosts"] = ["mx.example.com"]
     result = dispatch_batch([lead], db=FakeDB(), env=env(), mailer=lambda *args: "mx-proof-ok", sleep=lambda _: None)
