@@ -622,7 +622,7 @@ class HunterDiscoveryEngine:
         website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": [], "publicly_published": False}
         if not emails:
             logger.info("[HUNTER REJECT] source=%s domain=%s email=NONE reason=MISSING_EMAIL",
-                        result.get("source") or "unknown", host or "UNKNOWN")
+                        result.get("source") or "unknown", False)
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
@@ -637,13 +637,13 @@ class HunterDiscoveryEngine:
             no_website=bool(result.get("commercial_without_website"))
             if no_website:
                 if result.get("source") not in {"overpass", "overpass_direct"} or not result.get("public_listing"):
-                    logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=MISSING_BUSINESS_NAME", result.get("source") or "unknown", domain, email)
+                    logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=MISSING_BUSINESS_NAME", result.get("source") or "unknown", domain, bool(email))
                     continue
             elif not _business_domain_context(email,url,public_listing):
-                logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, email)
+                logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, bool(email))
                 continue
             if email.startswith(("privacy@","abuse@","postmaster@","security@")):
-                logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, email)
+                logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, bool(email))
                 continue
             role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
             found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
@@ -689,7 +689,9 @@ class HunterDiscoveryEngine:
         self.discovery_target_count = target_count
         self.deadline = time.monotonic() + self.CATALOG_BUDGET_SECONDS
         if str(self.env.get("ENABLE_AUTONOMOUS_OUTREACH", "false")).lower() != "true":
-            return {"discovered": 0, "staged": 0, "rejected": 0, "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, "reason": "OUTREACH_DISABLED"}
+            logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s", len(seen) + len(junk_refs), len(staged), len(rejected), Counter(rejected).most_common(5))
+            logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s", len(seen) + len(junk_refs), len(staged), len(rejected), Counter(rejected).most_common(5))
+        return {"discovered": 0, "staged": 0, "rejected": 0, "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, "reason": "OUTREACH_DISABLED"}
 
         def process(results):
             # Queue every grounded business prospect (including no-email/no-website)
@@ -712,13 +714,13 @@ class HunterDiscoveryEngine:
                     email = canonical_email(candidate["email"])
                     digest = email_hash(email)
                     if digest in seen:
-                        logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=DUPLICATE", source, email.rsplit("@", 1)[-1], email)
+                        logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=DUPLICATE", source, email.rsplit("@", 1)[-1], bool(email))
                         continue
                     seen.add(digest)
                     try:
                         if self.db.request("suppression_list", query=f"select=id&or=(canonical_email.eq.{quote(email,safe='@.')},email_hash.eq.{digest})&limit=1"):
                             rejected.append("SUPPRESSED")
-                            logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=SUPPRESSED", source, email.rsplit("@", 1)[-1], email)
+                            logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=SUPPRESSED", source, email.rsplit("@", 1)[-1], bool(email))
                             rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": "SUPPRESSED"})
                             record_gate_decision(self.db, candidate, rejection_reason="SUPPRESSED"); continue
                         if self.db.request("outbound_delivery_ledger", query=f"select=id&recipient_hash=eq.{digest}&limit=1"):
@@ -750,7 +752,7 @@ class HunterDiscoveryEngine:
                         if reason in {"MX_NOT_VERIFIED", "DNS_MX_FAILED"}:
                             reason = "INVALID_MX"
                         reason_code = "NO_MX_RECORD" if reason in {"INVALID_MX", "MX_NOT_VERIFIED", "DNS_MX_FAILED"} else ("SUPPRESSED" if reason == "SUPPRESSED" else "MISSING_PERMISSION_EVIDENCE")
-                        logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=%s detail=%s", source, email.rsplit("@", 1)[-1], email, reason_code, reason)
+                        logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=%s detail=%s", source, email.rsplit("@", 1)[-1], bool(email), reason_code, reason)
                         rejected.append(reason)
                         rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": reason})
                         try:
@@ -771,7 +773,7 @@ class HunterDiscoveryEngine:
                             candidate.get("source"), email.rsplit("@", 1)[-1],
                             type(exc).__name__, str(exc)[:1000],
                         )
-                        logger.info("[HUNTER REJECT] source=%s domain=%s email=%s reason=MISSING_PERMISSION_EVIDENCE detail=STAGING_ERROR", source, email.rsplit("@", 1)[-1], email)
+                        logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=MISSING_PERMISSION_EVIDENCE detail=STAGING_ERROR", source, email.rsplit("@", 1)[-1], bool(email))
                         rejected.append("STAGING_ERROR")
                         rejected_leads.append({"business": candidate.get("company"), "website": candidate.get("website"), "reason": "STAGING_ERROR"})
                         record_gate_decision(
@@ -783,7 +785,9 @@ class HunterDiscoveryEngine:
         # Primary live discovery first; catalog fallback runs if primary sources
         # are blocked, empty, or yield too few MX/compliance-qualified contacts.
         if process(self._sources()):
-            return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "staged_leads": staged_leads, "rejected_leads": rejected_leads, "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, 
+            logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s", len(seen) + len(junk_refs), len(staged), len(rejected), Counter(rejected).most_common(5))
+            logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s", len(seen) + len(junk_refs), len(staged), len(rejected), Counter(rejected).most_common(5))
+        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "staged_leads": staged_leads, "rejected_leads": rejected_leads, "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified, 
                     "junk_domains_filtered": len(junk_refs),
                     "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                     "passed_consent": passed_bases.count("consent"),
@@ -806,7 +810,9 @@ class HunterDiscoveryEngine:
             else:
                 process(self._catalog_results())
             if len(staged) >= target_count:
-                return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
+                logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s", len(seen) + len(junk_refs), len(staged), len(rejected), Counter(rejected).most_common(5))
+            logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s", len(seen) + len(junk_refs), len(staged), len(rejected), Counter(rejected).most_common(5))
+        return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                         "junk_domains_filtered": len(junk_refs),
                         "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
                         "passed_consent": passed_bases.count("consent"),
@@ -814,11 +820,9 @@ class HunterDiscoveryEngine:
                         "catalyst": catalyst_result,
                         "source_summary": ", ".join(f"{k}:{v}" for k, v in sorted(source_counts.items())),
                         "reason": "TARGET_REACHED"}
-        total = len(seen) + len(junk_refs)
-        logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s",
-                    total, len(staged), len(rejected), Counter(rejected).most_common(5))
         reason = "BUDGET_EXHAUSTED" if time.monotonic() >= self.deadline else "SOURCES_EXHAUSTED"
         logger.warning("Hunter target not met: staged=%s target=%s reason=%s; no synthetic leads created", len(staged), target_count, reason)
+        logger.info("[HUNTER SUMMARY] discovered=%s staged=%s rejected=%s top_reasons=%s", len(seen) + len(junk_refs), len(staged), len(rejected), Counter(rejected).most_common(5))
         return {"discovered": len(seen) + len(junk_refs), "staged": len(staged), "rejected": len(rejected), "crawler_pages": self.crawler_pages, "websites_crawled": self.websites_crawled, "crawler_evidence_count": self.crawler_evidence_count, "contacts_extracted": self.contacts_extracted, "mx_verified": self.mx_verified,
                 "junk_domains_filtered": len(junk_refs),
                 "passed_legitimate_interest": passed_bases.count("legitimate_interest"),
