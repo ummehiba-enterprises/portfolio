@@ -1,10 +1,11 @@
 """Scheduled sales runner with durable end-of-run telemetry and signal guards."""
 from __future__ import annotations
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 from datetime import datetime, timezone
 from io import StringIO
 import json
+import logging
 import os
 from pathlib import Path
 import signal
@@ -176,6 +177,7 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
     return agents, stages
 
 def run() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     env = os.environ
     run_id = str(env.get("GITHUB_RUN_ID") or uuid.uuid4())
     started = datetime.now(timezone.utc)
@@ -184,6 +186,7 @@ def run() -> int:
     status = "FAILED"
     exit_code = 1
     captured = StringIO()
+    captured_err = StringIO()
     counts = {"discovered": 0, "rejected": 0, "staged": 0,
               "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
               "duplicates_dropped": 0, "source_summary": "Not reported",
@@ -207,15 +210,28 @@ def run() -> int:
         db = SupabaseREST(env.get("SUPABASE_URL", ""),
                           env.get("SUPABASE_SERVICE_ROLE_KEY", ""))
         from core.outbound_scheduler import main as scheduler_main
-        with redirect_stdout(captured):
+        with redirect_stdout(captured), redirect_stderr(captured_err):
             exit_code = int(scheduler_main() or 0)
-        counts.update(_counts_from_output(captured.getvalue()))
+        scheduler_output = captured.getvalue()
+        scheduler_errors = captured_err.getvalue()
+        if scheduler_output:
+            print(scheduler_output, end="" if scheduler_output.endswith("\n") else "\n")
+        if scheduler_errors:
+            print(scheduler_errors, file=sys.stderr, end="" if scheduler_errors.endswith("\\n") else "\\n")
+        if exit_code != 0:
+            print(f"[SCHEDULER ERROR] SchedulerExit: scheduler returned exit code {exit_code}", file=sys.stderr)
+        counts.update(_counts_from_output(scheduler_output))
         status = "FAILED" if exit_code else ("PARTIAL" if counts["partial"] else "SUCCESS")
     except EngineInterrupted:
         exit_code = 124 if status == "TIMEOUT" else 130
     except BaseException as exc:
-        # Never log exception text: it may contain provider response data.
-        print("SALES_ENGINE_ABORT: " + type(exc).__name__, file=sys.stderr)
+        # Reveal the exception while redacting configured secrets before Actions logging.
+        message = str(exc)
+        for secret_name in ("SUPABASE_SERVICE_ROLE_KEY", "RESEND_API_KEY", "SERPAPI_API_KEY", "NOWPAYMENTS_API_KEY", "NOWPAYMENTS_IPN_SECRET", "DEAL_APPROVAL_HMAC_SECRET", "DISCORD_BOSS_WEBHOOK_URL", "DISCORD_DEAL_WEBHOOK_URL"):
+            secret = env.get(secret_name, "")
+            if secret:
+                message = message.replace(secret, "[REDACTED]")
+        print(f"[SCHEDULER ERROR] {type(exc).__name__}: {message[:1500]}", file=sys.stderr)
         status = "FAILED"
         exit_code = 1
     finally:

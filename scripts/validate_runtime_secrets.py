@@ -36,6 +36,21 @@ def supabase_probe(base_url: str, key: str, table: str) -> bool:
         return False
 
 
+def supabase_exact_count(base_url: str, key: str, table: str) -> int | None:
+    """Return PostgREST's exact database count from Content-Range (read-only)."""
+    url = f"{base_url.rstrip('/')}/rest/v1/{table}?select=id"
+    request = Request(url, headers={
+        "apikey": key, "Authorization": f"Bearer {key}", "Accept": "application/json",
+        "Prefer": "count=exact", "Range": "0-0",
+    }, method="GET")
+    try:
+        with urlopen(request, timeout=15) as response:
+            value = response.headers.get("Content-Range", "").rsplit("/", 1)[-1]
+        return int(value) if value.isdigit() else None
+    except (HTTPError, URLError, TimeoutError, ValueError):
+        return None
+
+
 def main() -> int:
     ok = True
     values = {name: os.getenv(name, "").strip() for name in (
@@ -50,14 +65,20 @@ def main() -> int:
     url_ok = parsed.scheme == "https" and parsed.hostname and parsed.hostname.endswith(".supabase.co")
     key_ok = bool(values["SUPABASE_SERVICE_ROLE_KEY"])
     if "--schema-only" in sys.argv:
-        accessible = bool(url_ok and key_ok and supabase_probe(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], "prospect_research_queue"))
-        report("SUPABASE_TABLE_PROSPECT_RESEARCH_QUEUE", accessible, "production table is accessible" if accessible else "public.prospect_research_queue is missing or inaccessible; apply migration 202612220003_prospect_research_queue.sql")
-        return 0 if accessible else 1
+        schema_ok = True
+        for table in ("prospect_research_queue", "sales_engine_runs"):
+            accessible = bool(url_ok and key_ok and supabase_probe(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], table))
+            schema_ok &= report(f"SUPABASE_TABLE_{table.upper()}", accessible, "production table is accessible" if accessible else f"public.{table} is missing or inaccessible")
+        count = supabase_exact_count(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], "prospect_research_queue") if schema_ok else None
+        schema_ok &= report("PROSPECT_RESEARCH_QUEUE_EXACT_COUNT", count is not None, f"exact count={count}" if count is not None else "exact count unavailable")
+        return 0 if schema_ok else 1
     ok &= report("SUPABASE_URL", bool(url_ok), "valid HTTPS Supabase project URL" if url_ok else "missing or invalid URL")
     ok &= report("SUPABASE_SERVICE_ROLE_KEY", key_ok, "non-empty" if key_ok else "missing")
-    for table in ("outbound_delivery_ledger", "suppression_list", "prospect_research_queue"):
+    for table in ("outbound_delivery_ledger", "suppression_list", "prospect_research_queue", "sales_engine_runs"):
         accessible = bool(url_ok and key_ok and supabase_probe(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], table))
         ok &= report(f"SUPABASE_TABLE_{table.upper()}", accessible, "read-only service-role query succeeded" if accessible else "read-only query failed")
+    queue_count = supabase_exact_count(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], "prospect_research_queue") if url_ok and key_ok else None
+    ok &= report("PROSPECT_RESEARCH_QUEUE_EXACT_COUNT", queue_count is not None, f"exact count={queue_count}" if queue_count is not None else "exact count unavailable")
 
     resend = values["RESEND_API_KEY"]
     resend_ok = resend.startswith("re_") and len(resend) > 8

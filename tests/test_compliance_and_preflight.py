@@ -24,27 +24,36 @@ def test_us_requires_postal_address_truthful_subject_and_unsubscribe():
     assert not bad[0] and "deceptive" in bad[3].lower()
     assert not evaluate_compliance({"client_country": "US", "subject": "Relevant subject"}, postal_address="")[0]
 
-def test_uk_eu_require_lia_and_public_context_for_private_mailboxes():
-    # UK remains PECR and can use documented, case-specific B2B LIA evidence.
-    uk = {"client_country": "UK", "email": "founder@gmail.com",
-          "legal_basis": "legitimate_interest_pecr",
-          "lia_basis": "Documented B2B LIA reference: public company role and relevance",
-          "business_relevance_score": 0.9, "unsubscribe_functional": True,
-          "corporate_subscriber_verified": True}
-    assert not evaluate_compliance(uk)[0]
-    uk["public_founder_context"] = "Public founder profile at company site"
-    result = evaluate_compliance(uk)
-    assert result[0] and result[1] == "UK"
+def test_uk_private_mailbox_is_rejected_and_eu_country_rules_remain_strict():
+    # A personal mailbox is rejected even when the lead has an LIA record.
+    uk_personal = {"client_country": "UK", "email": "john@gmail.com",
+                   "legal_basis": "legitimate_interest_pecr",
+                   "lia_basis": "Documented B2B LIA reference: public company role and relevance",
+                   "business_relevance_score": 0.9, "unsubscribe_functional": True,
+                   "corporate_subscriber_verified": True}
+    assert not evaluate_compliance(uk_personal)[0]
 
     # Germany does not inherit a blanket EU LIA pass; its UWG §7 evidence is required.
-    de = {**uk, "client_country": "DE", "public_founder_context": "Public founder profile at company site"}
+    de = {**uk_personal, "client_country": "DE", "email": "john@example.de",
+          "legal_basis": "de_uwg7_case_specific_presumed_consent"}
+    # The special German basis must fail closed without its UWG evidence fields.
     assert not evaluate_compliance(de)[0]
 
-    # France requires explicit consent; ordinary LIA plus public context is insufficient.
-    fr = {**uk, "client_country": "FR", "public_founder_context": "Public founder profile at company site"}
+    # France requires explicit consent; ordinary LIA is insufficient.
+    fr = {**uk_personal, "client_country": "FR", "email": "john@example.fr"}
     assert not evaluate_compliance(fr)[0]
     fr["legal_basis"] = "consent"
     assert evaluate_compliance(fr)[0] and evaluate_compliance(fr)[1] == "EU"
+
+
+def test_uk_corporate_mailbox_passes_with_documented_lia():
+    uk_corporate = {"client_country": "UK", "email": "john@company.co.uk",
+                    "legal_basis": "legitimate_interest_pecr",
+                    "lia_basis": "Documented B2B LIA reference: public company role and relevance",
+                    "business_relevance_score": 0.9, "unsubscribe_functional": True,
+                    "corporate_subscriber_verified": True}
+    result = evaluate_compliance(uk_corporate)
+    assert result[0] and result[1] == "UK"
 
 def test_right_to_be_forgotten_and_sanctioned_regions_are_suppressed():
     assert "SUPPRESS_COMPLIANCE_BLOCKED" in evaluate_compliance(

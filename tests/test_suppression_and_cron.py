@@ -105,6 +105,7 @@ def test_scheduler_runs_only_one_explicit_discovery_pass(monkeypatch):
     monkeypatch.setattr(dispatcher, "load_candidates", fake_load)
     monkeypatch.setattr(dispatcher, "dispatch_batch", lambda *_args, **_kwargs: {"cold_sent": 0})
     monkeypatch.setattr(hunter, "HunterDiscoveryEngine", FakeHunter)
+    monkeypatch.setattr(scheduler, "_research_queue_exact_count", lambda _db: 0)
 
     assert scheduler.main() == 0
     assert calls["load"] == [False, False]
