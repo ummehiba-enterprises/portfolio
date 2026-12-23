@@ -41,7 +41,8 @@ def _logged_source(name, callback, *args, **kwargs):
     logger.info("[SOURCE] %s: started", name)
     try:
         rows = callback(*args, **kwargs)
-        logger.info("[SOURCE] %s: completed, results=%s, time=%.2fs", name, len(rows or []), time.monotonic()-started)
+        result_count = rows.get("targets_seen", rows.get("results", 0)) if isinstance(rows, dict) else len(rows or [])
+        logger.info("[SOURCE] %s: completed, results=%s, time=%.2fs", name, result_count, time.monotonic()-started)
         return rows
     except Exception as exc:
         logger.warning("[SOURCE] %s: failed, error=%s: %s", name, type(exc).__name__, str(exc)[:300])
@@ -486,7 +487,8 @@ class HunterDiscoveryEngine:
             links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.I | re.S)
             return [{"url": html.unescape(u), "title": re.sub("<[^>]+>", "", html.unescape(t)), "snippet": "", "source": "duckduckgo"}
                     for u, t in links[:12] if u.startswith("http")]
-        except Exception:
+        except Exception as exc:
+            logger.warning("[SOURCE] DDG: failed, error=%s: %s", type(exc).__name__, str(exc)[:300])
             return []
 
     def _overpass(self, query: str) -> list[dict]:
@@ -538,6 +540,7 @@ class HunterDiscoveryEngine:
                                 "country": seed["country"], "region": seed["city"],
                                 "niche": seed["niche"]})
                 if len(results) >= 240:
+                    logger.info("[SOURCE] catalog_seed: completed, results=%s, time=%.2fs", len(results), time.monotonic()-source_started)
                     return results
         logger.info("[SOURCE] catalog_seed: completed, results=%s, time=%.2fs", len(results), time.monotonic()-source_started)
         return results
@@ -546,6 +549,7 @@ class HunterDiscoveryEngine:
     def _sources(self) -> list[dict]:
         """Use keyless public search first; SerpApi is not a discovery dependency."""
         results = []
+        logger.info("[SOURCE] SerpApi: skipped, reason=DDG-first discovery policy; no SerpApi request issued")
         queries = (
             '"B2B software company" "contact" "London"',
             '"dental clinic" "contact us" "New York"',
