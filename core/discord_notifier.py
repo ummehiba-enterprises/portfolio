@@ -134,6 +134,8 @@ def build_production_report(run_data: dict) -> str:
 def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
     """Preserve the Discord webhook payload contract with the plain-text report."""
     return {"content": build_production_report(dict(event)), "embeds": []}
+
+
 def build_message(room: str, event: Mapping[str, Any]) -> dict:
     if room == ROOM_BOSS:
         return build_production_sales_cycle_report(event)
