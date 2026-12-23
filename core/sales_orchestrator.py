@@ -1,6 +1,6 @@
 """Fail-closed lead staging: MX, suppression, pricing and compliant copy."""
 from __future__ import annotations
-import hashlib,hmac,re
+import hashlib,hmac,re,logging
 from urllib.parse import quote
 import dns.resolver
 from core.compliance_matrix import evaluate_compliance
@@ -9,6 +9,7 @@ from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.pricing_engine import quote as price_quote
 REGISTERED_UK_OFFICE="71-75 Shelton Street, Covent Garden, London, WC2H 9JQ, United Kingdom"
 UNSUBSCRIBE_BASE="https://ummehiba-agency-hq.vercel.app/api/unsubscribe"
+logger=logging.getLogger(__name__)
 TIER_LABELS={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
 class LeadStagingError(ValueError): pass
 def verify_domain_mx(email:str,*,resolver=None)->list[str]:
@@ -18,8 +19,14 @@ def verify_domain_mx(email:str,*,resolver=None)->list[str]:
     try:
         answers=(resolver or dns.resolver).resolve(domain,"MX",lifetime=8)
         hosts=sorted({str(a.exchange).rstrip(".").lower() for a in answers if str(a.exchange).strip(".")})
-    except (dns.resolver.NoAnswer,dns.resolver.NXDOMAIN,dns.resolver.NoNameservers,dns.exception.Timeout) as exc: raise LeadStagingError("MX_NOT_VERIFIED") from exc
-    if not hosts: raise LeadStagingError("MX_NOT_VERIFIED")
+    except (dns.resolver.NoAnswer,dns.resolver.NXDOMAIN,dns.resolver.NoNameservers,dns.exception.Timeout) as exc:
+        logger.info("[MX DETAIL] domain=%s records=[] valid=False error=%s",domain,type(exc).__name__)
+        logger.info("[MX CHECK] domain=%s result=False",domain)
+        raise LeadStagingError("MX_NOT_VERIFIED") from exc
+    valid=bool(hosts)
+    logger.info("[MX DETAIL] domain=%s records=%s valid=%s",domain,hosts,valid)
+    logger.info("[MX CHECK] domain=%s result=%s",domain,valid)
+    if not valid: raise LeadStagingError("MX_NOT_VERIFIED")
     return hosts
 def _unsubscribe_url(email:str,secret:str)->str:
     if not secret: raise ValueError("Missing HMAC signing secret - fail closed")

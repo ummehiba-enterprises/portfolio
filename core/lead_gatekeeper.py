@@ -382,10 +382,16 @@ def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) ->
         logger.info("[GATEKEEPER REJECT] domain=%s email_present=true jurisdiction=%s legal_basis=%s reason=SUPPRESSED_DOMAIN",
                     domain, detect_jurisdiction(lead), lead.get("legal_basis") or "NONE")
         return False, "SUPPRESSED"
-    if not check_dns_mx(domain):
+    mx_hosts = lead.get("mx_hosts")
+    mx_preverified = lead.get("mx_verified") is True and isinstance(mx_hosts, (list, tuple)) and bool(mx_hosts)
+    if mx_preverified:
+        logger.info("[GATEKEEPER] domain=%s MX pre-verified at staging hosts=%s", domain, list(mx_hosts))
+    elif not check_dns_mx(domain):
         logger.info("[GATEKEEPER REJECT] domain=%s email_present=true jurisdiction=%s legal_basis=%s reason=MISSING_MX",
                     domain, detect_jurisdiction(lead), lead.get("legal_basis") or "NONE")
         return False, "INVALID_MX"
+    else:
+        logger.info("[GATEKEEPER] domain=%s MX verified during dispatch fallback", domain)
     price = lead.get("target_budget", lead.get("budget"))
     try:
         if price is None or float(price) < 1000:
