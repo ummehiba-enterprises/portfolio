@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+import traceback
 from collections import Counter
 from urllib.parse import quote
 
@@ -144,8 +145,17 @@ def process_researched_queue(db, env, *, limit=50, http_get=None):
             logger.info("[QUEUE ENRICH REJECT] id=%s reason=%s", record.get("id"), str(exc))
             counts["incomplete"] += 1
         except Exception as exc:
-            logger.error("[QUEUE ENRICH ERROR] id=%s operation=%s error_type=%s error=%s",
-                record.get("id"), operation, type(exc).__name__, _safe_error_message(exc, env))
+            diagnostic_traceback = _safe_error_message(traceback.format_exc(), env)
+            logger.error(
+                "[QUEUE ENRICH ERROR] record_id=%s domain=%s operation=%s "
+                "error_type=%s error_message=%s traceback=%s",
+                record.get("id"),
+                str(record.get("domain") or "")[:253],
+                operation,
+                type(exc).__name__,
+                _safe_error_message(exc, env),
+                diagnostic_traceback,
+            )
             counts["incomplete"] += 1
         _checkpoint_queue_progress(db, counts, started)
     logger.info("[QUEUE LIFECYCLE] processed=%s enriched=%s ready_for_dispatch=%s still_incomplete=%s",
