@@ -231,3 +231,19 @@ def test_ledger_failed_entry_without_or_with_invalid_timestamp_stays_blocked(mon
 
 def test_no_prior_ledger_entry_allows_candidate():
     assert ledger_recipient_exists(FakeDB(), email_hash("buyer@example.com")) is False
+
+
+
+def test_older_delivered_entry_blocks_retry_even_if_newest_entry_failed(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    current = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(dispatcher, "_now", lambda: current)
+    digest = email_hash("buyer@example.com")
+    db = FakeDB()
+    db.rows = [
+        {"id": "failed-new", "recipient_hash": digest, "recipient_email": "buyer@example.com",
+         "created_at": (current - timedelta(hours=30)).isoformat(), "status": "FAILED"},
+        {"id": "delivered-old", "recipient_hash": digest, "recipient_email": "buyer@example.com",
+         "created_at": (current - timedelta(days=40)).isoformat(), "status": "DELIVERED"},
+    ]
+    assert ledger_recipient_exists(db, digest) is True
