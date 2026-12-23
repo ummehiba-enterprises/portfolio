@@ -377,10 +377,14 @@ def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) ->
     if not canonical:
         return False, "INVALID_EMAIL_SYNTAX"
     normalized = {str(item).strip().lower() for item in suppression_set}
-    if recipient_hash in normalized or canonical in normalized:
-        return False, "SUPPRESSED"
     domain = canonical.rsplit("@", 1)[1]
+    if recipient_hash in normalized or canonical in normalized:
+        logger.info("[GATEKEEPER REJECT] domain=%s email_present=true jurisdiction=%s legal_basis=%s reason=SUPPRESSED_DOMAIN",
+                    domain, detect_jurisdiction(lead), lead.get("legal_basis") or "NONE")
+        return False, "SUPPRESSED"
     if not check_dns_mx(domain):
+        logger.info("[GATEKEEPER REJECT] domain=%s email_present=true jurisdiction=%s legal_basis=%s reason=MISSING_MX",
+                    domain, detect_jurisdiction(lead), lead.get("legal_basis") or "NONE")
         return False, "INVALID_MX"
     price = lead.get("target_budget", lead.get("budget"))
     try:
