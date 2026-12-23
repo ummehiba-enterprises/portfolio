@@ -80,7 +80,7 @@ def test_mx_without_staging_hosts_still_requires_live_dns(monkeypatch):
     import core.lead_gatekeeper as gatekeeper
     monkeypatch.setattr(gatekeeper, "check_dns_mx", lambda _domain: False)
     lead = candidate()
-    lead.pop("mx_hosts")
+    lead.pop("mx_hosts", None)
     result = dispatch_batch([lead], db=FakeDB(), env=env(), mailer=lambda *args: "must-not-send")
     assert result["sent"] == 0
     assert "LEAD_GATE:INVALID_MX" in result["errors"]
