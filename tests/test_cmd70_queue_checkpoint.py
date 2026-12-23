@@ -66,7 +66,7 @@ def test_queue_enrichment_error_logs_operation_and_actual_safe_message(monkeypat
 
 
 
-def test_queue_enrichment_uses_twenty_record_batch_and_thirty_second_deadline(monkeypatch, caplog):
+def test_queue_enrichment_uses_twenty_record_batch_and_sixty_second_deadline(monkeypatch, caplog):
     import core.cmd67_pipeline as pipeline
 
     observed = {}
@@ -84,8 +84,8 @@ def test_queue_enrichment_uses_twenty_record_batch_and_thirty_second_deadline(mo
         result = process_researched_queue(db, {}, limit=50, http_get=lambda _url: "")
 
     assert pipeline.BATCH_SIZE == 20
-    assert pipeline.PER_RECORD_TIMEOUT == 30
+    assert pipeline.PER_RECORD_TIMEOUT == 60
     assert observed["deadline"] is not None
-    assert "timeout after 30s" in " ".join(record.getMessage() for record in caplog.records)
+    assert "timeout after 60s" in " ".join(record.getMessage() for record in caplog.records)
     assert result["incomplete"] == 1
     assert result["processed"] == 1
