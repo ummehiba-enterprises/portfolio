@@ -80,6 +80,8 @@ def test_ten_agent_registry_and_agent_9_preflight_execute():
 
 def test_queue_catalyst_primes_when_candidate_queue_is_empty():
     class Engine:
+        deadline = None
+
         def _catalog_results(self):
             return [{"url": "https://public-directory.example", "source": "public-directory"}]
 

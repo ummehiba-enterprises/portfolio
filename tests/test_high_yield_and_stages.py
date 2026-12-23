@@ -120,6 +120,14 @@ def test_pricing_tiers_floor_and_ledger_deduplication(monkeypatch):
         {"url": "https://clinic.example", "title": "Clinic", "country": "UK",
          "source": "seed_catalog", "public_listing": True},
     ])
+    # Keep this pricing/deduplication test independent of fallback sources.
+    monkeypatch.setattr(engine, "_overpass", lambda query: [])
+    monkeypatch.setattr(engine, "_catalog_results", lambda: [])
+    from core.queue_catalyst import QueueCatalyst
+    monkeypatch.setattr(
+        QueueCatalyst, "prime",
+        lambda self, *args, **kwargs: {"activated": False, "targets_seen": 0, "staged": 0},
+    )
     result = engine.discover_and_stage_candidates(target_count=1)
     assert result["staged"] == 0
     assert result["rejected"] == 1

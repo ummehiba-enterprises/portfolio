@@ -24,6 +24,29 @@ def _research_queue_exact_count(db):
         raise RuntimeError("Research queue exact count unavailable; Content-Range missing")
     return int(total)
 
+def _log_queue_diagnostics(db):
+    """Log Queue A status and field completeness without exposing mailbox values."""
+    from collections import Counter
+    try:
+        rows = db.request("prospect_research_queue", query="select=status&limit=1000")
+        breakdown = Counter(str(row.get("status") or "UNKNOWN") for row in (rows or []))
+        logger.info("[QUEUE BREAKDOWN] %s", dict(breakdown))
+        queue_count = len(rows or [])
+    except Exception as exc:
+        logger.warning("[QUEUE BREAKDOWN] unavailable error=%s", type(exc).__name__)
+        queue_count = 0
+    try:
+        samples = db.request("prospect_research_queue", query="select=*&limit=5")
+        expected = ("email", "mx_verified", "outbound_approved", "legal_basis", "business_name", "domain")
+        for row in samples or []:
+            missing = [key for key in expected if not row.get(key)]
+            logger.info("[QUEUE SAMPLE] id=%s status=%s missing_fields=%s",
+                        row.get("id"), row.get("status"), missing)
+    except Exception as exc:
+        logger.warning("[QUEUE SAMPLE] unavailable error=%s", type(exc).__name__)
+    return queue_count
+
+
 def canonical_email(value:str)->str: return value.strip().lower()
 
 def eligible_to_dispatch(email:str,*,suppression_rows:list[Mapping[str,Any]],recent_dispatches:list[Mapping[str,Any]],rate_limit_rows:list[Mapping[str,Any]],now:datetime|None=None,run_dispatch_count:int=0)->tuple[bool,str]:
@@ -47,8 +70,17 @@ def eligible_to_dispatch(email:str,*,suppression_rows:list[Mapping[str,Any]],rec
     return True,"eligible"
 
 def main()->int:
+    gatekeeper_summary = {"evaluated": 0, "passed_li": 0, "passed_consent": 0, "rejected": 0, "mx_verified": 0, "suppressed": 0}
+    dispatch_summary = {"inspected": 0, "eligible": 0, "sent": 0, "throttled": 0, "errors": 0, "resend_ids": []}
+    telemetry_persisted = False
+    queue_total = 0
+    queue_eligible = 0
     if os.getenv("ENABLE_AUTONOMOUS_OUTREACH","false").lower()!="true":
-        print("SAFE_SKIP: ENABLE_AUTONOMOUS_OUTREACH is false; no discovery or outbound mail attempted.");return 0
+        print("SAFE_SKIP: ENABLE_AUTONOMOUS_OUTREACH is false; no discovery or outbound mail attempted.")
+        logger.info("[GATEKEEPER] evaluated=0 passed_li=0 passed_consent=0 rejected=0 mx_verified=0 suppressed=0")
+        logger.info("[DISPATCH] inspected=0 eligible=0 sent=0 throttled=0 errors=0 resend_ids=[]")
+        logger.info("[TELEMETRY] persisted=False queue_total=0 queue_eligible=0")
+        return 0
     try:
         from core.outbound_dispatcher import SupabaseREST,load_candidates,dispatch_batch
         from core.hunter_discovery import HunterDiscoveryEngine
@@ -57,8 +89,13 @@ def main()->int:
             db.request("prospect_research_queue", query="select=id&limit=1")
         except Exception as schema_exc:
             raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
+        queue_total = _log_queue_diagnostics(db)
         queue_diagnostics = {}
         leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
+        queue_eligible = len(leads)
+        gatekeeper_summary["evaluated"] = int(queue_diagnostics.get("rows_seen") or 0)
+        gatekeeper_summary["rejected"] = int(queue_diagnostics.get("permission_rejected") or 0) + int(queue_diagnostics.get("missing_copy_or_approval") or 0)
+        gatekeeper_summary["mx_verified"] = len(leads)
         discovery={
             "reason": "QUEUE_SUFFICIENT",
             "discovered": len(leads),
@@ -83,8 +120,13 @@ def main()->int:
             except Exception as hunter_exc:
                 logger.exception("[HUNTER] discovery: failed error=%s: %s", type(hunter_exc).__name__, str(hunter_exc)[:1000])
                 raise
+            queue_total = _log_queue_diagnostics(db)
             queue_diagnostics = {}
             leads=load_candidates(db, discover=False, diagnostics=queue_diagnostics)
+            queue_eligible = len(leads)
+            gatekeeper_summary["evaluated"] += int(queue_diagnostics.get("rows_seen") or 0)
+            gatekeeper_summary["rejected"] += int(queue_diagnostics.get("permission_rejected") or 0) + int(queue_diagnostics.get("missing_copy_or_approval") or 0)
+            gatekeeper_summary["mx_verified"] = len(leads)
         pre_rejections = {}
         for item in queue_diagnostics.get("reasons", []):
             reason = str(item.get("reason") or "")
@@ -102,7 +144,22 @@ def main()->int:
                 "status": str(rows[0].get("status") or "SENT") if rows else "SENT",
             })
         result["delivery_statuses"] = delivery_statuses
+        dispatch_summary = {
+            "inspected": int(result.get("inspected") or queue_diagnostics.get("rows_seen") or len(leads)),
+            "eligible": int(result.get("eligible") or 0),
+            "sent": int(result.get("sent") or 0),
+            "throttled": sum(1 for item in result.get("errors", []) if item in {"MINIMUM_GAP", "ROLLING_24H_CAP"}),
+            "errors": len(result.get("errors", [])) + (1 if result.get("reason") else 0),
+            "resend_ids": list(result.get("resend_message_ids") or []),
+        }
+        telemetry_persisted = bool(result.get("telemetry_persisted"))
+        gatekeeper_summary["passed_li"] = int(discovery.get("passed_legitimate_interest") or 0)
+        gatekeeper_summary["passed_consent"] = int(discovery.get("passed_consent") or 0)
+        gatekeeper_summary["suppressed"] = int((discovery.get("rejection_breakdown") or {}).get("SUPPRESSED") or 0)
+        gatekeeper_summary["rejected"] += int(discovery.get("rejected") or 0)
+        gatekeeper_summary["mx_verified"] = max(gatekeeper_summary["mx_verified"], int(discovery.get("mx_verified") or 0))
         research_queue_size = _research_queue_exact_count(db)
+        queue_total = research_queue_size
         logger.info("[RESEARCH QUEUE] actual SQL COUNT=%s", research_queue_size)
         pending_review_count = len(db.request("prospect_research_queue", query="select=id&status=eq.RESEARCHED&limit=1000"))
         import json
@@ -112,5 +169,15 @@ def main()->int:
         # Exception messages are bounded; configured credentials are never interpolated here.
         print(f"[SCHEDULER ERROR] {type(exc).__name__}: {str(exc)[:1500]}")
         return 1
+    finally:
+        logger.info("[GATEKEEPER] evaluated=%s passed_li=%s passed_consent=%s rejected=%s mx_verified=%s suppressed=%s",
+                    gatekeeper_summary["evaluated"], gatekeeper_summary["passed_li"],
+                    gatekeeper_summary["passed_consent"], gatekeeper_summary["rejected"],
+                    gatekeeper_summary["mx_verified"], gatekeeper_summary["suppressed"])
+        logger.info("[DISPATCH] inspected=%s eligible=%s sent=%s throttled=%s errors=%s resend_ids=%s",
+                    dispatch_summary["inspected"], dispatch_summary["eligible"], dispatch_summary["sent"],
+                    dispatch_summary["throttled"], dispatch_summary["errors"], dispatch_summary["resend_ids"])
+        logger.info("[TELEMETRY] persisted=%s queue_total=%s queue_eligible=%s",
+                    telemetry_persisted, queue_total, queue_eligible)
 
 if __name__=="__main__":raise SystemExit(main())

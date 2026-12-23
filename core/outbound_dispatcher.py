@@ -159,16 +159,26 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
             errors.append("QUEUED_REPLY_DISPATCH_FAILED:"+type(exc).__name__); skipped += 1
     return {"sent":sent,"skipped":skipped,"errors":errors}
 
-def _emit_dispatch_telemetry(summary: dict, env: dict) -> None:
+def _emit_dispatch_telemetry(summary: dict, env: dict) -> bool:
     webhook = env.get("DISCORD_BOSS_WEBHOOK_URL") or env.get("DISCORD_BOSS_WEBHOOK")
-    if not webhook: return
-    payload = {"content":("Outbound dispatcher: replies_sent={replies_sent}, cold_sent={cold_sent}, skipped={skipped}, bounce_rate={bounce_rate:.2%}, status={status}\n\n🚦 Dispatch Handoff\nStaged this run: {staged_this_run}\nInspected: {inspected}\nEligible: {eligible}\nSent: {sent}\nResend IDs: {resend_ids}\nRejected reasons: {rejection_reasons}").format(**summary, resend_ids=summary.get("resend_message_ids", []), rejection_reasons=summary.get("rejection_reasons", {}))}
+    if not webhook:
+        return False
+    fmt = dict(summary)
+    fmt.setdefault("resend_ids", fmt.pop("resend_message_ids", []))
+    fmt.setdefault("rejection_reasons", {})
+    for key in ("replies_sent", "cold_sent", "skipped", "bounce_rate",
+                "status", "staged_this_run", "inspected", "eligible", "sent"):
+        fmt.setdefault(key, 0 if key != "status" else "UNKNOWN")
+    payload = {"content": ("Outbound dispatcher: replies_sent={replies_sent}, cold_sent={cold_sent}, skipped={skipped}, bounce_rate={bounce_rate:.2%}, status={status}\\n\\n🚦 Dispatch Handoff\\nStaged this run: {staged_this_run}\\nInspected: {inspected}\\nEligible: {eligible}\\nSent: {sent}\\nResend IDs: {resend_ids}\\nRejected reasons: {rejection_reasons}").format(**fmt)}
     req = Request(webhook, data=json.dumps(payload).encode(), method="POST", headers={"Content-Type":"application/json","User-Agent":"UmmeHiba-Agency-Bot/1.0"})
     try:
-        with urlopen(req, timeout=8) as response: response.read()
+        with urlopen(req, timeout=8) as response:
+            response.read()
+        return True
     except Exception:
         # Telemetry failure must not re-send already accepted mail.
-        pass
+        logger.exception("Dispatch telemetry delivery failed")
+        return False
 
 def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sleep=time.sleep,mailer=None,now=None,staged_this_run:int=0,pre_inspected:int|None=None,pre_rejection_reasons:dict|None=None)->dict:
     env=env or os.environ; current=now or _now()
@@ -281,7 +291,10 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             sleep(MIN_GAP_SECONDS)
             current=_now()
     summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":rejected,"rejection_reasons":rejection_reasons}
-    _emit_dispatch_telemetry(summary, env)
+    summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)
+    logger.info("[DISPATCH] inspected=%s eligible=%s sent=%s throttled=%s errors=%s resend_ids=%s",
+        inspected, eligible, sent, sum(1 for item in errors if item in {"MINIMUM_GAP", "ROLLING_24H_CAP"}),
+        len(errors), resend_ids)
     return summary
 
 def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|None=None)->list[dict]:
@@ -318,7 +331,13 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
             try:
                 verify_permission(permission)
             except PermissionGateError as exc:
-                record_gate_decision(db, permission, rejection_reason=str(exc))
+                reason = str(exc)
+                domain = permission["email"].rsplit("@", 1)[-1] if "@" in permission["email"] else ""
+                logger.info("[GATEKEEPER REJECT] domain=%s email_present=%s jurisdiction=%s legal_basis=%s reason=%s detail=%s",
+                            domain or "UNKNOWN", bool(permission.get("email")),
+                            permission.get("jurisdiction") or row.get("client_country") or "UNKNOWN",
+                            permission.get("legal_basis") or "NONE", "MISSING_PERMISSION_EVIDENCE", reason)
+                record_gate_decision(db, permission, rejection_reason=reason)
                 stats["permission_rejected"] = stats.get("permission_rejected", 0) + 1
                 stats.setdefault("reasons", []).append({"business": row.get("title"), "website": hints.get("website"), "reason": str(exc)})
                 continue

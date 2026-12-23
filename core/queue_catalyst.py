@@ -7,9 +7,12 @@ jurisdiction checks pass. No synthetic or fabricated leads are created.
 """
 from __future__ import annotations
 
+import logging
 import os
 import time
 from core.prospect_research_queue import is_blocked_domain
+
+logger = logging.getLogger(__name__)
 
 
 class QueueCatalyst:
@@ -129,16 +132,29 @@ class QueueCatalyst:
         run_index = int(os.getenv("GITHUB_RUN_NUMBER") or os.getenv("GITHUB_RUN_ID") or "0")
         batch = get_catalyst_batch(run_index, batch_size=20)
         try:
-            # Give the 20 official-site targets first use of the bounded crawl
-            # window; slow public mirrors must not starve this primary fallback.
-            for target in batch:
-                if int(staged_count()) >= goal:
-                    break
-                targets_seen += 1
-                try:
-                    stage_results([target])
-                except Exception as exc:
-                    errors.append(type(exc).__name__)
+            # Bound official-site crawling to 60 seconds so a slow directory or
+            # origin cannot consume the entire Hunter cycle.
+            original_deadline = engine.deadline
+            feed_deadline = time.monotonic() + 60.0
+            engine.deadline = min(original_deadline, feed_deadline) if original_deadline is not None else feed_deadline
+            feed_started = time.monotonic()
+            logger.info("[SOURCE] direct_feed: started targets=%s budget_seconds=60", len(batch))
+            try:
+                for target in batch:
+                    if int(staged_count()) >= goal or time.monotonic() >= engine.deadline:
+                        break
+                    targets_seen += 1
+                    try:
+                        stage_results([target])
+                    except Exception as exc:
+                        errors.append(type(exc).__name__)
+            finally:
+                elapsed = time.monotonic() - feed_started
+                engine.deadline = original_deadline
+                logger.info("[SOURCE] direct_feed: completed targets=%s staged=%s time=%.2fs",
+                            targets_seen, max(0, int(staged_count()) - before), elapsed)
+                if elapsed >= 60.0:
+                    logger.warning("[SOURCE] direct_feed: timeout after 60s, collected_targets=%s", targets_seen)
             # OSM direct-email metadata is a secondary fallback if official-site
             # crawling did not produce enough eligible, registry-verified leads.
             if int(staged_count()) < goal and (engine.deadline is None or time.monotonic() < engine.deadline):
