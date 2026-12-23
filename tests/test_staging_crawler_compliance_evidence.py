@@ -325,6 +325,10 @@ def test_stage_persists_website_crawl_evidence_for_dispatcher_revalidation(monke
         "source_url": "https://example.co.uk/contact",
         "opt_out_included": "true",
         "lia_recorded": "true",
+        "lia_purpose": "B2B software development outreach",
+        "lia_necessity": "Publicly listed business contact",
+        "lia_balancing": "Single email, opt-out included",
+        "legal_basis": "legitimate_interest_pecr",
     })
     db = FakeDB()
     sales.stage_candidate_lead(
