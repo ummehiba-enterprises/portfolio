@@ -621,17 +621,17 @@ class HunterDiscoveryEngine:
         emails = sorted(set(crawled_emails + direct_emails))
         website_evidence = crawler.last_evidence if crawler else {"business_content_verified": False, "pages_crawled": 0, "proof_urls": [], "publicly_published": False}
         if not emails:
-            logger.info("[HUNTER REJECT] source=%s domain=%s email=NONE reason=MISSING_EMAIL",
-                        result.get("source") or "unknown", False)
+            logger.info("[HUNTER REJECT] source=%s domain=%s email_present=false reason=MISSING_EMAIL",
+                        result.get("source") or "unknown", host or "UNKNOWN")
         found=[]
         for raw in set(emails):
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
             if is_blocked_domain(domain):
-                logger.info("[HUNTER REJECT] source=%s domain=%s email=NONE reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain)
+                logger.info("[HUNTER REJECT] source=%s domain=%s email_present=true reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain)
                 continue
             if domain.rsplit(".",1)[-1] in {"png","jpg","jpeg","gif","svg","webp","css","js"}:
-                logger.info("[HUNTER REJECT] source=%s domain=%s email=NONE reason=JUNK_TLD", result.get("source") or "unknown", domain)
+                logger.info("[HUNTER REJECT] source=%s domain=%s email_present=true reason=JUNK_TLD", result.get("source") or "unknown", domain)
                 continue
             public_listing=bool(result.get("public_listing") or result.get("source") in {"serpapi","duckduckgo","overpass","seed_catalog","reservoir"})
             no_website=bool(result.get("commercial_without_website"))
