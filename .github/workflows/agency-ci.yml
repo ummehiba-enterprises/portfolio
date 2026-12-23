@@ -49,3 +49,5 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm run build
+      - name: Production website E2E smoke verification
+        run: node scripts/verify_website_e2e.mjs
