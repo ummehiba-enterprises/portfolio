@@ -1,13 +1,14 @@
-"""Read-only production smoke checks for the Ummehiba website.
+"""Safe production smoke checks for the Ummehiba website.
 
-This script deliberately does not submit an inquiry or create a payment.
+The inquiry POST includes the route's honeypot field so it exercises the POST
+handler without persisting an inquiry or sending a Discord lead notification.
 """
 import os
 import sys
 
 import requests
 
-BASE_URL = os.getenv("E2E_BASE_URL", "https://ummehiba-enterprises.vercel.app").rstrip("/")
+BASE_URL = os.getenv("E2E_BASE_URL", "https://ummehiba-agency-hq.vercel.app").rstrip("/")
 TIMEOUT = 15
 
 
@@ -20,13 +21,25 @@ def check_homepage():
 
 
 def check_inquiry_api():
-    # GET is intentionally used: POST would create a real production inquiry.
-    response = requests.get(f"{BASE_URL}/api/inquiries", timeout=TIMEOUT)
-    assert response.status_code == 405, (
-        "Inquiry API route/method contract failed: "
-        f"expected HTTP 405 for read-only GET, got {response.status_code}"
+    # The honeypot returns success before validation/storage/Discord notification.
+    response = requests.post(
+        f"{BASE_URL}/api/inquiries",
+        json={
+            "name": "Health Check",
+            "email": "health@ummehiba.com",
+            "company": "Ummehiba",
+            "brief": "Automated check",
+            "honeypot": "health-check",
+        },
+        timeout=TIMEOUT,
     )
-    print("PASS: Inquiry API route is deployed (read-only GET correctly returns 405)")
+    assert response.status_code == 201, (
+        "Inquiry API POST contract failed: "
+        f"expected HTTP 201 from non-persisting honeypot path, got {response.status_code}"
+    )
+    payload = response.json()
+    assert payload.get("ok") is True, "Inquiry API did not acknowledge the smoke-check request"
+    print("PASS: Inquiry API accepts POST (honeypot path; no inquiry stored)")
 
 
 def check_payment_api():
