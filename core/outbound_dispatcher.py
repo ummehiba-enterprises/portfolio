@@ -18,10 +18,11 @@ TIERS=("Custom Web Platform MVP","Full-Stack SaaS Platform","Autonomous AI Agent
 
 class DispatchError(RuntimeError):
     def __init__(self, message: str, *, http_status: int | None = None,
-                 provider_code: str | None = None):
+                 provider_code: str | None = None, safe_to_fallback: bool = False):
         super().__init__(message)
         self.http_status = http_status
         self.provider_code = provider_code
+        self.safe_to_fallback = safe_to_fallback
 
 logger = logging.getLogger(__name__)
 AGENT_PHASES = (
@@ -166,6 +167,71 @@ def _send_resend(candidate:dict,headers:dict,env:dict)->str:
     if not isinstance(message_id,str) or not message_id: raise DispatchError("Resend did not return a message ID")
     return message_id
 
+def _gmail_smtp_configured(env: dict) -> bool:
+    return all(str(env.get(key) or "").strip() for key in ("GMAIL_USER", "GMAIL_APP_PASSWORD"))
+
+
+def _send_gmail_smtp(candidate: dict, headers: dict, env: dict) -> str:
+    """Send through Gmail SMTP STARTTLS; return RFC Message-ID after 250 DATA acceptance."""
+    from email.utils import getaddresses, make_msgid
+
+    user = str(env.get("GMAIL_USER") or "").strip()
+    password = str(env.get("GMAIL_APP_PASSWORD") or "").strip()
+    if not user or not password:
+        raise DispatchError("Gmail SMTP credentials are incomplete", safe_to_fallback=True)
+    message = EmailMessage()
+    message["From"] = user
+    message["To"] = candidate["email"]
+    message["Subject"] = candidate["subject"]
+    message["Message-ID"] = make_msgid(domain=user.rsplit("@", 1)[-1])
+    for key, value in headers.items():
+        message[key] = value
+    message.set_content(candidate["text"])
+    message.add_alternative(candidate["html"], subtype="html")
+    smtp = None
+    stage = "connect"
+    try:
+        smtp = smtplib.SMTP("smtp.gmail.com", 587, timeout=20)
+        smtp.ehlo()
+        smtp.starttls(context=ssl.create_default_context())
+        smtp.ehlo()
+        stage = "authentication"
+        smtp.login(user, password)
+        stage = "envelope"
+        code, response = smtp.mail(user)
+        if code != 250:
+            raise DispatchError(f"Gmail SMTP MAIL rejected: {code} {response!r}", safe_to_fallback=True)
+        recipients = [address for _, address in getaddresses([message["To"]]) if address]
+        if not recipients:
+            raise DispatchError("Gmail SMTP recipient missing", safe_to_fallback=True)
+        for recipient in recipients:
+            code, response = smtp.rcpt(recipient)
+            if code not in (250, 251):
+                raise DispatchError(f"Gmail SMTP RCPT rejected: {code} {response!r}", safe_to_fallback=True)
+        stage = "data"
+        code, response = smtp.data(message.as_bytes())
+        response_text = response.decode("utf-8", "replace") if isinstance(response, bytes) else str(response)
+        if code != 250:
+            logger.error("GMAIL_SMTP_REJECTED smtp_code=%s smtp_response=%s", code, response_text[:300])
+            raise DispatchError(f"Gmail SMTP DATA rejected: {code} {response_text[:300]}", safe_to_fallback=True)
+        message_id = str(message["Message-ID"])
+        logger.info("GMAIL_SMTP_ACCEPTED smtp_code=%s smtp_response=%s message_id=%s",
+                    code, response_text[:300], message_id)
+        return "gmail-smtp:" + message_id
+    except DispatchError:
+        raise
+    except Exception as exc:
+        # After DATA begins, a lost connection may hide successful acceptance; avoid duplicate fallback.
+        raise DispatchError(f"Gmail SMTP {stage} failed: {type(exc).__name__}",
+                            safe_to_fallback=stage != "data") from exc
+    finally:
+        if smtp is not None:
+            try:
+                smtp.quit()
+            except Exception:
+                pass
+
+
 def _send_smtp(candidate:dict,headers:dict,env:dict)->str:
     host=env.get("SMTP_HOST",""); user=env.get("SMTP_USER",""); password=env.get("SMTP_PASSWORD","")
     sender=env.get("SMTP_FROM_EMAIL","")
@@ -240,13 +306,14 @@ def _unsubscribe(email:str,secret:str,base_url:str)->str:
     return f"{base_url.rstrip('/')}/api/unsubscribe?email={quote(canonical_email(email))}&token={token}"
 
 
-def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=time.sleep, now=None, budget=MAX_PER_RUN, force_smtp=False) -> dict:
+def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=time.sleep, now=None, budget=MAX_PER_RUN, force_smtp=False, resend_circuit_open=False) -> dict:
     """Send Closer responses before cold outreach; malformed/legacy rows stay queued."""
     if budget <= 0: return {"sent": 0, "skipped": 0, "errors": []}
     current = now or _now()
     rows = db.request("outbound_delivery_ledger", query="select=id,recipient_email,recipient_hash,subject,text,html,metadata,created_at&status=eq.QUEUED&order=created_at.asc&limit="+str(min(budget, MAX_PER_RUN)))
     sent = 0; skipped = 0; errors = []; provider_circuit_open = False
-    sender = mailer or (_send_smtp if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else _send_resend if env.get("RESEND_API_KEY") else _send_smtp)
+    gmail_primary = _gmail_smtp_configured(env) and mailer is None
+    sender = mailer or (_send_gmail_smtp if gmail_primary else _send_smtp if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else _send_resend if env.get("RESEND_API_KEY") else _send_smtp)
     for row in rows:
         if sent >= budget: break
         email = canonical_email(str(row.get("recipient_email") or ""))
@@ -272,17 +339,23 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
         if not claim:
             skipped += 1; errors.append("QUEUED_REPLY_CLAIM_LOST"); continue
         try:
+            provider_used = "gmail_smtp" if gmail_primary else "smtp" if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else "resend"
             try:
                 message_id = sender(candidate, headers, env)
-            except Exception as resend_exc:
-                if mailer is not None or force_smtp or not _smtp_configured(env) or not _is_resend_edge_rejection(resend_exc):
+            except Exception as primary_exc:
+                if gmail_primary:
+                    if not getattr(primary_exc, "safe_to_fallback", False) or not env.get("RESEND_API_KEY") or resend_circuit_open:
+                        raise
+                    logger.warning("Queued reply Gmail SMTP failed safely; attempting Resend fallback")
+                    message_id = _send_resend(candidate, headers, env)
+                    provider_used = "resend"
+                elif mailer is None and not force_smtp and _smtp_configured(env) and _is_resend_edge_rejection(primary_exc):
+                    logger.warning("Queued reply Resend rejection HTTP %s; failing over to configured SMTP", getattr(primary_exc, "http_status", None))
+                    message_id = _send_smtp(candidate, headers, env)
+                    provider_used = "smtp"
+                else:
                     raise
-                logger.warning("Queued reply Resend rejection HTTP %s; failing over to configured SMTP", getattr(resend_exc, "http_status", None))
-                db.request("outbound_delivery_ledger", method="PATCH",
-                    query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED",
-                    body={"provider":"smtp"})
-                message_id = _send_smtp(candidate, headers, env)
-            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
+            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider":provider_used,"provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
@@ -330,8 +403,10 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]; inspected=int(pre_inspected or 0); eligible=0; rejected=sum((pre_rejection_reasons or {}).values()); rejection_reasons=dict(pre_rejection_reasons or {})
     _trace_agent_phases(run_id)
     provider_circuit_reason = _recent_provider_circuit_reason(db, current)
-    force_smtp = bool(provider_circuit_reason and _smtp_configured(env) and mailer is None)
-    if provider_circuit_reason and not force_smtp:
+    gmail_primary = _gmail_smtp_configured(env) and mailer is None
+    force_smtp = bool(provider_circuit_reason and _smtp_configured(env) and mailer is None and not gmail_primary)
+    # A Resend circuit suppresses Resend attempts only; Gmail SMTP remains independent.
+    if provider_circuit_reason and not force_smtp and not gmail_primary:
         summary={"sent":0,"skipped":len(candidates),"errors":["PROVIDER_CIRCUIT_OPEN:"+provider_circuit_reason],"resend_message_ids":[],"run_id":run_id,"replies_sent":0,"cold_sent":0,"bounce_rate":0.0,"status":"PROVIDER_CIRCUIT_OPEN","provider_circuit_open":True,"provider_circuit_reason":provider_circuit_reason,"staged_this_run":staged_this_run,"inspected":inspected,"eligible":0,"rejected":rejected,"rejection_reasons":rejection_reasons}
         summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)
         logger.warning("[DISPATCH] Resend circuit open reason=%s; no SMTP failover credentials configured", provider_circuit_reason)
@@ -343,7 +418,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
     hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
     if bounce and hard/len(bounce)>=0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
-    reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)), force_smtp=force_smtp)
+    reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)), force_smtp=force_smtp, resend_circuit_open=bool(provider_circuit_reason))
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
     if reply_result.get("provider_circuit_open"):
         summary={"sent":sent,"skipped":skipped+len(candidates),"errors":errors+["PROVIDER_CIRCUIT_OPEN"],"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":0,"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN","provider_circuit_open":True,"staged_this_run":staged_this_run,"inspected":inspected,"eligible":0,"rejected":rejected,"rejection_reasons":rejection_reasons}
@@ -415,7 +490,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
             reject("missing_permission"); errors.append("MINIMUM_GAP"); break
         # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
-        active_provider = "smtp" if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else "resend" if env.get("RESEND_API_KEY") else "smtp"
+        active_provider = "gmail_smtp" if gmail_primary else "smtp" if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else "resend" if env.get("RESEND_API_KEY") else "smtp"
         claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":active_provider,"status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
         try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
         except DispatchError as exc: reject("duplicate_in_ledger"); errors.append("CLAIM_FAILED"); continue
@@ -425,6 +500,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
         if mailer is not None:
             sender = mailer
+        elif active_provider == "gmail_smtp":
+            sender = _send_gmail_smtp
         elif active_provider == "resend":
             from core.deliverability_booster import DeliverabilityBooster
             sender = DeliverabilityBooster(env=env).send
@@ -434,15 +511,26 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         try:
             try:
                 message_id=sender(candidate,headers,env)
-            except Exception as resend_exc:
-                if mailer is not None or active_provider != "resend" or not _smtp_configured(env) or not _is_resend_edge_rejection(resend_exc):
+            except Exception as primary_exc:
+                if (mailer is None and active_provider == "gmail_smtp" and
+                        getattr(primary_exc, "safe_to_fallback", False) and
+                        env.get("RESEND_API_KEY") and not provider_circuit_reason):
+                    logger.warning("[DISPATCH] Gmail SMTP failed safely; attempting Resend fallback")
+                    active_provider = "resend"
+                    claim["provider"] = "resend"
+                    db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest+"&status=eq.CLAIMED",body={"provider":"resend"})
+                    from core.deliverability_booster import DeliverabilityBooster
+                    message_id = DeliverabilityBooster(env=env).send(candidate,headers,env)
+                elif (mailer is None and active_provider == "resend" and
+                      _smtp_configured(env) and _is_resend_edge_rejection(primary_exc)):
+                    logger.warning("[DISPATCH] Resend rejected request with HTTP %s; failing over to configured SMTP", getattr(primary_exc, "http_status", None))
+                    active_provider = "smtp"
+                    smtp_failover_used = True
+                    claim["provider"] = "smtp"
+                    db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest+"&status=eq.CLAIMED",body={"provider":"smtp"})
+                    message_id = _send_smtp(candidate,headers,env)
+                else:
                     raise
-                logger.warning("[DISPATCH] Resend rejected request with HTTP %s; failing over to configured SMTP", getattr(resend_exc, "http_status", None))
-                active_provider = "smtp"
-                smtp_failover_used = True
-                claim["provider"] = "smtp"
-                db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest+"&status=eq.CLAIMED",body={"provider":"smtp"})
-                message_id = _send_smtp(candidate,headers,env)
             provider_accepted=True
             resend_ids.append(message_id)
             db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
@@ -472,16 +560,17 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                                  claim["campaign_key"], type(persist_exc).__name__)
             errors.append("LEDGER_FINALIZATION_FAILED" if provider_accepted else type(exc).__name__); skipped+=1
             if not provider_accepted and _is_provider_wide_failure(exc):
-                provider_circuit_open = True
-                errors.append("PROVIDER_CIRCUIT_OPEN")
-                logger.error("[DISPATCH] provider-wide rejection; stopping remaining candidates run_id=%s status=%s", run_id, getattr(exc, "http_status", None))
+                if claim.get("provider") == "resend":
+                    provider_circuit_open = True
+                    errors.append("PROVIDER_CIRCUIT_OPEN")
+                logger.error("[DISPATCH] provider-wide rejection; stopping remaining candidates run_id=%s provider=%s status=%s", run_id, claim.get("provider"), getattr(exc, "http_status", None))
                 break
             continue
         sent+=1; current=_now()
         if sent<MAX_PER_RUN and len(candidates)>sent:
             sleep(MIN_GAP_SECONDS)
             current=_now()
-    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN" if provider_circuit_open else ("CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK"),"provider_circuit_open":provider_circuit_open,"booster_status":"SMTP_FAILOVER" if smtp_failover_used and sent > 0 else "OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":rejected,"rejection_reasons":rejection_reasons}
+    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN" if provider_circuit_open else ("CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK"),"provider_circuit_open":provider_circuit_open,"booster_status":"GMAIL_SMTP_PRIMARY" if gmail_primary and sent > 0 else "SMTP_FAILOVER" if smtp_failover_used and sent > 0 else "OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":rejected,"rejection_reasons":rejection_reasons}
     summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)
     logger.info("[DISPATCH] inspected=%s eligible=%s sent=%s throttled=%s errors=%s resend_ids=%s",
         inspected, eligible, sent, sum(1 for item in errors if item in {"MINIMUM_GAP", "ROLLING_24H_CAP"}),
