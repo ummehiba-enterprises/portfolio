@@ -84,3 +84,25 @@ def test_payment_invoice_and_ipn_share_the_same_persisted_contract():
     assert "client_orders?on_conflict=order_id" in approval
     assert "provider_invoice_id=eq." in ipn
     assert "provider_payment_id:paymentId" in ipn
+
+
+
+def test_sales_telemetry_counts_casl_as_a_distinct_lawful_basis():
+    import json
+    from scripts.run_sales_engine import _counts_from_output
+
+    output = json.dumps({
+        "discovery": {
+            "staged": 2,
+            "staged_leads": [
+                {"email": "partnerships@example.ca", "legal_basis": "implied_consent_casl"},
+                {"email": "info@example.co.uk", "legal_basis": "legitimate_interest_pecr"},
+            ],
+            "passed_casl": 1,
+            "passed_legitimate_interest": 1,
+        },
+        "dispatch": {"cold_sent": 0, "replies_sent": 0},
+    })
+    counts = _counts_from_output(output)
+    assert counts["passed_casl"] == 1
+    assert counts["passed_legitimate_interest"] == 1
