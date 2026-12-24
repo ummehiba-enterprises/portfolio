@@ -46,3 +46,27 @@ def test_missing_dispatch_content_fails_closed_and_keeps_queue():
     result=consume_queued_replies(db=db,env=env(),mailer=lambda *args:(calls.append(args) or "msg"))
     assert result["sent"]==0 and "QUEUED_REPLY_MISSING_REQUIRED_FIELDS" in result["errors"] and not calls
     assert not db.patches
+
+
+def test_queued_reply_resend_403_falls_back_to_configured_smtp(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    from core.outbound_dispatcher import DispatchError
+
+    db=QueueDB([row(7,"buyer@example.com")])
+    calls=[]
+    def blocked_resend(*args):
+        raise DispatchError("error code: 1010", http_status=403)
+    def smtp_send(*args):
+        calls.append("smtp")
+        return "smtp:queued-test"
+    monkeypatch.setattr(dispatcher, "_send_resend", blocked_resend)
+    monkeypatch.setattr(dispatcher, "_send_smtp", smtp_send)
+    settings={**env(),"RESEND_API_KEY":"re_test","SMTP_HOST":"smtp.example.test",
+        "SMTP_PORT":"465","SMTP_USER":"contact@ummehiba.agency",
+        "SMTP_PASSWORD":"test-password","SMTP_FROM_EMAIL":"contact@ummehiba.agency"}
+    result=consume_queued_replies(db=db,env=settings,sleep=lambda _:None)
+    assert result["sent"]==1
+    assert calls==["smtp"]
+    assert db.patches[1][1]["provider"]=="smtp"
+    assert db.patches[2][1]["status"]=="SENT"
+    assert db.patches[2][1]["provider_message_id"]=="smtp:queued-test"
