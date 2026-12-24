@@ -15,7 +15,7 @@ class QueueDB:
             self.queries.append(query)
             match = re.search(r"(?:^|&)limit=(\d+)", query)
             return self.rows[:int(match.group(1))] if match else self.rows
-        return []
+        return [body] if method == "PATCH" else []
 
     def flush(self):
         self.flush_count += 1

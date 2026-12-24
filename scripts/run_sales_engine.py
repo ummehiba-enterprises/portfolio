@@ -47,9 +47,11 @@ def _persist_telemetry(db, payload: dict) -> bool:
         "discovered_count": payload["discovered"],
         "verified_ready_count": payload["staged"],
         "held_count": payload["rejected"],
+        "rejected_count": payload["rejected"],
         "mx_verified_count": payload["mx_verified"],
         "emails_sent_count": payload["cold_sent"] + payload["replies_sent"],
-        "bounces_count": 0,
+        "bounces_count": int(payload.get("bounces", 0) or 0),
+        "duration_ms": int(payload.get("duration_ms", 0) or 0),
         "discovered": payload["discovered"],
         "rejected": payload["rejected"],
         "staged": payload["staged"],
@@ -59,14 +61,14 @@ def _persist_telemetry(db, payload: dict) -> bool:
         "telemetry_payload": payload,
     }
     try:
-        db.request("sales_engine_runs", method="POST", body=row,
+        db.request("sales_engine_runs", method="POST", query="on_conflict=run_id", body=row,
                    prefer="resolution=merge-duplicates,return=representation")
         return True
     except Exception:
         # One bounded retry covers transient REST transport failures.
         try:
             time.sleep(0.25)
-            db.request("sales_engine_runs", method="POST", body=row,
+            db.request("sales_engine_runs", method="POST", query="on_conflict=run_id", body=row,
                        prefer="resolution=merge-duplicates,return=representation")
             return True
         except Exception:
@@ -126,12 +128,14 @@ def _counts_from_output(output: str) -> dict:
             "dispatch_reason": str(dispatch.get("reason") or ""),
             "resend_message_ids": list(dispatch.get("resend_message_ids") or []),
             "delivery_statuses": list(dispatch.get("delivery_statuses") or []),
+            "bounces": sum(1 for item in (dispatch.get("delivery_statuses") or [])
+                           if str(item.get("status") or "").upper() == "HARD_BOUNCED"),
             "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")
                         or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }
     return {"discovered": 0, "rejected": 0, "staged": 0,
             "passed_legitimate_interest": 0, "passed_consent": 0, "rejection_breakdown": {},
-            "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0,
+            "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0, "bounces": 0,
             "duplicates_dropped": 0, "source_summary": "Not reported",
             "passed_legitimate_interest": 0, "passed_consent": 0, "rejection_breakdown": {},
             "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "websites_crawled": 0, "crawler_evidence_count": 0, "pending_review_count": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "catalyst_activated": False, "booster_status": "STANDBY", "staged_leads": [], "rejected_leads": [], "queue_diagnostics": {}, "candidate_queue": 0, "research_queue_size": 0, "dispatch_errors": [], "dispatch_reason": "", "resend_message_ids": [], "delivery_statuses": [], "partial": True}

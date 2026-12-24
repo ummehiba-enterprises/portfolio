@@ -87,15 +87,16 @@ def test_audit_requires_complete_dispatcher_queue_columns(tmp_path):
     assert any("migration definitions missing columns" in error for error in result["errors"])
 
 
-def test_repository_migration_chain_discovers_seventeen_migrations():
+def test_repository_migration_chain_discovers_eighteen_migrations():
     migration_dir = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
     result = audit(migration_dir)
-    assert result["migration_count"] == 17
-    assert len(result["migrations_found"]) == 17
+    assert result["migration_count"] == 18
+    assert len(result["migrations_found"]) == 18
     assert any(name.endswith("202612210010_closer_payment_intent.sql") for name in result["migrations_found"])
     assert any(name.endswith("202612220001_closer_deal_invoice.sql") for name in result["migrations_found"])
     assert any(name.endswith("202612220002_sales_engine_run_telemetry.sql") for name in result["migrations_found"])
     assert any(name.endswith("202612220003_prospect_research_queue.sql") for name in result["migrations_found"])
     assert any(name.endswith("202612230001_cmd67_queue_lifecycle.sql") for name in result["migrations_found"])
     assert any(name.endswith("202612240001_cmd73_queue_constraint_preflight.sql") for name in result["migrations_found"])
+    assert any(name.endswith("202612240002_cmd76_production_p0_integrity.sql") for name in result["migrations_found"])
     assert result["ok"], result["errors"]

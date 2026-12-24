@@ -16,7 +16,12 @@ MAX_PER_24H=24
 MIN_GAP_SECONDS=120
 TIERS=("Custom Web Platform MVP","Full-Stack SaaS Platform","Autonomous AI Agent Suite","Enterprise Workflow Automation","Multi-Agent Autonomous Operations","Custom Enterprise Architecture")
 
-class DispatchError(RuntimeError): pass
+class DispatchError(RuntimeError):
+    def __init__(self, message: str, *, http_status: int | None = None,
+                 provider_code: str | None = None):
+        super().__init__(message)
+        self.http_status = http_status
+        self.provider_code = provider_code
 
 logger = logging.getLogger(__name__)
 AGENT_PHASES = (
@@ -139,7 +144,23 @@ def _send_resend(candidate:dict,headers:dict,env:dict)->str:
     req=Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),method="POST",headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"})
     try:
         with urlopen(req,timeout=20) as response: result=json.loads(response.read())
-    except HTTPError as exc: raise DispatchError(f"Resend rejected message with HTTP {exc.code}") from exc
+    except HTTPError as exc:
+        raw = exc.read(2048).decode("utf-8", "replace")
+        provider_code = None
+        provider_message = raw or "Resend request rejected"
+        try:
+            detail = json.loads(raw) if raw else {}
+            error = detail.get("error") if isinstance(detail, dict) else None
+            if isinstance(error, dict):
+                provider_code = str(error.get("name") or error.get("code") or "") or None
+                provider_message = str(error.get("message") or provider_message)
+            elif isinstance(detail, dict):
+                provider_code = str(detail.get("name") or detail.get("code") or "") or None
+                provider_message = str(detail.get("message") or detail.get("error") or provider_message)
+        except (TypeError, ValueError):
+            pass
+        raise DispatchError(provider_message[:1000], http_status=exc.code,
+                            provider_code=provider_code) from exc
     except (URLError,TimeoutError) as exc: raise DispatchError("Resend transport unavailable") from exc
     message_id=result.get("id")
     if not isinstance(message_id,str) or not message_id: raise DispatchError("Resend did not return a message ID")
@@ -157,6 +178,24 @@ def _send_smtp(candidate:dict,headers:dict,env:dict)->str:
         smtp.login(user,password); refused=smtp.send_message(message)
     if refused: raise DispatchError("SMTP refused recipient")
     return "smtp:"+uuid.uuid4().hex
+
+def _provider_error_details(exc: Exception, env: dict) -> dict:
+    """Persist actionable provider diagnostics without credentials or mailbox PII."""
+    message = str(exc)[:1200]
+    for value in (env or {}).values():
+        if isinstance(value, str) and len(value) >= 8:
+            message = message.replace(value, "[REDACTED]")
+    message = __import__("re").sub(
+        r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", "[REDACTED_EMAIL]", message, flags=__import__("re").I
+    )
+    message = __import__("re").sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", message)
+    return {
+        "error_type": type(exc).__name__,
+        "error_message": message[:500],
+        "http_status": getattr(exc, "http_status", None),
+        "provider_code": getattr(exc, "provider_code", None),
+    }
+
 
 def _unsubscribe(email:str,secret:str,base_url:str)->str:
     if len(secret.encode())<32: raise DispatchError("UNSUBSCRIBE_HMAC_SECRET must be at least 32 bytes")
@@ -201,8 +240,13 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
-            try: db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"FAILED"})
-            except Exception: pass
+            try:
+                db.request("outbound_delivery_ledger", method="PATCH",
+                    query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED",
+                    body={"status":"FAILED", "error_details":_provider_error_details(exc, env)})
+            except Exception as persist_exc:
+                logger.error("Queued reply failure detail persistence failed row_id=%s error=%s",
+                             row.get("id"), type(persist_exc).__name__)
             errors.append("QUEUED_REPLY_DISPATCH_FAILED:"+type(exc).__name__); skipped += 1
     return {"sent":sent,"skipped":skipped,"errors":errors}
 
@@ -335,7 +379,14 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                     logger.error("Lead status reconciliation failed lead_id=%s error=%s", candidate["lead_id"], type(status_exc).__name__)
         except Exception as exc:
             if not provider_accepted:
-                db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"FAILED"})
+                try:
+                    db.request("outbound_delivery_ledger", method="PATCH",
+                        query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+
+                              "&recipient_hash=eq."+digest+"&status=eq.CLAIMED",
+                        body={"status":"FAILED", "error_details":_provider_error_details(exc, env)})
+                except Exception as persist_exc:
+                    logger.error("Dispatch failure detail persistence failed campaign=%s error=%s",
+                                 claim["campaign_key"], type(persist_exc).__name__)
             errors.append("LEDGER_FINALIZATION_FAILED" if provider_accepted else type(exc).__name__); skipped+=1
             continue
         sent+=1; current=_now()

@@ -22,9 +22,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const signed=createHmac("sha512",secret).update(JSON.stringify(canonical(payload))).digest("hex");
   if(!safeEqualHex(signed,signature)) return NextResponse.json({ok:false,error:"Invalid IPN signature"},{status:401});
   const paymentId=String(payload.payment_id || "");
+  const invoiceId=String(payload.invoice_id || "");
   const orderId=String(payload.order_id || "");
   const status=String(payload.payment_status || "").toLowerCase();
-  if(!paymentId || !orderId || status!=="finished") return NextResponse.json({ok:true,ignored:true});
+  if(!paymentId || !invoiceId || !orderId || status!=="finished") return NextResponse.json({ok:true,ignored:true});
   const priceCurrency=String(payload.price_currency || "").toLowerCase();
   const priceAmount=Number(payload.price_amount);
   if(priceCurrency!=="usd" || !Number.isFinite(priceAmount) || priceAmount<=0) return NextResponse.json({ok:false,error:"Invalid invoice amount/currency"},{status:400});
@@ -33,16 +34,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if(!base || !key) return NextResponse.json({ok:false,error:"Payment database unavailable"},{status:503});
   const headers={apikey:key,Authorization:`Bearer ${key}`,"Content-Type":"application/json",Prefer:"return=representation"};
   try {
-    const lookup=await fetch(`${base}/rest/v1/client_orders?select=order_id,provider_payment_id,amount_usd,payment_status,txid&order_id=eq.${encodeURIComponent(orderId)}&provider_payment_id=eq.${encodeURIComponent(paymentId)}&limit=1`,{headers,cache:"no-store"});
+    const lookup=await fetch(`${base}/rest/v1/client_orders?select=order_id,provider_invoice_id,provider_payment_id,amount_usd,payment_status,txid&order_id=eq.${encodeURIComponent(orderId)}&provider_invoice_id=eq.${encodeURIComponent(invoiceId)}&limit=1`,{headers,cache:"no-store"});
     if(!lookup.ok) throw new Error("payment lookup failed");
-    const rows=await lookup.json() as Array<{order_id:string;provider_payment_id:string;amount_usd:number;payment_status:string;txid:string|null}>;
+    const rows=await lookup.json() as Array<{order_id:string;provider_invoice_id:string;provider_payment_id:string|null;amount_usd:number;payment_status:string;txid:string|null}>;
     if(rows.length!==1) return NextResponse.json({ok:false,error:"No matching invoice"},{status:404});
     const order=rows[0];
     if(Math.abs(Number(order.amount_usd)-priceAmount)>0.01) return NextResponse.json({ok:false,error:"Invoice amount mismatch"},{status:409});
+    if(order.provider_payment_id && order.provider_payment_id!==paymentId) return NextResponse.json({ok:false,error:"Payment ID does not match this invoice"},{status:409});
     if(order.payment_status==="PAID_CONFIRMED") return NextResponse.json({ok:true,duplicate:true,status:"PAID_CONFIRMED"});
     const txid=String(payload.payin_hash || payload.txid || "");
     if(!txid) return NextResponse.json({ok:false,error:"Missing blockchain transaction reference"},{status:400});
-    const update=await fetch(`${base}/rest/v1/client_orders?order_id=eq.${encodeURIComponent(orderId)}&provider_payment_id=eq.${encodeURIComponent(paymentId)}&payment_status=neq.PAID_CONFIRMED`,{method:"PATCH",headers,body:JSON.stringify({payment_status:"PAID_CONFIRMED",txid,payment_verified_at:new Date().toISOString()}),cache:"no-store"});
+    const paymentPredicate=order.provider_payment_id
+      ? `provider_payment_id=eq.${encodeURIComponent(order.provider_payment_id)}`
+      : "provider_payment_id=is.null";
+    const update=await fetch(`${base}/rest/v1/client_orders?order_id=eq.${encodeURIComponent(orderId)}&provider_invoice_id=eq.${encodeURIComponent(invoiceId)}&payment_status=eq.PENDING&${paymentPredicate}`,{method:"PATCH",headers,body:JSON.stringify({provider_payment_id:paymentId,payment_status:"PAID_CONFIRMED",txid,payment_verified_at:new Date().toISOString(),provider_response:{payment_id:paymentId,invoice_id:invoiceId}}),cache:"no-store"});
     if(!update.ok) throw new Error("payment confirmation update failed");
     const updated=await update.json() as Array<{order_id:string;amount_usd:number}>;
     if(updated.length!==1) return NextResponse.json({ok:true,duplicate:true,status:"PAID_CONFIRMED"});
