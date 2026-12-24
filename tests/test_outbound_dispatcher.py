@@ -272,3 +272,25 @@ def test_recent_provider_403_opens_circuit_before_any_send():
     result=dispatch_batch([candidate()],db=PreviouslyBlocked(),env=env(),mailer=lambda *a:calls.append(a))
     assert result["sent"]==0 and result["status"]=="PROVIDER_CIRCUIT_OPEN"
     assert result["provider_circuit_reason"]=="HTTP_403" and not calls
+
+
+def test_resend_request_uses_descriptive_user_agent_and_accept(monkeypatch):
+    import json
+    from core.outbound_dispatcher import _send_resend
+    captured={}
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def read(self): return b'{"id":"resend_msg_header_test"}'
+    def fake_urlopen(request,timeout):
+        captured["request"]=request
+        captured["timeout"]=timeout
+        return Response()
+    monkeypatch.setattr("core.outbound_dispatcher.urlopen",fake_urlopen)
+    result=_send_resend({"email":"buyer@example.com","subject":"Test","html":"<p>Test</p>","text":"Test"}, {},
+        env(RESEND_FROM_EMAIL="contact@ummehiba.agency"))
+    request=captured["request"]
+    assert result=="resend_msg_header_test"
+    assert request.get_header("User-agent")=="UmmeHibaEngine/1.0 (+https://ummehiba-agency-hq.vercel.app)"
+    assert request.get_header("Accept")=="application/json"
+    assert json.loads(request.data.decode())["to"]==["buyer@example.com"]
