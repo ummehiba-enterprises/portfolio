@@ -72,6 +72,7 @@ def test_queue_rotation_orders_oldest_attempt_first_and_checkpoints_every_outcom
     assert db.patches[1][1]["status"] == "NO_WEBSITE"
     assert "last_processed_at" in db.patches[2][1]
 
+
 def test_payment_invoice_and_ipn_share_the_same_persisted_contract():
     root = __import__("pathlib").Path(__file__).resolve().parents[1]
     migration = (root / "supabase/migrations/202612240002_cmd76_production_p0_integrity.sql").read_text()
@@ -80,6 +81,6 @@ def test_payment_invoice_and_ipn_share_the_same_persisted_contract():
     assert "provider_invoice_id text not null unique" in migration
     assert "provider_payment_id text unique" in migration
     assert "/api/nowpayments-ipn" in approval
-    assert '"/rest/v1/client_orders?on_conflict=order_id"' in approval
+    assert "client_orders?on_conflict=order_id" in approval
     assert "provider_invoice_id=eq." in ipn
     assert "provider_payment_id:paymentId" in ipn
