@@ -92,6 +92,11 @@ def test_extractor_rejects_editorial_publisher_before_crawling():
     assert engine._last_extract_rejections == ["NON_BUSINESS_PUBLISHER"]
 
 
+def test_mailto_parser_removes_escaped_html_delimiters_from_addresses():
+    html = r"<a href=\"mailto:\\u003edpa@asana.com\">Email</a>"
+    assert hunter_discovery.DomainContactCrawler.extract_emails(html) == ["dpa@asana.com"]
+
+
 def test_mailto_parser_extracts_clean_addresses_and_removes_query():
     html = (
         '<a href="mailto:info%40clinic.example?subject=Inquiry">Email</a>'
