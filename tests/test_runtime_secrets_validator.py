@@ -39,6 +39,8 @@ def test_validator_never_prints_secret_values(capsys):
         "SUPABASE_URL": "https://project.supabase.co",
         "SUPABASE_SERVICE_ROLE_KEY": "SUPABASE_SECRET_SENTINEL",
         "RESEND_API_KEY": "re_SECRET_SENTINEL",
+        "GMAIL_USER": "ummehiba290@gmail.com",
+        "GMAIL_APP_PASSWORD": "GMAIL_APP_PASSWORD_SENTINEL",
         "SENDER_EMAIL": "ops@example.com",
         "RESEND_FROM_EMAIL": "sales@example.com",
         "DISCORD_BOSS_WEBHOOK_URL": "https://discord.com/api/webhooks/123/token",
