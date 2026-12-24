@@ -67,6 +67,7 @@ def test_queued_reply_resend_403_falls_back_to_configured_smtp(monkeypatch):
     result=consume_queued_replies(db=db,env=settings,sleep=lambda _:None)
     assert result["sent"]==1
     assert calls==["smtp"]
+    assert len(db.patches)==2  # claim + final SENT update; fallback provider is recorded in final update
+    assert db.patches[1][1]["status"]=="SENT"
     assert db.patches[1][1]["provider"]=="smtp"
-    assert db.patches[2][1]["status"]=="SENT"
-    assert db.patches[2][1]["provider_message_id"]=="smtp:queued-test"
+    assert db.patches[1][1]["provider_message_id"]=="smtp:queued-test"
