@@ -162,3 +162,28 @@ def test_hunter_queries_cover_expanded_audience_profiles():
     for phrase in ("no website", "freelance developer", "startup looking",
                    "shopify developer", "saas platform", "workflow automation"):
         assert phrase in joined
+
+
+def test_pitch_includes_portfolio_truthful_audit_context_and_scope_price():
+    from core.sales_orchestrator import build_compliant_pitch
+    pitch = build_compliant_pitch(
+        email="contact@example.com", company="Example Services", country="US",
+        secret="s" * 40, lia_basis="Relevant B2B software services",
+        pitch_variant="custom_web_platform_mvp", legal_basis="can_spam_compliant",
+        public_business_context=True, website="https://example.com",
+        website_crawl_evidence={
+            "pages_crawled": 3, "business_content_verified": True,
+            "contact_page_urls": ["https://example.com/contact"],
+            "about_page_urls": ["https://example.com/about"],
+        },
+        base_price_usd=1000, sprint_price_usd=1250,
+    )
+    body = pitch["body_text"]
+    assert "https://ummehiba-agency-hq.vercel.app/Ummehiba" in body
+    assert "https://example.com/contact" in body
+    assert "limited public-page review" in body
+    assert "$1,000" in body and "$1,250" in body
+    assert "not a full performance, security or conversion audit" in body
+    assert "Unsubscribe:" in body
+    assert "Ummehiba Enterprises" in pitch["body_html"]
+    assert "href=\"https://ummehiba-agency-hq.vercel.app/Ummehiba\"" in pitch["body_html"]
