@@ -59,14 +59,14 @@ def _persist_telemetry(db, payload: dict) -> bool:
         "telemetry_payload": payload,
     }
     try:
-        db.request("sales_engine_runs", method="POST", body=row,
+        db.request("sales_engine_runs", method="POST", query="on_conflict=run_id", body=row,
                    prefer="resolution=merge-duplicates,return=representation")
         return True
     except Exception:
         # One bounded retry covers transient REST transport failures.
         try:
             time.sleep(0.25)
-            db.request("sales_engine_runs", method="POST", body=row,
+            db.request("sales_engine_runs", method="POST", query="on_conflict=run_id", body=row,
                        prefer="resolution=merge-duplicates,return=representation")
             return True
         except Exception:
