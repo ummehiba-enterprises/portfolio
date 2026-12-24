@@ -131,3 +131,34 @@ def test_duplicate_hash_claim_blocks_second_send():
     assert len(db.ledger) == 1
     assert db.ledger[0]["status"] == "SENT"
     assert db.ledger[0]["recipient_hash"] == email_hash("pilot@example.test")
+
+
+def test_service_aware_copy_variants_include_specific_need_and_opt_out():
+    from core.sales_orchestrator import build_compliant_pitch
+    variants = {
+        "custom_web_platform_mvp": "booking platform",
+        "full_stack_saas": "customer portal",
+        "ai_agent_suite": "AI-agent workflow",
+        "ecommerce_solution": "ecommerce storefront",
+        "startup_mvp": "lean MVP scope",
+        "enterprise_architecture": "enterprise platform",
+    }
+    for variant, phrase in variants.items():
+        pitch = build_compliant_pitch(
+            email="founder@example.com", company="Example Co", country="US",
+            secret="s" * 40, lia_basis="", relevance=0.9,
+            pitch_variant=variant, legal_basis="can_spam_compliant",
+            public_business_context=True,
+        )
+        assert phrase.lower() in pitch["body_text"].lower()
+        assert "Registered UK Office" in pitch["body_text"]
+        assert "Unsubscribe:" in pitch["body_text"]
+        assert "unsubscribe" in pitch["body_html"].lower()
+
+
+def test_hunter_queries_cover_expanded_audience_profiles():
+    from core.hunter_discovery import QUERIES
+    joined = " ".join(QUERIES).lower()
+    for phrase in ("no website", "freelance developer", "startup looking",
+                   "shopify developer", "saas platform", "workflow automation"):
+        assert phrase in joined
