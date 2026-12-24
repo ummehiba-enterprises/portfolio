@@ -133,13 +133,40 @@ def main() -> int:
 
     resend = values["RESEND_API_KEY"]
     resend_ok = resend.startswith("re_") and len(resend) > 8
-    ok &= report("RESEND_API_KEY", resend_ok, "expected re_ prefix" if resend_ok else "missing or invalid format")
     gmail_user_ok = email_ok(values["GMAIL_USER"])
     gmail_password_ok = bool(values["GMAIL_APP_PASSWORD"])
-    ok &= report("GMAIL_USER", gmail_user_ok, "valid sender mailbox" if gmail_user_ok else "missing or invalid Gmail mailbox")
-    ok &= report("GMAIL_APP_PASSWORD", gmail_password_ok, "present" if gmail_password_ok else "missing")
-    
-    sender = values["SENDER_EMAIL"] or values["RESEND_FROM_EMAIL"]
+    gmail_ok = gmail_user_ok and gmail_password_ok
+    provider_ok = gmail_ok or resend_ok
+    ok &= report(
+        "EMAIL_PROVIDER",
+        provider_ok,
+        "Gmail SMTP primary credentials valid" if gmail_ok else
+        "Resend fallback credentials valid" if resend_ok else
+        "no usable email provider; configure Gmail SMTP or Resend",
+    )
+    ok &= report(
+        "GMAIL_USER",
+        gmail_user_ok or resend_ok,
+        "valid Gmail sender mailbox" if gmail_user_ok else
+        "optional; Resend provider is available" if resend_ok else
+        "missing or invalid Gmail mailbox",
+    )
+    ok &= report(
+        "GMAIL_APP_PASSWORD",
+        gmail_password_ok or resend_ok,
+        "present" if gmail_password_ok else
+        "optional; Resend provider is available" if resend_ok else
+        "missing Gmail app password",
+    )
+    ok &= report(
+        "RESEND_API_KEY",
+        resend_ok or gmail_ok,
+        "valid fallback API key" if resend_ok else
+        "optional; Gmail SMTP is primary" if gmail_ok else
+        "missing or invalid; no Gmail primary is configured",
+    )
+
+    sender = values["SENDER_EMAIL"] or values["RESEND_FROM_EMAIL"] or values["GMAIL_USER"]
     sender_ok = email_ok(sender)
     both_set = all(email_ok(values[n]) for n in ("SENDER_EMAIL", "RESEND_FROM_EMAIL") if values[n])
     ok &= report("SENDER_EMAIL_RESOLUTION", sender_ok and both_set, "sender address resolved; configured addresses valid" if sender_ok and both_set else "missing or invalid sender address")
