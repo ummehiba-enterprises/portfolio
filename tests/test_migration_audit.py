@@ -63,7 +63,6 @@ def _write_fixture(root: Path, count: int = 9):
 def test_audit_discovers_and_validates_all_nine_migrations(tmp_path):
     _write_fixture(tmp_path)
     result = audit(tmp_path)
-    assert any(name.endswith("202612240001_cmd73_queue_constraint_preflight.sql") for name in result["migrations_found"])
     assert result["ok"], result["errors"]
     assert result["migration_count"] == 9
     assert len(result["migrations_found"]) == 9
@@ -98,4 +97,5 @@ def test_repository_migration_chain_discovers_seventeen_migrations():
     assert any(name.endswith("202612220002_sales_engine_run_telemetry.sql") for name in result["migrations_found"])
     assert any(name.endswith("202612220003_prospect_research_queue.sql") for name in result["migrations_found"])
     assert any(name.endswith("202612230001_cmd67_queue_lifecycle.sql") for name in result["migrations_found"])
+    assert any(name.endswith("202612240001_cmd73_queue_constraint_preflight.sql") for name in result["migrations_found"])
     assert result["ok"], result["errors"]
