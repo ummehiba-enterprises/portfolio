@@ -141,7 +141,7 @@ def _send_resend(candidate:dict,headers:dict,env:dict)->str:
     if not api_key or not sender: raise DispatchError("Resend API key or verified sender is missing")
     if sender.split("<")[-1].split(">")[0].strip().lower() not in {"ummehiba290@gmail.com","contact@ummehiba.agency"}: raise DispatchError("Sender identity is not an approved Ummehiba address")
     payload={"from":sender,"to":[candidate["email"]],"subject":candidate["subject"],"html":candidate["html"],"text":candidate["text"],"headers":headers}
-    req=Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),method="POST",headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"})
+    req=Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),method="POST",headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json","Accept":"application/json","User-Agent":"UmmeHibaEngine/1.0 (+https://ummehiba-agency-hq.vercel.app)"})
     try:
         with urlopen(req,timeout=20) as response: result=json.loads(response.read())
     except HTTPError as exc:
@@ -179,6 +179,32 @@ def _send_smtp(candidate:dict,headers:dict,env:dict)->str:
     if refused: raise DispatchError("SMTP refused recipient")
     return "smtp:"+uuid.uuid4().hex
 
+
+def _is_provider_wide_failure(exc: Exception) -> bool:
+    """Stop the whole batch when credentials, edge policy, or provider rate limits reject transport."""
+    status = getattr(exc, "http_status", None)
+    message = str(exc).lower()
+    return status in {401, 403, 429} or "error code: 1010" in message or "cloudflare" in message
+
+def _recent_provider_circuit_reason(db: Any, current: datetime) -> str | None:
+    """Do not repeatedly hit a provider after a recent account/edge-level rejection."""
+    since = (current - timedelta(hours=6)).isoformat()
+    rows = db.request("outbound_delivery_ledger", query=(
+        "select=error_details,created_at&status=eq.FAILED&created_at=gte." +
+        quote(since) + "&order=created_at.desc&limit=25"
+    ))
+    for row in rows:
+        details = row.get("error_details") if isinstance(row.get("error_details"), dict) else {}
+        status = details.get("http_status")
+        try:
+            status = int(status) if status is not None else None
+        except (TypeError, ValueError):
+            status = None
+        message = str(details.get("error_message") or "").lower()
+        if status in {401, 403, 429} or "error code: 1010" in message or "cloudflare" in message:
+            return "HTTP_" + str(status) if status is not None else "EDGE_1010"
+    return None
+
 def _provider_error_details(exc: Exception, env: dict) -> dict:
     """Persist actionable provider diagnostics without credentials or mailbox PII."""
     message = str(exc)[:1200]
@@ -208,7 +234,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
     if budget <= 0: return {"sent": 0, "skipped": 0, "errors": []}
     current = now or _now()
     rows = db.request("outbound_delivery_ledger", query="select=id,recipient_email,recipient_hash,subject,text,html,metadata,created_at&status=eq.QUEUED&order=created_at.asc&limit="+str(min(budget, MAX_PER_RUN)))
-    sent = 0; skipped = 0; errors = []
+    sent = 0; skipped = 0; errors = []; provider_circuit_open = False
     sender = mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
     for row in rows:
         if sent >= budget: break
@@ -248,7 +274,11 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
                 logger.error("Queued reply failure detail persistence failed row_id=%s error=%s",
                              row.get("id"), type(persist_exc).__name__)
             errors.append("QUEUED_REPLY_DISPATCH_FAILED:"+type(exc).__name__); skipped += 1
-    return {"sent":sent,"skipped":skipped,"errors":errors}
+            if _is_provider_wide_failure(exc):
+                provider_circuit_open = True
+                errors.append("PROVIDER_CIRCUIT_OPEN")
+                break
+    return {"sent":sent,"skipped":skipped,"errors":errors,"provider_circuit_open":provider_circuit_open}
 
 def _emit_dispatch_telemetry(summary: dict, env: dict) -> bool:
     webhook = env.get("DISCORD_BOSS_WEBHOOK_URL") or env.get("DISCORD_BOSS_WEBHOOK")
@@ -279,6 +309,12 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) < 32: raise DispatchError("unsubscribe signing secret must be at least 32 bytes")
     run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]; inspected=int(pre_inspected or 0); eligible=0; rejected=sum((pre_rejection_reasons or {}).values()); rejection_reasons=dict(pre_rejection_reasons or {})
     _trace_agent_phases(run_id)
+    provider_circuit_reason = _recent_provider_circuit_reason(db, current)
+    if provider_circuit_reason:
+        summary={"sent":0,"skipped":len(candidates),"errors":["PROVIDER_CIRCUIT_OPEN:"+provider_circuit_reason],"resend_message_ids":[],"run_id":run_id,"replies_sent":0,"cold_sent":0,"bounce_rate":0.0,"status":"PROVIDER_CIRCUIT_OPEN","provider_circuit_open":True,"provider_circuit_reason":provider_circuit_reason,"staged_this_run":staged_this_run,"inspected":inspected,"eligible":0,"rejected":rejected,"rejection_reasons":rejection_reasons}
+        summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)
+        logger.warning("[DISPATCH] provider circuit open reason=%s; no provider calls attempted", provider_circuit_reason)
+        return summary
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
     bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
@@ -286,8 +322,13 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if bounce and hard/len(bounce)>=0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
     reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)))
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
+    if reply_result.get("provider_circuit_open"):
+        summary={"sent":sent,"skipped":skipped+len(candidates),"errors":errors+["PROVIDER_CIRCUIT_OPEN"],"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":0,"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN","provider_circuit_open":True,"staged_this_run":staged_this_run,"inspected":inspected,"eligible":0,"rejected":rejected,"rejection_reasons":rejection_reasons}
+        summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)
+        return summary
     # The queued-reply phase may have slept; refresh the clock before cold outreach.
     current = _now()
+    provider_circuit_open = False
     for candidate in candidates[:20]:
         if sent>=MAX_PER_RUN: break
         def reject(reason):
@@ -395,12 +436,17 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                     logger.error("Dispatch failure detail persistence failed campaign=%s error=%s",
                                  claim["campaign_key"], type(persist_exc).__name__)
             errors.append("LEDGER_FINALIZATION_FAILED" if provider_accepted else type(exc).__name__); skipped+=1
+            if not provider_accepted and _is_provider_wide_failure(exc):
+                provider_circuit_open = True
+                errors.append("PROVIDER_CIRCUIT_OPEN")
+                logger.error("[DISPATCH] provider-wide rejection; stopping remaining candidates run_id=%s status=%s", run_id, getattr(exc, "http_status", None))
+                break
             continue
         sent+=1; current=_now()
         if sent<MAX_PER_RUN and len(candidates)>sent:
             sleep(MIN_GAP_SECONDS)
             current=_now()
-    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK","booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":rejected,"rejection_reasons":rejection_reasons}
+    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN" if provider_circuit_open else ("CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK"),"provider_circuit_open":provider_circuit_open,"booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":rejected,"rejection_reasons":rejection_reasons}
     summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)
     logger.info("[DISPATCH] inspected=%s eligible=%s sent=%s throttled=%s errors=%s resend_ids=%s",
         inspected, eligible, sent, sum(1 for item in errors if item in {"MINIMUM_GAP", "ROLLING_24H_CAP"}),

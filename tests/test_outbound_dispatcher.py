@@ -247,3 +247,50 @@ def test_older_delivered_entry_blocks_retry_even_if_newest_entry_failed(monkeypa
          "created_at": (current - timedelta(days=40)).isoformat(), "status": "DELIVERED"},
     ]
     assert ledger_recipient_exists(db, digest) is True
+
+
+def test_provider_wide_403_stops_remaining_candidates_immediately():
+    calls=[]
+    def blocked(*args):
+        calls.append(1)
+        raise DispatchError("error code: 1010", http_status=403)
+    result=dispatch_batch([candidate("one@example.com"),candidate("two@example.com")],
+        db=FakeDB(),env=env(),mailer=blocked,sleep=lambda _:None)
+    assert len(calls)==1
+    assert result["sent"]==0
+    assert result["provider_circuit_open"] is True
+    assert result["status"]=="PROVIDER_CIRCUIT_OPEN"
+
+
+def test_recent_provider_403_opens_circuit_before_any_send():
+    class PreviouslyBlocked(FakeDB):
+        def request(self,table,*,method="GET",query="",body=None,prefer="return=representation"):
+            if table=="outbound_delivery_ledger" and "status=eq.FAILED" in query:
+                return [{"error_details":{"http_status":403,"error_message":"error code: 1010"}}]
+            return super().request(table,method=method,query=query,body=body,prefer=prefer)
+    calls=[]
+    result=dispatch_batch([candidate()],db=PreviouslyBlocked(),env=env(),mailer=lambda *a:calls.append(a))
+    assert result["sent"]==0 and result["status"]=="PROVIDER_CIRCUIT_OPEN"
+    assert result["provider_circuit_reason"]=="HTTP_403" and not calls
+
+
+def test_resend_request_uses_descriptive_user_agent_and_accept(monkeypatch):
+    import json
+    from core.outbound_dispatcher import _send_resend
+    captured={}
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def read(self): return b'{"id":"resend_msg_header_test"}'
+    def fake_urlopen(request,timeout):
+        captured["request"]=request
+        captured["timeout"]=timeout
+        return Response()
+    monkeypatch.setattr("core.outbound_dispatcher.urlopen",fake_urlopen)
+    result=_send_resend({"email":"buyer@example.com","subject":"Test","html":"<p>Test</p>","text":"Test"}, {},
+        env(RESEND_FROM_EMAIL="contact@ummehiba.agency"))
+    request=captured["request"]
+    assert result=="resend_msg_header_test"
+    assert request.get_header("User-agent")=="UmmeHibaEngine/1.0 (+https://ummehiba-agency-hq.vercel.app)"
+    assert request.get_header("Accept")=="application/json"
+    assert json.loads(request.data.decode())["to"]==["buyer@example.com"]
