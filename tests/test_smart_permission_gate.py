@@ -117,6 +117,12 @@ def test_validation_returns_exact_suppression_and_permission_codes():
     assert validate_lead_compliance(unverified, set()) == (False, "PERMISSION_NOT_VERIFIED")
 
 
+def test_non_commercial_role_mailboxes_are_never_outreach_targets():
+    for mailbox in ("legal", "dpa", "privacy", "dispute-notice", "abuse", "security", "billing", "noreply"):
+        with pytest.raises(PermissionGateError, match="NON_COMMERCIAL_ROLE_MAILBOX"):
+            verify_permission(corporate_lia(f"{mailbox}@example.co.uk"))
+
+
 def test_generic_role_mailbox_and_mx_do_not_prove_corporate_subscriber():
     row = corporate_lia()
     row.update(corporate_registry_verified=False, corporate_registry_url="",

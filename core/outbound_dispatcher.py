@@ -458,6 +458,7 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
     def convert(rows):
         labels={"starter":"Custom Web Platform MVP","growth":"Full-Stack SaaS Platform","professional":"Autonomous AI Agent Suite","automation":"Enterprise Workflow Automation","enterprise":"Multi-Agent Autonomous Operations","custom":"Custom Enterprise Architecture"}
         result=[]
+        seen_business_domains = set()
         stats = diagnostics if diagnostics is not None else {}
         stats["rows_seen"] = stats.get("rows_seen", 0) + len(rows)
         for row in rows:
@@ -497,10 +498,18 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
                 stats["permission_rejected"] = stats.get("permission_rejected", 0) + 1
                 stats.setdefault("reasons", []).append({"business": row.get("title"), "website": hints.get("website"), "reason": str(exc)})
                 continue
+            website_host = str(hints.get("website") or "").strip().lower()
+            website_host = website_host.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].removeprefix("www.")
+            email_domain = canonical_email(email).rsplit("@", 1)[-1]
+            business_domain = website_host or email_domain
+            if business_domain in seen_business_domains:
+                stats.setdefault("reasons", []).append({"business": row.get("title"), "website": hints.get("website"), "reason": "DUPLICATE_BUSINESS_DOMAIN"})
+                continue
             digest=email_hash(email)
             if ledger_recipient_exists(db,digest):
                 stats.setdefault("reasons", []).append({"business": row.get("title"), "reason": "duplicate_in_ledger"})
                 continue
+            seen_business_domains.add(business_domain)
             stats["eligible"] = stats.get("eligible", 0) + 1
             stats.setdefault("eligible_leads", []).append({
                 "lead_id": row.get("id"), "business": row.get("title"),

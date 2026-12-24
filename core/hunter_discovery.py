@@ -191,7 +191,11 @@ class DomainContactCrawler:
 
     @staticmethod
     def extract_emails(document: str) -> list[str]:
-        text = html.unescape(document or "")
+        # Search snippets and embedded JSON sometimes contain escaped HTML delimiters.
+        # Decode these before matching so artifacts like \\u003edpa@domain are never
+        # misclassified as a real mailbox.
+        normalized_document = re.sub(r"\\u003[ce]", " ", document or "", flags=re.I)
+        text = html.unescape(normalized_document)
         values = set(EMAIL_RE.findall(text))
         for href in re.findall(r"""href\s*=\s*[\'"]\s*(mailto:[^\'"]+)[\'"]""", text, re.I):
             decoded = unquote(html.unescape(href.strip()))
