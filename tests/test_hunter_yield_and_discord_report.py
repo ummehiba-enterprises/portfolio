@@ -42,7 +42,7 @@ def test_overpass_direct_no_website_business_is_extracted():
 def test_media_news_domain_filter_removes_all_requested_hosts_before_counts(caplog):
     expected = {
         "dailymail.co.uk", "forbes.com", "healthline.com", "bbc.com",
-        "bbc.co.uk", "cnn.com", "nytimes.com", "theguardian.com",
+        "bbc.co.uk", "cnn.com", "nytimes.com", "nypost.com", "theguardian.com",
         "reuters.com", "bloomberg.com", "huffpost.com", "buzzfeed.com",
         "vice.com", "medium.com", "wikipedia.org", "reddit.com",
         "youtube.com", "facebook.com", "twitter.com", "instagram.com",
