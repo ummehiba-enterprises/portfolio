@@ -362,7 +362,7 @@ def test_gmail_smtp_is_primary_even_when_resend_circuit_is_open(monkeypatch):
     assert result["sent"] == 1
     assert calls == ["gmail"]
     assert any(row.get("provider") == "gmail_smtp" and row.get("status") == "CLAIMED" for row in db.rows)
-  assert any(row.get("provider_message_id") == "gmail-smtp:<test@example.com>" and row.get("status") == "SENT" for row in db.rows)
+    assert any(row.get("provider_message_id") == "gmail-smtp:<test@example.com>" and row.get("status") == "SENT" for row in db.rows)
 
 
 def test_gmail_smtp_uses_starttls_and_records_exact_250_response(monkeypatch, caplog):
