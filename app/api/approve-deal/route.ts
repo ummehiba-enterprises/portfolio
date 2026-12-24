@@ -92,7 +92,7 @@ if(data.invoice_url){const link=document.createElement("a");link.className="paym
   return htmlPage("Review deal approval", body);
 }
 
-async function createNowPaymentsInvoice(deal: DealPayload): Promise<string | null> {
+async function createNowPaymentsInvoice(deal: DealPayload): Promise<{ invoiceUrl: string; invoiceId: string; providerResponse: Record<string, unknown> } | null> {
   const apiKey = process.env.NOWPAYMENTS_API_KEY;
   if (!apiKey) return null;
   const response = await fetch("https://api.nowpayments.io/v1/invoice", {
@@ -103,20 +103,22 @@ async function createNowPaymentsInvoice(deal: DealPayload): Promise<string | nul
       price_currency: "usd",
       order_id: deal.deal_id,
       order_description: `Ummehiba Agency - ${deal.tier} Platform Scope`,
-      ipn_callback_url: "https://ummehiba-agency-hq.vercel.app/api/webhooks/nowpayments",
+      ipn_callback_url: "https://ummehiba-agency-hq.vercel.app/api/nowpayments-ipn",
       success_url: "https://ummehiba-agency-hq.vercel.app/dashboard",
       cancel_url: "https://ummehiba-agency-hq.vercel.app/",
     }),
     cache: "no-store",
   });
   if (!response.ok) throw new Error("NOWPayments invoice request failed.");
-  const payload = await response.json() as { invoice_url?: unknown };
+  const payload = await response.json() as { invoice_url?: unknown; id?: unknown; invoice_id?: unknown };
   if (typeof payload.invoice_url !== "string") throw new Error("NOWPayments returned no invoice URL.");
+  const invoiceId = String(payload.id ?? payload.invoice_id ?? "");
+  if (!invoiceId || invoiceId.length > 128) throw new Error("NOWPayments returned no invoice ID.");
   const invoiceUrl = new URL(payload.invoice_url);
   if (invoiceUrl.protocol !== "https:" || invoiceUrl.hostname !== "nowpayments.io") {
     throw new Error("NOWPayments returned an untrusted invoice URL.");
   }
-  return invoiceUrl.toString();
+  return { invoiceUrl: invoiceUrl.toString(), invoiceId, providerResponse: { id: invoiceId } };
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -149,7 +151,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       if (!lookup.ok) return NextResponse.json({ ok: false, error: "Deal verification failed." }, { status: 502 });
       const rows = await lookup.json() as Array<{id:string}>;
       if (Array.isArray(rows) && rows.length === 1) {
-        const invoiceUrl = await createNowPaymentsInvoice(deal);
+        const invoice = await createNowPaymentsInvoice(deal);
+        const invoiceUrl = invoice?.invoiceUrl ?? null;
+        if (invoice) {
+          const order = await fetch(`${baseUrl}/rest/v1/client_orders?on_conflict=order_id`, {
+            method: "POST", headers: { ...headers, Prefer: "resolution=merge-duplicates,return=representation" },
+            body: JSON.stringify({
+              deal_id: deal.deal_id, order_id: deal.deal_id,
+              provider_invoice_id: invoice.invoiceId, invoice_url: invoice.invoiceUrl,
+              amount_usd: deal.amount, payment_status: "PENDING", provider: "NOWPAYMENTS",
+              provider_response: invoice.providerResponse, updated_at: approvedAt,
+            }), cache: "no-store",
+          });
+          if (!order.ok) throw new Error("Payment invoice record could not be persisted.");
+        }
         const update = await fetch(`${baseUrl}/rest/v1/closer_deals?id=eq.${encodeURIComponent(deal.deal_id)}&approval_token_hash=eq.${tokenHash}`, {
           method: "PATCH", headers, body: JSON.stringify({ status: "PAYMENT_PENDING", approved_at: approvedAt, updated_at: approvedAt, ...(invoiceUrl ? { invoice_url: invoiceUrl } : {}) }), cache: "no-store",
         });
