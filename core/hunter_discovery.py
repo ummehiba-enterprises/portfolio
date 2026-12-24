@@ -24,6 +24,7 @@ from core.prospect_research_queue import persist_research_prospects
 from core.prospect_research_queue import is_blocked_domain
 from core.prospect_research_queue import record_gate_decision, purge_junk_domains
 
+# Search-engine queries for broader prospect research. Source-specific scraping is not enabled.
 QUERIES = (
     "high ticket custom web platform",
     "shopify store needing custom web app",
@@ -32,6 +33,22 @@ QUERIES = (
     "b2b business custom crm integration",
     "ai automation platform",
     "B2B SaaS agency founder custom software",
+    "local business near {city} no website contact",
+    "{city} small business public contact listing",
+    "plumber electrician {city} business contact phone",
+    "freelance developer portfolio contact",
+    "independent designer public business contact",
+    "sole trader web design developer {city}",
+    "startup looking for developer public post",
+    "need app built founder seeking software developer",
+    "founder seeking SaaS development partner",
+    "looking for MVP software development",
+    "need ecommerce website looking for Shopify developer",
+    "online store development project contact",
+    "need SaaS platform built project",
+    "looking for AI automation workflow consultant",
+    "custom software development project request",
+    "workflow automation public RFP",
 )
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
 # Publisher/editorial sites are not business prospects; these were observed in noisy search results.
