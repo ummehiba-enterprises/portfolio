@@ -33,6 +33,11 @@ OFFICIAL_CORPORATE_REGISTRY_HOSTS = frozenset({
     "sec.gov",
 })
 GENERIC_MAILBOXES = frozenset({"info", "hello", "contact", "sales", "team", "enquiries", "support", "office", "admin"})
+NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
+    "legal", "dpa", "privacy", "dataprotection", "dispute", "dispute-notice",
+    "abuse", "security", "postmaster", "billing", "invoices", "accounts-payable",
+    "noreply", "no-reply", "donotreply", "do-not-reply",
+})
 SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "freelance", "self_employed", "self-employed", "individual"})
 
 
@@ -216,6 +221,10 @@ def _valid_timestamp(value: str) -> str:
 def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     """Apply jurisdiction-specific permission rules and return a complete audit record."""
     email = str(candidate.get("email") or "").strip().lower()
+    if email.count("@") == 1:
+        local_part = email.rsplit("@", 1)[0].split("+", 1)[0].lower()
+        if local_part in NON_COMMERCIAL_ROLE_MAILBOXES:
+            raise PermissionGateError("NON_COMMERCIAL_ROLE_MAILBOX")
     email_type = classify_email_type(email, candidate.get("business_type") or candidate.get("entity_type"))
     jurisdiction_input = dict(candidate)
     if not jurisdiction_input.get("domain"):
