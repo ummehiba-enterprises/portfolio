@@ -24,6 +24,7 @@ from core.prospect_research_queue import persist_research_prospects
 from core.prospect_research_queue import is_blocked_domain
 from core.prospect_research_queue import record_gate_decision, purge_junk_domains
 
+# Search-engine queries for broader prospect research. Source-specific scraping is not enabled.
 QUERIES = (
     "high ticket custom web platform",
     "shopify store needing custom web app",
@@ -32,6 +33,22 @@ QUERIES = (
     "b2b business custom crm integration",
     "ai automation platform",
     "B2B SaaS agency founder custom software",
+    "local business near {city} no website contact",
+    "{city} small business public contact listing",
+    "plumber electrician {city} business contact phone",
+    "freelance developer portfolio contact",
+    "independent designer public business contact",
+    "sole trader web design developer {city}",
+    "startup looking for developer public post",
+    "need app built founder seeking software developer",
+    "founder seeking SaaS development partner",
+    "looking for MVP software development",
+    "need ecommerce website looking for Shopify developer",
+    "online store development project contact",
+    "need SaaS platform built project",
+    "looking for AI automation workflow consultant",
+    "custom software development project request",
+    "workflow automation public RFP",
 )
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
 # Publisher/editorial sites are not business prospects; these were observed in noisy search results.
@@ -43,6 +60,7 @@ MEDIA_NEWS_DOMAINS = [
     "bbc.co.uk",
     "cnn.com",
     "nytimes.com",
+    "nypost.com",
     "theguardian.com",
     "reuters.com",
     "bloomberg.com",
@@ -234,6 +252,8 @@ class DomainContactCrawler:
         legal_pattern_matches = set()
         visible_text_chars = 0
         pages_crawled = 0
+        mobile_viewport_meta_found = False
+        structured_data_found = False
         no_unsolicited_statement = True
         publicly_published = False
         business_terms = ("services", "products", "solutions", "about us", "our company", "what we do", "contact us", "pricing", "registered office", "company number", "registration number", "abn", "acn")
@@ -246,7 +266,11 @@ class DomainContactCrawler:
                 found.update(page_emails)
                 if page_emails:
                     publicly_published = True
-                visible_source = html.unescape(document or "")
+                raw_document = document or ""
+                if path == "":
+                    mobile_viewport_meta_found = bool(re.search(r'<meta\b[^>]*name=["\']viewport["\']', raw_document, re.I))
+                structured_data_found = structured_data_found or bool(re.search(r'<script\b[^>]*type=["\']application/ld\+json["\']', raw_document, re.I))
+                visible_source = html.unescape(raw_document)
                 visible_source = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", visible_source)
                 visible = re.sub(r"<[^>]+>", " ", visible_source)
                 visible = re.sub(r"\s+", " ", visible).strip()
@@ -282,6 +306,12 @@ class DomainContactCrawler:
         self.last_evidence = {
             "business_content_verified": len(proof_urls) >= 2,
             "pages_crawled": pages_crawled,
+            "mobile_viewport_meta_found": mobile_viewport_meta_found,
+            "structured_data_found": structured_data_found,
+            "verified_observations": (
+                ([] if mobile_viewport_meta_found else ["the homepage source did not expose a standard mobile viewport tag"])
+                + ([] if structured_data_found else ["no JSON-LD structured data was detected on the pages checked"])
+            ),
             "proof_urls": proof_urls[:5],
             "domain": host,
             "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
@@ -622,7 +652,10 @@ class HunterDiscoveryEngine:
         """Try DDG briefly, then use paid search only when the free source is empty."""
         ddg_results = []
         ddg_empty_streak = 0
-        queries = tuple(QUERIES)
+        city, _lat, _lon, _country = OverpassDirectEmailExtractor.HUBS[
+            int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
+        ]
+        queries = tuple(query.replace("{city}", city) for query in QUERIES)
         for query in queries:
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
@@ -718,9 +751,19 @@ class HunterDiscoveryEngine:
                 logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, bool(email))
                 continue
             role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
-            found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
+            service_text = " ".join(str(result.get(key) or "") for key in ("title", "snippet", "niche", "business_category")).lower()
+            inferred_variant = (
+                "ecommerce_solution" if any(term in service_text for term in ("ecommerce", "e-commerce", "shopify", "online store")) else
+                "ai_agent_suite" if any(term in service_text for term in ("ai automation", "workflow automation", "automation")) else
+                "startup_mvp" if any(term in service_text for term in ("startup", "founder", "mvp", "idea stage")) else
+                "full_stack_saas" if any(term in service_text for term in ("saas", "app", "customer portal", "software platform")) else
+                "enterprise_architecture" if "enterprise" in service_text else
+                "experience_booking_platform" if any(term in service_text for term in ("horse", "equestrian", "riding", "stable", "stables", "tour", "experience", "activity booking")) else
+                "custom_web_platform_mvp" if any(term in service_text for term in ("website", "web design", "booking", "no website", "plumber", "electrician")) else None
+            )
+            found.append({"email":email,"company":title[:160],"contact_name":result.get("contact_name"),"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
                 "tier_key":"starter" if no_website else "professional",
-                "pitch_variant":"custom_web_platform_mvp" if no_website else None,
+                "pitch_variant": result.get("pitch_variant") or inferred_variant or ("custom_web_platform_mvp" if no_website else None),
                 "scope_label":"Custom Web Platform MVP" if no_website else None,
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,

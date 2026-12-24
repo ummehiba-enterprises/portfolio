@@ -131,3 +131,136 @@ def test_duplicate_hash_claim_blocks_second_send():
     assert len(db.ledger) == 1
     assert db.ledger[0]["status"] == "SENT"
     assert db.ledger[0]["recipient_hash"] == email_hash("pilot@example.test")
+
+
+
+
+def test_provider_accepted_email_is_not_counted_as_skipped_when_ledger_finalize_fails():
+    class FinalizeFailDB(FakeDB):
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table == "outbound_delivery_ledger" and method == "PATCH" and body and body.get("status") == "SENT":
+                raise RuntimeError("simulated ledger finalization outage")
+            return super().request(table, method=method, query=query, body=body, prefer=prefer)
+
+    db = FinalizeFailDB()
+    lead = {"lead_id": "lead-finalize", "campaign_key": "campaign-finalize",
+            "email": "pilot@example.test", "tier_label": "Autonomous AI Agent Suite",
+            "target_budget": 2500, "country": "US", "source_reference": "https://example.test/contact",
+            "public_business_context": True, "corporate_subscriber_verified": True,
+            "legal_basis": "legitimate_interest",
+            "lia_purpose": "B2B software development services outreach",
+            "lia_necessity": "Published business email is the available direct professional contact channel",
+            "lia_balancing": "One personalized message, opt-out included, no sensitive data",
+            "subject": "A truthful B2B proposal", "text": "Relevant proposal.",
+            "html": "<p>Relevant proposal.</p>", "mx_verified": True, "outbound_approved": True,
+            "compliance": {"client_country": "US", "legal_basis": "legitimate_interest",
+                           "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
+                           "subject_is_truthful": True}}
+    env = {"ENABLE_AUTONOMOUS_OUTREACH": "true", "OUTBOUND_DISPATCHER_READY": "true",
+           "PUBLIC_SITE_URL": "https://ummehiba-agency-hq.vercel.app",
+           "UNSUBSCRIBE_HMAC_SECRET": "s" * 40,
+           "BUSINESS_POSTAL_ADDRESS": "71-75 Shelton Street, London, WC2H 9JQ",
+           "RESEND_API_KEY": "mock"}
+    result = dispatch_batch([lead], db=db, env=env,
+                            mailer=lambda *_: "accepted-message-1",
+                            sleep=lambda _: None, now=datetime.now(timezone.utc))
+    assert result["sent"] == 1
+    assert result["cold_sent"] == 1
+    assert result["skipped"] == 0
+    assert result["resend_message_ids"] == ["accepted-message-1"]
+    assert "LEDGER_FINALIZATION_FAILED" in result["errors"]
+
+
+def test_service_aware_copy_variants_include_specific_need_and_opt_out():
+    from core.sales_orchestrator import build_compliant_pitch
+    variants = {
+        "custom_web_platform_mvp": "booking platform",
+        "full_stack_saas": "customer portal",
+        "ai_agent_suite": "AI-agent workflow",
+        "ecommerce_solution": "ecommerce storefront",
+        "startup_mvp": "lean MVP scope",
+        "enterprise_architecture": "enterprise platform",
+    }
+    for variant, phrase in variants.items():
+        pitch = build_compliant_pitch(
+            email="founder@example.com", company="Example Co", country="US",
+            secret="s" * 40, lia_basis="", relevance=0.9,
+            pitch_variant=variant, legal_basis="can_spam_compliant",
+            public_business_context=True,
+        )
+        assert phrase.lower() in pitch["body_text"].lower()
+        assert "Registered UK Office" in pitch["body_text"]
+        assert "Unsubscribe:" in pitch["body_text"]
+        assert "unsubscribe" in pitch["body_html"].lower()
+
+
+def test_hunter_queries_cover_expanded_audience_profiles():
+    from core.hunter_discovery import QUERIES
+    joined = " ".join(QUERIES).lower()
+    for phrase in ("no website", "freelance developer", "startup looking",
+                   "shopify developer", "saas platform", "workflow automation"):
+        assert phrase in joined
+
+
+def test_pitch_includes_portfolio_truthful_audit_context_and_scope_price():
+    from core.sales_orchestrator import build_compliant_pitch
+    pitch = build_compliant_pitch(
+        email="contact@example.com", company="Example Services", country="US",
+        secret="s" * 40, lia_basis="Relevant B2B software services",
+        pitch_variant="custom_web_platform_mvp", legal_basis="can_spam_compliant",
+        public_business_context=True, website="https://example.com",
+        website_crawl_evidence={
+            "pages_crawled": 3, "business_content_verified": True,
+            "contact_page_urls": ["https://example.com/contact"],
+            "about_page_urls": ["https://example.com/about"],
+        },
+        base_price_usd=1000, sprint_price_usd=1250,
+    )
+    body = pitch["body_text"]
+    assert "https://ummehiba-agency-hq.vercel.app" in body
+    assert "https://example.com/contact" in body
+    assert "limited public-page review" in body
+    assert "$1,000" in body and "$1,250" in body
+    assert "not a full performance, security or conversion audit" in body
+    assert "Unsubscribe:" in body
+    assert "Ummehiba Enterprises" in pitch["body_html"]
+    assert "href=\"https://ummehiba-agency-hq.vercel.app\"" in pitch["body_html"]
+
+
+
+def test_publisher_domains_are_excluded_and_experience_businesses_get_booking_copy():
+    from core.hunter_discovery import MEDIA_NEWS_DOMAIN_SET
+    from core.sales_orchestrator import build_compliant_pitch
+    assert "nypost.com" in MEDIA_NEWS_DOMAIN_SET
+    pitch = build_compliant_pitch(
+        email="info@example.com", company="HorseXperiences", country="US",
+        secret="s" * 40, lia_basis="Relevant business services",
+        pitch_variant="experience_booking_platform", legal_basis="can_spam_compliant",
+        public_business_context=True,
+    )
+    assert "online booking experience" in pitch["subject"].lower()
+    assert "availability enquiries" in pitch["body_text"].lower()
+    assert "15-minute call" in pitch["body_text"]
+    assert "https://ummehiba-agency-hq.vercel.app" in pitch["body_text"]
+
+
+def test_pitch_uses_named_greeting_verified_site_observations_and_root_portfolio():
+    from core.sales_orchestrator import build_compliant_pitch
+    pitch = build_compliant_pitch(
+        email="info@example.com", company="Reliable Heating & Air", contact_name="Mr. Reliable",
+        country="US", secret="s" * 40, lia_basis="Relevant B2B software services",
+        pitch_variant="custom_web_platform_mvp", legal_basis="can_spam_compliant",
+        public_business_context=True,
+        website_crawl_evidence={
+            "pages_crawled": 2, "business_content_verified": True,
+            "verified_observations": ["the homepage source did not expose a standard mobile viewport tag"],
+            "contact_page_urls": ["https://example.com/contact"],
+        },
+        base_price_usd=1000, sprint_price_usd=1250,
+    )
+    assert pitch["body_text"].startswith("Hello Mr. Reliable,")
+    assert "mobile viewport tag" in pitch["body_text"]
+    assert "https://ummehiba-agency-hq.vercel.app" in pitch["body_text"]
+    assert "/Ummehiba" not in pitch["body_text"]
+    assert "AI receptionist" in pitch["body_text"]
+    assert "Hello Mr. Reliable," in pitch["body_html"]
