@@ -36,7 +36,10 @@ GENERIC_MAILBOXES = frozenset({"info", "hello", "contact", "sales", "team", "enq
 NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
     "legal", "dpa", "privacy", "dataprotection", "dispute", "dispute-notice",
     "abuse", "security", "postmaster", "billing", "invoices", "accounts-payable",
-    "noreply", "no-reply", "donotreply", "do-not-reply",
+    "noreply", "no-reply", "donotreply", "do-not-reply", "dpo", "dataprotectionofficer",
+    "privacyoffice", "support", "help", "customer-service", "customerservice",
+    "letters", "editorial", "newsroom", "dmca", "copyright", "press",
+    "careers", "jobs", "hr", "recruitment", "investorrelations",
 })
 SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "freelance", "self_employed", "self-employed", "individual"})
 
