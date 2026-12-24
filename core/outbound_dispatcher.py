@@ -553,6 +553,9 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                     claim["campaign_key"], claim.get("provider"), type(exc).__name__,
                 )
                 current = _now()
+                if sent < MAX_PER_RUN and len(candidates) > sent:
+                    sleep(MIN_GAP_SECONDS)
+                    current = _now()
                 continue
             details = _provider_error_details(exc, env)
             logger.error(
