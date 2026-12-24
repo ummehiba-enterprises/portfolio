@@ -47,6 +47,7 @@ def _persist_telemetry(db, payload: dict) -> bool:
         "discovered_count": payload["discovered"],
         "verified_ready_count": payload["staged"],
         "held_count": payload["rejected"],
+        "rejected_count": payload["rejected"],
         "mx_verified_count": payload["mx_verified"],
         "emails_sent_count": payload["cold_sent"] + payload["replies_sent"],
         "bounces_count": 0,
