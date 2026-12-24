@@ -89,6 +89,9 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
         crawler = None
         try:
             if not domain:
+                db.request("prospect_research_queue", method="PATCH",
+                    query="id=eq." + quote(str(record["id"]), safe=""),
+                    body={"status":"NO_WEBSITE"})
                 counts["incomplete"] += 1
                 _checkpoint_queue_progress(db, counts, started)
                 continue
