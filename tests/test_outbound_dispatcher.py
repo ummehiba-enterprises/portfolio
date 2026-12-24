@@ -274,6 +274,59 @@ def test_recent_provider_403_opens_circuit_before_any_send():
     assert result["provider_circuit_reason"]=="HTTP_403" and not calls
 
 
+def test_resend_403_falls_back_to_configured_authenticated_smtp(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    import core.deliverability_booster as booster
+    calls = []
+
+    def blocked_resend(*args):
+        raise DispatchError("error code: 1010", http_status=403)
+
+    def smtp_send(*args):
+        calls.append("smtp")
+        return "smtp:accepted-test"
+
+    monkeypatch.setattr(booster, "_send_resend", blocked_resend)
+    monkeypatch.setattr(dispatcher, "_send_smtp", smtp_send)
+    smtp_env = env(
+        SMTP_HOST="smtp.example.test", SMTP_PORT="465",
+        SMTP_USER="contact@ummehiba.agency", SMTP_PASSWORD="test-password",
+        SMTP_FROM_EMAIL="contact@ummehiba.agency",
+    )
+    db = FakeDB()
+    result = dispatch_batch([candidate()], db=db, env=smtp_env, sleep=lambda _: None)
+
+    assert result["sent"] == 1
+    assert result["resend_message_ids"] == ["smtp:accepted-test"]
+    assert calls == ["smtp"]
+    assert result["booster_status"] == "SMTP_FAILOVER"
+
+
+def test_resend_circuit_uses_smtp_only_when_full_credentials_exist(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+
+    class PreviouslyBlocked(FakeDB):
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table == "outbound_delivery_ledger" and "provider=eq.resend" in query:
+                return [{"provider": "resend", "error_details": {
+                    "http_status": 403, "error_message": "error code: 1010"
+                }}]
+            return super().request(table, method=method, query=query, body=body, prefer=prefer)
+
+    calls = []
+    monkeypatch.setattr(dispatcher, "_send_smtp", lambda *args: calls.append("smtp") or "smtp:circuit-test")
+    smtp_env = env(
+        SMTP_HOST="smtp.example.test", SMTP_PORT="465",
+        SMTP_USER="contact@ummehiba.agency", SMTP_PASSWORD="test-password",
+        SMTP_FROM_EMAIL="contact@ummehiba.agency",
+    )
+    result = dispatch_batch([candidate()], db=PreviouslyBlocked(), env=smtp_env, sleep=lambda _: None)
+
+    assert result["sent"] == 1
+    assert calls == ["smtp"]
+    assert result["booster_status"] == "SMTP_FAILOVER"
+
+
 def test_resend_request_uses_descriptive_user_agent_and_accept(monkeypatch):
     import json
     from core.outbound_dispatcher import _send_resend
