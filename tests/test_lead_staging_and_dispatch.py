@@ -264,3 +264,38 @@ def test_pitch_uses_named_greeting_verified_site_observations_and_root_portfolio
     assert "/Ummehiba" not in pitch["body_text"]
     assert "AI receptionist" in pitch["body_text"]
     assert "Hello Mr. Reliable," in pitch["body_html"]
+
+
+def test_publisher_domains_are_blocked_again_at_dispatch_time():
+    db = FakeDB()
+    lead = {
+        "lead_id": "legacy-publisher-row", "campaign_key": "legacy-publisher-row",
+        "email": "editor@nypost.com", "website": "https://nypost.com",
+        "source_reference": "https://nypost.com/contact",
+        "tier_label": "Autonomous AI Agent Suite", "target_budget": 2500,
+        "country": "US", "subject": "A truthful B2B proposal",
+        "text": "Relevant proposal.", "html": "<p>Relevant proposal.</p>",
+        "mx_verified": True, "outbound_approved": True,
+        "compliance": {"client_country": "US", "legal_basis": "can_spam_compliant",
+                       "business_relevance_score": 0.9, "subject_is_truthful": True},
+    }
+    env = {"ENABLE_AUTONOMOUS_OUTREACH": "true", "OUTBOUND_DISPATCHER_READY": "true",
+           "PUBLIC_SITE_URL": "https://ummehiba-agency-hq.vercel.app",
+           "UNSUBSCRIBE_HMAC_SECRET": "s" * 40,
+           "BUSINESS_POSTAL_ADDRESS": "71-75 Shelton Street, London, WC2H 9JQ",
+           "RESEND_API_KEY": "mock"}
+    calls = []
+    result = dispatch_batch([lead], db=db, env=env,
+                            mailer=lambda *args: calls.append(args) or "must-not-send",
+                            sleep=lambda _: None, now=datetime.now(timezone.utc))
+    assert result["sent"] == 0
+    assert result["eligible"] == 0
+    assert result["rejection_reasons"]["non_prospect_publisher_domain"] == 1
+    assert calls == []
+
+
+def test_delivery_status_does_not_equate_provider_acceptance_with_delivery():
+    from core.outbound_scheduler import _delivery_status_label
+    assert _delivery_status_label([]) == "ACCEPTED_BY_PROVIDER_LEDGER_UNRECONCILED"
+    assert _delivery_status_label([{"status": "SENT"}]) == "ACCEPTED_BY_PROVIDER"
+    assert _delivery_status_label([{"status": "DELIVERED"}]) == "DELIVERED"
