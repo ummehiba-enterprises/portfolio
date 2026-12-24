@@ -37,12 +37,12 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
     canonical=canonical_email(email); unsubscribe=_unsubscribe_url(canonical,secret)
     portfolio_url="https://ummehiba-agency-hq.vercel.app/Ummehiba"
     variants = {
-      "custom_web_platform_mvp": ("A website and booking platform idea for {company}", "We build conversion-focused business websites, customer portals and booking workflows. For a service business, that can mean clearer service pages, quote requests and online booking without manual back-and-forth."),
-      "full_stack_saas": ("A customer portal or SaaS platform idea for {company}", "We design and build customer portals and SaaS platforms with accounts, dashboards, workflows and integrations, scoped around the product your team actually needs."),
-      "ai_agent_suite": ("An AI workflow automation idea for {company}", "We build AI-assisted workflows that reduce repetitive admin and customer-service work, connect existing tools and keep important decisions under human control."),
-      "ecommerce_solution": ("An ecommerce improvement idea for {company}", "We build ecommerce experiences with clearer product discovery, checkout, inventory connections and order workflows, based on the store's current setup."),
-      "startup_mvp": ("A practical MVP build plan for {company}", "We help founders turn a product idea into a focused MVP, define the first user journey and prioritize the features needed to validate it."),
-      "enterprise_architecture": ("A platform integration idea for {company}", "We plan and build business platforms with integrations, permissions, data flows and staged delivery for teams that need maintainable systems."),
+      "custom_web_platform_mvp": ("A website and booking platform idea for {company}", "We build conversion-focused business websites, customer portals and a booking platform with practical booking workflows. For a service business, that can mean clearer service pages, quote requests and online booking without manual back-and-forth."),
+      "full_stack_saas": ("A customer portal or SaaS platform idea for {company}", "We design and build a customer portal or SaaS platform with accounts, dashboards, workflows and integrations, scoped around the product your team actually needs."),
+      "ai_agent_suite": ("An AI workflow automation idea for {company}", "We build an AI-agent workflow that reduces repetitive admin and customer-service work, connects existing tools and keeps important decisions under human control."),
+      "ecommerce_solution": ("An ecommerce improvement idea for {company}", "We build an ecommerce storefront with clearer product discovery, checkout, inventory connections and order workflows, based on the store's current setup."),
+      "startup_mvp": ("A practical MVP build plan for {company}", "We help founders define a lean MVP scope, map the first user journey and prioritize the features needed to validate the product idea."),
+      "enterprise_architecture": ("A platform integration idea for {company}", "We plan and build an enterprise platform with integrations, permissions, data flows and staged delivery for teams that need maintainable systems."),
     }
     selected = variants.get(str(pitch_variant or "").lower())
     subject = selected[0].format(company=company) if selected else f"A practical software improvement idea for {company}"
