@@ -186,9 +186,9 @@ def _provider_error_details(exc: Exception, env: dict) -> dict:
         if isinstance(value, str) and len(value) >= 8:
             message = message.replace(value, "[REDACTED]")
     message = __import__("re").sub(
-        r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", "[REDACTED_EMAIL]", message, flags=__import__("re").I
+        r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", "[REDACTED_EMAIL]", message, flags=__import__("re").I
     )
-    message = __import__("re").sub(r"(?i)bearer\\s+\\S+", "Bearer [REDACTED]", message)
+    message = __import__("re").sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", message)
     return {
         "error_type": type(exc).__name__,
         "error_message": message[:500],
