@@ -118,7 +118,7 @@ def test_validation_returns_exact_suppression_and_permission_codes():
 
 
 def test_non_commercial_role_mailboxes_are_never_outreach_targets():
-    for mailbox in ("legal", "dpa", "privacy", "dispute-notice", "abuse", "security", "billing", "noreply"):
+    for mailbox in ("legal", "dpa", "privacy", "dispute-notice", "abuse", "security", "billing", "noreply", "dpo", "support", "help", "letters", "editorial", "dmca", "press", "careers", "jobs"):
         with pytest.raises(PermissionGateError, match="NON_COMMERCIAL_ROLE_MAILBOX"):
             verify_permission(corporate_lia(f"{mailbox}@example.co.uk"))
 
