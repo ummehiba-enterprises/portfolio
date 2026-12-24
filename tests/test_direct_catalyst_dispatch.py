@@ -138,7 +138,7 @@ def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_ha
         "BUSINESS_POSTAL_ADDRESS": "71-75 Shelton Street, Covent Garden, London, WC2H 9JQ, United Kingdom",
     }
     for i in (1, 2):
-        email = f"buyer{i}@business.example"
+        email = f"buyer{i}@business{i}.example"
         db.leads.append({
             "id": f"lead-{i}", "canonical_email": email, "tier_key": "professional", "client_country": "US",
             "tier_label": dispatcher.TIERS[2], "recommended_quote_usd": 1500 + i,
@@ -184,8 +184,8 @@ def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_ha
     assert gaps == [120]
     assert all(row["status"] == "SENT" for row in db.ledger)
     assert {row["recipient_hash"] for row in db.ledger} == {
-        dispatcher.email_hash("buyer1@business.example"),
-        dispatcher.email_hash("buyer2@business.example"),
+        dispatcher.email_hash("buyer1@business1.example"),
+        dispatcher.email_hash("buyer2@business2.example"),
     }
 
 
