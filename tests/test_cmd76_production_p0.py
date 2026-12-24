@@ -63,10 +63,11 @@ def test_queue_rotation_orders_oldest_attempt_first_and_checkpoints_every_outcom
     result = process_researched_queue(db, {}, limit=1)
     assert result["processed"] == 1
     assert "order=last_processed_at.asc.nullsfirst,created_at.asc" in db.query
-    assert len(db.patches) == 2  # atomic claim plus final attempt checkpoint
-    assert all("last_processed_at" in body for _, body in db.patches)
-    assert db.patches[0][1]["last_processed_at"] != db.patches[1][1]["last_processed_at"]
-    assert any(body.get("status") == "NO_WEBSITE" for _, body in db.patches)
+    assert len(db.patches) == 3  # atomic claim, terminal status, final attempt checkpoint
+    assert "last_processed_at" in db.patches[0][1]
+    assert db.patches[0][1]["last_processed_at"] != db.patches[2][1]["last_processed_at"]
+    assert db.patches[1][1]["status"] == "NO_WEBSITE"
+    assert "last_processed_at" in db.patches[2][1]
 
 def test_payment_invoice_and_ipn_share_the_same_persisted_contract():
     root = __import__("pathlib").Path(__file__).resolve().parents[1]
