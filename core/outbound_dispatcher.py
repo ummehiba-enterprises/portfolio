@@ -272,7 +272,16 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
         if not claim:
             skipped += 1; errors.append("QUEUED_REPLY_CLAIM_LOST"); continue
         try:
-            message_id = sender(candidate, headers, env)
+            try:
+                message_id = sender(candidate, headers, env)
+            except Exception as resend_exc:
+                if mailer is not None or force_smtp or not _smtp_configured(env) or not _is_resend_edge_rejection(resend_exc):
+                    raise
+                logger.warning("Queued reply Resend rejection HTTP %s; failing over to configured SMTP", getattr(resend_exc, "http_status", None))
+                db.request("outbound_delivery_ledger", method="PATCH",
+                    query="id=eq."+quote(str(row["id"]),safe="")+"+&status=eq.CLAIMED".replace("+", ""),
+                    body={"provider":"smtp"})
+                message_id = _send_smtp(candidate, headers, env)
             db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
