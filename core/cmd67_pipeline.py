@@ -85,13 +85,14 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
         logger.info("[QUEUE ENRICH] id=%s missing=%s status=%s", record.get("id"), missing, record.get("status"))
         counts["processed"] += 1
         domain = str(record.get("domain") or record.get("website_url") or "").strip()
-        if not domain:
-            counts["incomplete"] += 1
-            _checkpoint_queue_progress(db, counts, started)
-            continue
-        operation = "crawl_public_contact_pages"
+        operation = "validate_domain"
         crawler = None
         try:
+            if not domain:
+                counts["incomplete"] += 1
+                _checkpoint_queue_progress(db, counts, started)
+                continue
+            operation = "crawl_public_contact_pages"
             crawler = DomainContactCrawler(
                 http_get or __import__("core.hunter_discovery", fromlist=["_http"])._http,
                 deadline=deadline,
@@ -205,7 +206,7 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
                     "prospect_research_queue", method="PATCH",
                     query="id=eq." + quote(str(record["id"]), safe="") +
                           "&last_processed_at=eq." + quote(claim_timestamp, safe=""),
-                    body={"last_processed_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()},
+                    body={"last_processed_at": datetime.now(timezone.utc).isoformat()},
                 )
             except Exception as checkpoint_exc:
                 logger.error("[QUEUE ROTATION] timestamp update failed id=%s error=%s",
