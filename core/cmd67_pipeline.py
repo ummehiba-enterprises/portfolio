@@ -5,6 +5,7 @@ import logging
 import re
 import time
 import traceback
+from datetime import datetime, timezone
 from collections import Counter
 from urllib.parse import quote
 
@@ -55,7 +56,7 @@ def _claim_queue_record(db, record):
         return None
     previous = record.get("last_processed_at")
     predicate = "last_processed_at=is.null" if not previous else "last_processed_at=eq." + quote(str(previous), safe="")
-    claimed_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+    claimed_at = datetime.now(timezone.utc).isoformat()
     rows = db.request(
         "prospect_research_queue", method="PATCH",
         query="id=eq." + quote(record_id, safe="") + "&" + predicate,
