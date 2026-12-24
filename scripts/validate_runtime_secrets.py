@@ -103,7 +103,7 @@ def main() -> int:
     ok = True
     values = {name: os.getenv(name, "").strip() for name in (
         "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "RESEND_API_KEY",
-        "SENDER_EMAIL", "RESEND_FROM_EMAIL", "DISCORD_BOSS_WEBHOOK_URL",
+        "SENDER_EMAIL", "RESEND_FROM_EMAIL", "GMAIL_USER", "GMAIL_APP_PASSWORD", "DISCORD_BOSS_WEBHOOK_URL",
         "DISCORD_DEAL_WEBHOOK_URL", "SERPAPI_API_KEY", "NOWPAYMENTS_API_KEY",
         "NOWPAYMENTS_IPN_SECRET", "DEAL_APPROVAL_HMAC_SECRET",
     )}
@@ -134,6 +134,11 @@ def main() -> int:
     resend = values["RESEND_API_KEY"]
     resend_ok = resend.startswith("re_") and len(resend) > 8
     ok &= report("RESEND_API_KEY", resend_ok, "expected re_ prefix" if resend_ok else "missing or invalid format")
+    gmail_user_ok = email_ok(values["GMAIL_USER"])
+    gmail_password_ok = bool(values["GMAIL_APP_PASSWORD"])
+    ok &= report("GMAIL_USER", gmail_user_ok, "valid sender mailbox" if gmail_user_ok else "missing or invalid Gmail mailbox")
+    ok &= report("GMAIL_APP_PASSWORD", gmail_password_ok, "present" if gmail_password_ok else "missing")
+    
     sender = values["SENDER_EMAIL"] or values["RESEND_FROM_EMAIL"]
     sender_ok = email_ok(sender)
     both_set = all(email_ok(values[n]) for n in ("SENDER_EMAIL", "RESEND_FROM_EMAIL") if values[n])
