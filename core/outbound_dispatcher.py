@@ -141,7 +141,7 @@ def _send_resend(candidate:dict,headers:dict,env:dict)->str:
     if not api_key or not sender: raise DispatchError("Resend API key or verified sender is missing")
     if sender.split("<")[-1].split(">")[0].strip().lower() not in {"ummehiba290@gmail.com","contact@ummehiba.agency"}: raise DispatchError("Sender identity is not an approved Ummehiba address")
     payload={"from":sender,"to":[candidate["email"]],"subject":candidate["subject"],"html":candidate["html"],"text":candidate["text"],"headers":headers}
-    req=Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),method="POST",headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"})
+    req=Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),method="POST",headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json","Accept":"application/json","User-Agent":"UmmeHibaEngine/1.0 (+https://ummehiba-agency-hq.vercel.app)"})
     try:
         with urlopen(req,timeout=20) as response: result=json.loads(response.read())
     except HTTPError as exc:
