@@ -737,7 +737,7 @@ class HunterDiscoveryEngine:
             role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
             found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
                 "tier_key":"starter" if no_website else "professional",
-                "pitch_variant":"custom_web_platform_mvp" if no_website else None,
+                "pitch_variant": result.get("pitch_variant") or ("custom_web_platform_mvp" if no_website else None),
                 "scope_label":"Custom Web Platform MVP" if no_website else None,
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
