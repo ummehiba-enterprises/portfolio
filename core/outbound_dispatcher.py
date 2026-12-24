@@ -279,7 +279,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
                     raise
                 logger.warning("Queued reply Resend rejection HTTP %s; failing over to configured SMTP", getattr(resend_exc, "http_status", None))
                 db.request("outbound_delivery_ledger", method="PATCH",
-                    query="id=eq."+quote(str(row["id"]),safe="")+"+&status=eq.CLAIMED".replace("+", ""),
+                    query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED",
                     body={"provider":"smtp"})
                 message_id = _send_smtp(candidate, headers, env)
             db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
