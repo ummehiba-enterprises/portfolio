@@ -39,7 +39,7 @@ def env(**overrides):
     value={"ENABLE_AUTONOMOUS_OUTREACH":"true","OUTBOUND_DISPATCHER_READY":"true",
       "PUBLIC_SITE_URL":"https://example.com","UNSUBSCRIBE_HMAC_SECRET":"u"*40,
       "BUSINESS_POSTAL_ADDRESS":"71-75 Shelton Street, London, WC2H 9JQ",
-      "RESEND_API_KEY":"re_test","RESEND_FROM_EMAIL":"sales@example.com"}
+      "RESEND_API_KEY":"re_test","RESEND_FROM_EMAIL":"contact@ummehiba.agency"}
     value.update(overrides); return value
 
 def test_disabled_by_default_never_calls_mailer():
