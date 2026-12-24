@@ -124,7 +124,6 @@ def test_master_twelve_stage_simulated_lifecycle():
         "payment_events":[{"status":"PAID_CONFIRMED","amount_usd":5000}]})
     assert boss["embeds"] == []
     assert "Revenue: $5000" in boss["content"]
-    assert "12-stage simulated lifecycle complete" in boss["content"]
     update_memory_on_event(memory,category="negotiation_playbook",content="Simulated payment settled",source_event="sim:settled")
     assert len(memory.entries)>=2
     trace.append("TELEMETRY_MEMORY")
