@@ -1,0 +1,70 @@
+name: Gmail SMTP Self Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gmail-smtp-self-test
+  cancel-in-progress: false
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify Gmail SMTP delivery to the account owner only
+        run: |
+          python - <<'PY'
+          import os
+          import smtplib
+          from email.message import EmailMessage
+          from email.utils import make_msgid
+
+          sender = os.environ.get("GMAIL_USER", "").strip().lower()
+          password = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
+          recipient = "ummehiba290@gmail.com"
+
+          if sender != recipient:
+              raise SystemExit("FAIL: GMAIL_USER must exactly match the self-test recipient.")
+          if not password:
+              raise SystemExit("FAIL: GMAIL_APP_PASSWORD is missing.")
+
+          message = EmailMessage()
+          message["From"] = sender
+          message["To"] = recipient
+          message["Subject"] = "Ummehiba Engine Gmail SMTP self-test"
+          message["Message-ID"] = make_msgid(domain="gmail.com")
+          message.set_content(
+              "This is the authorized one-message Gmail SMTP connectivity test. "
+              "No external prospect was contacted."
+          )
+
+          with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
+              smtp.ehlo()
+              smtp.starttls()
+              smtp.ehlo()
+              smtp.login(sender, password)
+              code, response = smtp.mail(sender)
+              if code != 250:
+                  raise SystemExit(f"FAIL: SMTP MAIL response {code} {response!r}")
+              code, response = smtp.rcpt(recipient)
+              if code not in (250, 251):
+                  raise SystemExit(f"FAIL: SMTP RCPT response {code} {response!r}")
+              code, response = smtp.data(message.as_bytes())
+              response_text = response.decode("utf-8", "replace") if isinstance(response, bytes) else str(response)
+              print(f"SMTP_RESPONSE_CODE={code}")
+              print(f"SMTP_RESPONSE={response_text[:300]}")
+              print(f"MESSAGE_ID={message['Message-ID']}")
+              if code != 250:
+                  raise SystemExit("FAIL: Gmail did not accept the message DATA.")
+          print("RESULT=GMAIL_SMTP_ACCEPTED; check the recipient inbox to confirm delivery.")
+          PY
