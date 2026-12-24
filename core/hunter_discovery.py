@@ -639,7 +639,10 @@ class HunterDiscoveryEngine:
         """Try DDG briefly, then use paid search only when the free source is empty."""
         ddg_results = []
         ddg_empty_streak = 0
-        queries = tuple(QUERIES)
+        city, _lat, _lon, _country = OverpassDirectEmailExtractor.HUBS[
+            int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
+        ]
+        queries = tuple(query.replace("{city}", city) for query in QUERIES)
         for query in queries:
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 break
@@ -735,9 +738,18 @@ class HunterDiscoveryEngine:
                 logger.info("[HUNTER REJECT] source=%s domain=%s email_present=%s reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain, bool(email))
                 continue
             role_relevance, role_evidence = _infer_role_relevance(result, website_evidence, email=email)
+            service_text = " ".join(str(result.get(key) or "") for key in ("title", "snippet", "niche", "business_category")).lower()
+            inferred_variant = (
+                "ecommerce_solution" if any(term in service_text for term in ("ecommerce", "e-commerce", "shopify", "online store")) else
+                "ai_agent_suite" if any(term in service_text for term in ("ai automation", "workflow automation", "automation")) else
+                "startup_mvp" if any(term in service_text for term in ("startup", "founder", "mvp", "idea stage")) else
+                "full_stack_saas" if any(term in service_text for term in ("saas", "app", "customer portal", "software platform")) else
+                "enterprise_architecture" if "enterprise" in service_text else
+                "custom_web_platform_mvp" if any(term in service_text for term in ("website", "web design", "booking", "no website", "plumber", "electrician")) else None
+            )
             found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
                 "tier_key":"starter" if no_website else "professional",
-                "pitch_variant": result.get("pitch_variant") or ("custom_web_platform_mvp" if no_website else None),
+                "pitch_variant": result.get("pitch_variant") or inferred_variant or ("custom_web_platform_mvp" if no_website else None),
                 "scope_label":"Custom Web Platform MVP" if no_website else None,
                 "price_range_usd":[1000,1500] if no_website else None,
                 "business_relevance_score":0.8,
