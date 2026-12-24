@@ -50,6 +50,18 @@ def _log_queue_diagnostics(db):
 
 def canonical_email(value:str)->str: return value.strip().lower()
 
+def _delivery_status_label(rows: list[dict]) -> str:
+    """Distinguish SMTP/provider acceptance from independently confirmed delivery."""
+    if not rows:
+        return "ACCEPTED_BY_PROVIDER_LEDGER_UNRECONCILED"
+    ledger_status = str(rows[0].get("status") or "").upper()
+    if ledger_status == "DELIVERED":
+        return "DELIVERED"
+    if ledger_status == "SENT":
+        return "ACCEPTED_BY_PROVIDER"
+    return ledger_status or "UNKNOWN"
+
+
 def eligible_to_dispatch(email:str,*,suppression_rows:list[Mapping[str,Any]],recent_dispatches:list[Mapping[str,Any]],rate_limit_rows:list[Mapping[str,Any]],now:datetime|None=None,run_dispatch_count:int=0)->tuple[bool,str]:
     import hashlib
     from datetime import timedelta
@@ -148,7 +160,7 @@ def main()->int:
             )
             delivery_statuses.append({
                 "message_id": message_id,
-                "status": str(rows[0].get("status") or "SENT") if rows else "SENT",
+                "status": _delivery_status_label(rows),
             })
         result["delivery_statuses"] = delivery_statuses
         dispatch_summary = {
