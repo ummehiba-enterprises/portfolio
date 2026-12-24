@@ -35,18 +35,27 @@ def _unsubscribe_url(email:str,secret:str)->str:
     return f"{UNSUBSCRIBE_BASE}?email={quote(canonical_email(email))}&token={token}"
 def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False,corporate_subscriber_verified:bool=False,public_business_context:bool=True,public_founder_context:bool=False)->dict:
     canonical=canonical_email(email); unsubscribe=_unsubscribe_url(canonical,secret)
-    subject=f"A practical platform improvement idea for {company}"
+    variants = {
+      "custom_web_platform_mvp": ("A website and booking platform idea for {company}", "A focused website or booking platform can help customers understand your services, request quotes and book without back-and-forth. We can scope a practical Custom Web Platform MVP around the workflow your business needs."),
+      "full_stack_saas": ("An app platform idea for {company}", "If you need an app or customer portal, we can plan a Full-Stack SaaS build with accounts, workflows, integrations and an architecture that can grow with usage."),
+      "ai_agent_suite": ("An automation idea for {company}", "If repetitive admin or customer workflows take time, we can map an AI-agent workflow with integrations, measurable hand-offs and clear human controls."),
+      "ecommerce_solution": ("An ecommerce build idea for {company}", "We can scope an ecommerce storefront with product discovery, checkout, inventory connections and the operational workflows your team needs."),
+      "startup_mvp": ("A lean MVP plan for {company}", "If you are validating an early product idea, we can turn the core user journey into a lean MVP scope and prioritize the first build around what needs testing."),
+      "enterprise_architecture": ("A platform architecture idea for {company}", "For a larger operation, we can map integrations, permissions, data flows and staged architecture for a maintainable enterprise platform."),
+    }
+    selected = variants.get(str(pitch_variant or "").lower())
+    subject = selected[0].format(company=company) if selected else f"A practical platform improvement idea for {company}"
+    message = selected[1] if selected else "We help businesses scope and deliver reliable web platforms and workflow automation. I noticed a potentially relevant opportunity to improve your digital operations;"
     compliance={"email":canonical,"client_country":country,"lia_basis":lia_basis,"legal_basis":legal_basis,"corporate_subscriber_verified":corporate_subscriber_verified,"business_relevance_score":relevance,
       "public_business_context":public_business_context,"public_founder_context":public_founder_context,"subject":subject,"subject_is_truthful":True,"unsubscribe_functional":True}
     ok,jurisdiction,_headers,reason=evaluate_compliance(compliance,postal_address=REGISTERED_UK_OFFICE)
     if not ok: raise LeadStagingError(f"COMPLIANCE_BLOCK:{jurisdiction}:{reason}")
     basis_notice = (f"Where applicable, this targeted B2B outreach is based on a documented legitimate-interest assessment: {lia_basis}. You can object at any time using the opt-out below.") if legal_basis in {"legitimate_interest", "legitimate_interest_pecr"} else ("This is a commercial message. You can opt out at any time using the link below." if legal_basis == "can_spam_compliant" else "You are receiving this because your business previously requested or authorized contact.")
     transparency = ("This message is addressed to your publicly listed professional contact. We use your business contact details only for relevant B2B communication; you can object at any time.\n\n" if transparency_notice else "")
-    text=(f"Hello {company} team,\n\nWe help businesses scope and deliver reliable web platforms and workflow automation. "
-      "I noticed a potentially relevant opportunity to improve your digital operations; if useful, I can share a short, no-obligation scope outline.\n\n"
+    text=(f"Hello {company} team,\n\n{message} If useful, I can share a short, no-obligation scope outline or arrange a brief call.\n\n"
       f"{transparency}{basis_notice}\n\n"
       f"Ummehiba Enterprises\nRegistered UK Office: {REGISTERED_UK_OFFICE}\nReply STOP to unsubscribe.\nUnsubscribe: {unsubscribe}")
-    html_body=(f"<p>Hello {company} team,</p><p>We help businesses scope and deliver reliable web platforms and workflow automation. I noticed a potentially relevant opportunity to improve your digital operations; if useful, I can share a short, no-obligation scope outline.</p>"
+    html_body=(f"<p>Hello {company} team,</p><p>{message} If useful, I can share a short, no-obligation scope outline or arrange a brief call.</p>"
       + (f"<p>{transparency.strip()}</p>" if transparency_notice else "")
       + f"<p>{basis_notice}</p><p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p>Reply STOP to unsubscribe. <a href=\"{unsubscribe}\">Unsubscribe</a></p>")
     if pitch_variant=="custom_web_platform_mvp":
