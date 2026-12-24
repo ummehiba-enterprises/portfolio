@@ -1,0 +1,67 @@
+from datetime import datetime, timezone
+
+from core.cmd67_pipeline import process_researched_queue
+from core.outbound_dispatcher import DispatchError, _provider_error_details
+from scripts.run_sales_engine import _persist_telemetry
+
+
+class TelemetryDB:
+    def __init__(self):
+        self.calls = []
+
+    def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+        self.calls.append((table, method, query, body, prefer))
+        return [{"run_id": body["run_id"]}]
+
+
+def test_sales_run_telemetry_upsert_uses_run_id_conflict_target():
+    db = TelemetryDB()
+    payload = {
+        "run_id": "run-123", "discovered": 10, "staged": 2, "rejected": 8,
+        "mx_verified": 2, "cold_sent": 1, "replies_sent": 0, "status": "PARTIAL",
+    }
+    assert _persist_telemetry(db, payload) is True
+    table, method, query, body, prefer = db.calls[0]
+    assert table == "sales_engine_runs" and method == "POST"
+    assert query == "on_conflict=run_id"
+    assert body["discovered_count"] == 10
+    assert body["rejected_count"] == 8
+    assert "resolution=merge-duplicates" in prefer
+
+
+def test_provider_failure_details_are_actionable_and_redacted():
+    exc = DispatchError(
+        "Resend rejected contact@example.com using secret-resend-key",
+        http_status=403, provider_code="domain_not_verified",
+    )
+    details = _provider_error_details(exc, {"RESEND_API_KEY": "secret-resend-key"})
+    assert details["error_type"] == "DispatchError"
+    assert details["http_status"] == 403
+    assert details["provider_code"] == "domain_not_verified"
+    assert "secret-resend-key" not in details["error_message"]
+    assert "contact@example.com" not in details["error_message"]
+
+
+class RotationDB:
+    def __init__(self):
+        self.patches = []
+        self.query = ""
+
+    def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+        if method == "GET":
+            self.query = query
+            return [{
+                "id": "queue-1", "status": "RESEARCHED", "domain": None,
+                "last_processed_at": None, "created_at": "2026-01-01T00:00:00Z",
+            }]
+        self.patches.append((query, body))
+        return [body]
+
+
+def test_queue_rotation_orders_oldest_attempt_first_and_checkpoints_every_outcome():
+    db = RotationDB()
+    result = process_researched_queue(db, {}, limit=1)
+    assert result["processed"] == 1
+    assert "order=last_processed_at.asc.nullsfirst,created_at.asc" in db.query
+    assert len(db.patches) == 2  # atomic claim plus final attempt checkpoint
+    assert all("last_processed_at" in body for _, body in db.patches)
