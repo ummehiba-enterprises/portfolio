@@ -428,6 +428,9 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     current = _now()
     provider_circuit_open = False
     smtp_failover_used = force_smtp
+    # Re-check publisher exclusions at dispatch time so stale READY rows cannot
+    # bypass a newer discovery-source filter.
+    from core.hunter_discovery import _host, _is_non_prospect_publisher
     for candidate in candidates[:20]:
         if sent>=MAX_PER_RUN: break
         def reject(reason):
@@ -436,6 +439,11 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             rejected += 1
             rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
             logger.info("dispatch_rejected run_id=%s lead_id=%s reason=%s", run_id, candidate.get("lead_id"), reason)
+        candidate_host = _host(str(candidate.get("website") or candidate.get("source_reference") or ""))
+        email_host = canonical_email(str(candidate.get("email") or "")).rsplit("@", 1)[-1]
+        if _is_non_prospect_publisher(candidate_host) or _is_non_prospect_publisher(email_host):
+            reject("non_prospect_publisher_domain")
+            continue
         if not candidate.get("subject"):
             reject("missing_subject"); continue
         if not candidate.get("text") or not candidate.get("html"):
@@ -547,10 +555,12 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                 # classify it as skipped or trigger a retry that could duplicate outreach.
                 sent += 1
                 errors.append("LEDGER_FINALIZATION_FAILED")
+                details = _provider_error_details(exc, env)
                 logger.error(
                     "[DISPATCH] provider accepted message but SENT ledger finalization failed "
-                    "campaign=%s provider=%s error_type=%s",
-                    claim["campaign_key"], claim.get("provider"), type(exc).__name__,
+                    "campaign=%s provider=%s error_type=%s error_message=%s",
+                    claim["campaign_key"], claim.get("provider"),
+                    details["error_type"], details["error_message"],
                 )
                 current = _now()
                 if sent < MAX_PER_RUN and len(candidates) > sent:
