@@ -34,6 +34,32 @@ QUERIES = (
     "B2B SaaS agency founder custom software",
 )
 PERSONAL_DOMAINS = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com"}
+# Publisher/editorial sites are not business prospects; these were observed in noisy search results.
+MEDIA_NEWS_DOMAINS = [
+    "dailymail.co.uk",
+    "forbes.com",
+    "healthline.com",
+    "bbc.com",
+    "bbc.co.uk",
+    "cnn.com",
+    "nytimes.com",
+    "theguardian.com",
+    "reuters.com",
+    "bloomberg.com",
+    "huffpost.com",
+    "buzzfeed.com",
+    "vice.com",
+    "medium.com",
+    "wikipedia.org",
+    "reddit.com",
+    "youtube.com",
+    "facebook.com",
+    "twitter.com",
+    "instagram.com",
+    "linkedin.com",
+    "tiktok.com"
+]
+MEDIA_NEWS_DOMAIN_SET = frozenset(MEDIA_NEWS_DOMAINS)
 logger = logging.getLogger(__name__)
 
 
@@ -94,6 +120,28 @@ def _http(url: str, *, timeout: float = 3.5, max_bytes: int = 1_000_000) -> str:
 def _host(url: str) -> str:
     parsed = urlparse(url if "://" in url else "https://" + url)
     return (parsed.hostname or "").lower().removeprefix("www.")
+
+
+def _is_non_prospect_publisher(host: str) -> bool:
+    host = str(host or "").lower().removeprefix("www.")
+    return any(host == domain or host.endswith("." + domain) for domain in MEDIA_NEWS_DOMAIN_SET)
+
+
+def _filter_media_news_sources(rows: list[dict]) -> list[dict]:
+    """Remove news, media and social hosts before discovery/persistence counters."""
+    accepted = []
+    removed = 0
+    for row in rows or []:
+        candidate_url = row.get("url") or row.get("website") or row.get("source_reference") or ""
+        host = _host(str(candidate_url)) if candidate_url else ""
+        if _is_non_prospect_publisher(host):
+            removed += 1
+            continue
+        accepted.append(row)
+    if removed:
+        logger.info("[SOURCE FILTER] removed %s media/social domains", removed)
+    return accepted
+
 
 
 def _safe_log_url(url: str) -> str:
@@ -550,7 +598,7 @@ class HunterDiscoveryEngine:
                     continue
                 if host == seed["directory_domain"] or host.endswith("." + seed["directory_domain"]):
                     continue
-                if is_blocked_domain(host) or host in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS or any(host.endswith("." + x) for x in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS):
+                if is_blocked_domain(host) or _is_non_prospect_publisher(host) or host in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS or any(host.endswith("." + x) for x in GlobalCommercialSeedCatalog.EXCLUDED_HOSTS):
                     continue
                 if host in seen_hosts or host.endswith((".gov", ".edu", ".invalid")):
                     continue
@@ -607,13 +655,17 @@ class HunterDiscoveryEngine:
             key = host or ("osm:" + canonical_email(row.get("email", "")))
             if key and key not in unique and not is_blocked_domain(host) and not any(host.endswith(x) for x in (".gov", ".edu")):
                 unique[key] = row
-        return list(unique.values())
+        return _filter_media_news_sources(list(unique.values()))
 
     def _extract(self, result: dict) -> list[dict]:
         self._last_extract_rejections = []
         url=result.get("url") or ""
         host=_host(url) if url else ""
         title=result.get("title") or host or "Local commercial business"
+        if _is_non_prospect_publisher(host):
+            self._last_extract_rejections.append("NON_BUSINESS_PUBLISHER")
+            logger.info("[HUNTER REJECT] source=%s domain=%s reason=NON_BUSINESS_PUBLISHER", result.get("source") or "unknown", host)
+            return []
         crawler = DomainContactCrawler(self._fetch, deadline=self.deadline) if url else None
         crawled_emails = crawler.crawl(url) if crawler else []
         if crawler:
@@ -721,7 +773,9 @@ class HunterDiscoveryEngine:
                         Counter(rejected).most_common(5))
 
         def process(results):
-            # Telemetry covers raw discovered leads before extraction/rejection,
+            # Filter publishers before any discovery, jurisdiction, queue or source counters.
+            results = _filter_media_news_sources(results)
+            # Telemetry covers accepted business prospects before extraction/rejection,
             # including leads that never produce an email address.
             jurisdiction_counts.update(_count_hunter_jurisdictions(results))
             # Queue every grounded business prospect separately from the strictly

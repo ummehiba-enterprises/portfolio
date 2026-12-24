@@ -39,6 +39,59 @@ def test_overpass_direct_no_website_business_is_extracted():
     assert result[0]["price_range_usd"] == [1000, 1500]
 
 
+def test_media_news_domain_filter_removes_all_requested_hosts_before_counts(caplog):
+    expected = {
+        "dailymail.co.uk", "forbes.com", "healthline.com", "bbc.com",
+        "bbc.co.uk", "cnn.com", "nytimes.com", "theguardian.com",
+        "reuters.com", "bloomberg.com", "huffpost.com", "buzzfeed.com",
+        "vice.com", "medium.com", "wikipedia.org", "reddit.com",
+        "youtube.com", "facebook.com", "twitter.com", "instagram.com",
+        "linkedin.com", "tiktok.com",
+    }
+    assert set(hunter_discovery.MEDIA_NEWS_DOMAINS) == expected
+    rows = [
+        {"url": f"https://www.{domain}/article", "title": domain}
+        for domain in sorted(expected)
+    ]
+    rows.extend([
+        {"url": "https://news.bbc.co.uk/story", "title": "BBC subdomain"},
+        {"url": "https://clinic.example/contact", "title": "Clinic"},
+    ])
+    with caplog.at_level("INFO"):
+        filtered = hunter_discovery._filter_media_news_sources(rows)
+    assert [row["title"] for row in filtered] == ["Clinic"]
+    assert "[SOURCE FILTER] removed 23 media/social domains" in caplog.text
+
+
+def test_discovery_sources_drop_known_editorial_publishers():
+    engine = hunter_discovery.HunterDiscoveryEngine(db=FakeDB(), env={})
+    batches = iter([
+        [
+            {"url": "https://www.forbes.com/article", "title": "Forbes article", "source": "duckduckgo"},
+            {"url": "https://clinic.example", "title": "Clinic Example", "source": "duckduckgo"},
+        ],
+        [],
+        [],
+    ])
+    engine._ddg = lambda query: next(batches, [])
+    results = engine._sources()
+    assert [row["title"] for row in results] == ["Clinic Example"]
+
+
+def test_extractor_rejects_editorial_publisher_before_crawling():
+    def unexpected_fetch(url, *, timeout):
+        raise AssertionError("publisher domain must be rejected before crawling")
+
+    engine = hunter_discovery.HunterDiscoveryEngine(
+        db=FakeDB(), env={}, http_get=unexpected_fetch
+    )
+    assert engine._extract({
+        "url": "https://healthline.com", "title": "Healthline",
+        "source": "duckduckgo",
+    }) == []
+    assert engine._last_extract_rejections == ["NON_BUSINESS_PUBLISHER"]
+
+
 def test_mailto_parser_extracts_clean_addresses_and_removes_query():
     html = (
         '<a href="mailto:info%40clinic.example?subject=Inquiry">Email</a>'
@@ -49,34 +102,57 @@ def test_mailto_parser_extracts_clean_addresses_and_removes_query():
     ]
 
 
-def test_discord_report_has_thirteen_stage_structure_and_eight_agent_health():
+def test_discord_report_uses_compact_professional_format_and_website_link():
     report = build_production_sales_cycle_report({
-        "run_id": "test-run", "status": "PARTIAL", "discovered": 4, "rejected": 1,
-        "staged": 3, "mx_verified": 3, "cold_sent": 0, "replies_sent": 0,
-        "suppressed": 0, "duplicates_dropped": 1,
-        "agents": {name: "OK" for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement","Booster","Catalyst")},
-        "stages": {"stage_" + str(i): "HEALTHY" for i in range(1, 14)},
-        "payment_events": [{"status": "PAID_CONFIRMED", "amount_usd": 199, "payment_id": "tx-123"}],
+        "run_id": "test-run", "status": "PARTIAL", "discovered": 4,
+        "qualified": 2, "staged": 2, "sent": 1, "revenue": "0.00",
+        "passed_li": 1, "passed_consent": 1, "passed_canspam": 1,
+        "mx_verified": 2, "inspected": 5, "eligible": 1,
+        "resend_ids": ["re_test_123"], "queue_total": 44,
+        "queue_ready": 2, "queue_pending": 36,
+        "top_rejections": "• UNKNOWN_JURISDICTION: 3",
     })
-    embed = report["embeds"][0]
-    assert embed["title"] == "📊 [PRODUCTION SALES CYCLE REPORT]"
-    fields = embed["fields"]
-    assert len(fields) == 15
-    names = {field["name"] for field in fields}
-    for name in ("🏹 Hunter Discovery", "⚖️ Lawful Basis", "Rejection breakdown", "🛡️ Scraper Gate", "📊 Strategist & Pricing",
-                 "✍️ Copywriter & Dispatch", "🤝 Closer & Negotiation", "💰 Settled Revenue"):
-        assert name in names
-    assert "10-Agent Health" in names
-    assert "📊 RESEARCH QUEUE" in names
-    assert "🚦 Dispatch diagnostics" in names
-    health = next(x["value"] for x in fields if x["name"] == "10-Agent Health")
-    for name in ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement","Booster","Catalyst"):
-        assert name + ": OK" in health
-    assert "UNKNOWN" not in health
-    stage_field = next(x["value"] for x in fields if x["name"] == "13-Stage Pipeline")
-    assert all("Stage {0:02d}: HEALTHY".format(i) in stage_field for i in range(1, 14))
-    revenue = next(x["value"] for x in fields if x["name"] == "💰 Settled Revenue")
-    assert "$199.00" in revenue and "tx-123" in revenue
+    assert report["embeds"] == []
+    content = report["content"]
+    assert "Ummehiba Agency — Sales Cycle Report" in content
+    assert "https://ummehiba-agency-hq.vercel.app" in content
+    assert "**Run:** `test-run` | **Status:** PARTIAL" in content
+    for expected in (
+        "Discovered: 4", "Qualified: 2", "Staged: 2", "Emails Sent: 1",
+        "Legitimate Interest: 1", "Consent: 1", "CAN-SPAM: 1",
+        "MX Verified: 2", "Inspected: 5", "Eligible: 1",
+        "re_test_123", "Total Records: 44", "Ready: 2", "Pending: 36",
+        "UNKNOWN_JURISDICTION: 3",
+    ):
+        assert expected in content
+
+
+def test_discord_report_uses_ready_candidate_count_when_explicit_counts_absent():
+    report = build_production_sales_cycle_report({
+        "run_id": "queue-count-test",
+        "status": "PARTIAL",
+        "candidate_queue": 3,
+        "research_queue_size": 80,
+        "pending_review_count": 60,
+    })
+    assert "Qualified: 3" in report["content"]
+    assert "Ready: 3" in report["content"]
+    assert "Total Records: 80" in report["content"]
+    assert "Pending: 60" in report["content"]
+
+
+def test_discord_report_counts_only_confirmed_payments_as_revenue():
+    report = build_production_sales_cycle_report({
+        "run_id": "revenue-test",
+        "status": "PARTIAL",
+        "revenue": "9999.00",
+        "payment_events": [
+            {"status": "PAID_CONFIRMED", "amount_usd": 199, "payment_id": "tx-paid"},
+            {"status": "PENDING", "amount_usd": 500, "payment_id": "tx-pending"},
+        ],
+    })
+    assert "Revenue: $199.0" in report["content"]
+    assert "9999.00" not in report["content"]
 
 
 def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkeypatch):
@@ -120,44 +196,35 @@ def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkey
     assert all(row["status"] == "READY_FOR_DISPATCH" for row in db.leads)
 
 
-def test_discord_report_renders_clickable_staged_and_rejected_lead_links():
+def test_discord_report_plain_text_contract_replaces_legacy_lead_embeds():
     report = build_production_sales_cycle_report({
         "run_id": "links-test",
         "status": "PARTIAL",
+        "discovered": 4,
+        "qualified": 0,
         "staged": 1,
+        "sent": 0,
+        "rejection_breakdown": {"CORPORATE_SUBSCRIBER_NOT_VERIFIED": 1},
         "staged_leads": [{
             "business": "ABC Corp Ltd",
             "website": "https://abc.example",
             "source_url": "https://abc.example/contact",
             "email": "info@abc.example",
-            "jurisdiction": "UK (PECR)",
+            "jurisdiction": "UK",
             "legal_basis": "legitimate_interest_pecr",
-            "tier": "Custom Enterprise",
-            "crawler_evidence_captured": True,
         }],
         "rejected_leads": [{
             "business": "Rejected Ltd",
             "website": "https://rejected.example",
             "reason": "CORPORATE_SUBSCRIBER_NOT_VERIFIED",
         }],
-        "websites_crawled": 3,
-        "crawler_pages": 5,
-        "crawler_evidence_count": 1,
-        "pending_review_count": 36,
-        "contacts_extracted": 2,
-        "research_queue_size": 44,
-        "candidate_queue": 1,
-        "queue_diagnostics": {"eligible": 1, "permission_rejected": 2},
-        "dispatch_errors": ["RESEND_TEST_NOT_RUN"],
-        "resend_message_ids": ["re_test_message_id"],
     })
-    fields = {item["name"]: item["value"] for item in report["embeds"][0]["fields"]}
-    assert "[https://abc.example](https://abc.example)" in fields["🟢 STAGED LEAD #1"]
-    assert "[Open source](https://abc.example/contact)" in fields["🟢 STAGED LEAD #1"]
-    assert "info@abc.example" in fields["🟢 STAGED LEAD #1"]
-    assert "[https://rejected.example](https://rejected.example)" in fields["🔴 REJECTED LEADS (first 10)"]
-    assert "Total records: 44" in fields["📊 RESEARCH QUEUE"]
-    assert "Websites crawled: 3" in fields["📊 RESEARCH QUEUE"]
-    assert "Crawler pages: 5" in fields["📊 RESEARCH QUEUE"]
-    assert "Pending review: 36" in fields["📊 RESEARCH QUEUE"]
-    assert "re_test_message_id" in fields["🚦 Dispatch diagnostics"]
+    assert report["embeds"] == []
+    content = report["content"]
+    assert "Run:** `links-test`" in content
+    assert "Discovered: 4" in content
+    assert "Staged: 1" in content
+    assert "Emails Sent: 0" in content
+    assert "CORPORATE_SUBSCRIBER_NOT_VERIFIED: 1" in content
+    assert "https://ummehiba-agency-hq.vercel.app" in content
+

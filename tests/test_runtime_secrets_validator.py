@@ -48,7 +48,7 @@ def test_validator_never_prints_secret_values(capsys):
         "NOWPAYMENTS_IPN_SECRET": "NOWPAYMENTS_IPN_SENTINEL",
         "DEAL_APPROVAL_HMAC_SECRET": "H" * 40,
     }
-    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0):
+    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0), patch.object(validator, "report_queue_constraint", return_value=True):
         assert validator.main() == 0
     output = capsys.readouterr().out
     for secret in env.values():
@@ -70,3 +70,57 @@ def test_supabase_exact_count_uses_postgrest_count_header():
         request = mocked.call_args.args[0]
         assert request.get_method() == "GET"
         assert request.get_header("Prefer") == "count=exact"
+
+
+
+def test_queue_constraint_requires_every_lifecycle_status():
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+    assert validator.queue_constraint_allows_required_statuses(definition)
+
+
+def test_queue_constraint_fails_closed_when_status_is_missing():
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED'))"
+    assert not validator.queue_constraint_allows_required_statuses(definition)
+    assert not validator.queue_constraint_allows_required_statuses(None)
+
+
+def test_queue_constraint_rpc_is_read_only_post_request():
+    import json
+
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return json.dumps(definition).encode("utf-8")
+
+    with patch.object(validator, "urlopen", return_value=Response()) as mocked:
+        result = validator.supabase_queue_status_constraint("https://project.supabase.co", "service-key")
+        request = mocked.call_args.args[0]
+        assert request.get_method() == "POST"
+        assert request.full_url.endswith("/rest/v1/rpc/get_queue_status_constraint")
+        assert request.data == b"{}"
+        assert validator.queue_constraint_allows_required_statuses(result)
+
+
+
+def test_queue_constraint_preflight_logs_allowed_statuses(capsys):
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+    with patch.object(validator, "supabase_queue_status_constraint", return_value=definition):
+        assert validator.report_queue_constraint("https://project.supabase.co", "service-key")
+    output = capsys.readouterr().out
+    assert "[PREFLIGHT] queue_status_constraint: PASS" in output
+    assert "CRAWLED" in output
+    assert "READY_FOR_DISPATCH" in output
+
+
+def test_queue_constraint_preflight_logs_fail_and_missing_statuses(capsys):
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED'))"
+    with patch.object(validator, "supabase_queue_status_constraint", return_value=definition):
+        assert not validator.report_queue_constraint("https://project.supabase.co", "service-key")
+    output = capsys.readouterr().out
+    assert "[PREFLIGHT] queue_status_constraint: FAIL" in output
+    assert "RESEARCHED" in output

@@ -122,7 +122,8 @@ def test_master_twelve_stage_simulated_lifecycle():
     assert settled_revenue([{"status":repo.deal["status"],"amount_usd":5000}])==5000
     boss=build_message(ROOM_BOSS,{"summary":"12-stage simulated lifecycle complete","stages":stages,"agents":agents,
         "payment_events":[{"status":"PAID_CONFIRMED","amount_usd":5000}]})
-    assert "5000" in boss["embeds"][0]["fields"][1]["value"]
+    assert boss["embeds"] == []
+    assert "Revenue: $5000" in boss["content"]
     update_memory_on_event(memory,category="negotiation_playbook",content="Simulated payment settled",source_event="sim:settled")
     assert len(memory.entries)>=2
     trace.append("TELEMETRY_MEMORY")

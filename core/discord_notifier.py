@@ -69,89 +69,71 @@ def settled_revenue(events: list[Mapping[str, Any]]) -> float:
     """Only explicitly settled PAID_CONFIRMED events count as revenue."""
     return sum(float(e.get("amount_usd", 0)) for e in events if e.get("status") == "PAID_CONFIRMED")
 
+def build_production_report(run_data: dict) -> str:
+    """Render a compact, readable sales-cycle report for the Boss Discord channel."""
+    website = "https://ummehiba-agency-hq.vercel.app"
+    top_rejections = run_data.get("top_rejections")
+    if not top_rejections:
+        breakdown = run_data.get("rejection_breakdown") or {}
+        top_rejections = "\n".join(
+            f"• {_safe(reason, 100)}: {int(count)}"
+            for reason, count in sorted(
+                breakdown.items(), key=lambda item: (-int(item[1]), str(item[0]))
+            )[:5]
+        ) or "None"
+    sent = run_data.get("sent")
+    if sent is None:
+        sent = int(run_data.get("cold_sent", 0) or 0) + int(run_data.get("replies_sent", 0) or 0)
+    payment_events = run_data.get("payment_events")
+    revenue = settled_revenue(payment_events) if payment_events is not None else run_data.get("revenue", "0.00")
+    resend_ids = run_data.get("resend_ids", run_data.get("resend_message_ids", "None"))
+    if isinstance(resend_ids, (list, tuple)):
+        resend_ids = ", ".join(str(item) for item in resend_ids) or "None"
+    report = f"""
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🏢 **Ummehiba Agency — Sales Cycle Report**
+🔗 {website}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+**Run:** `{_safe(run_data.get('run_id', 'unknown'), 100)}` | **Status:** {_safe(run_data.get('status', 'UNKNOWN'), 40)}
+
+📊 **Pipeline Summary**
+• Discovered: {int(run_data.get('discovered', 0) or 0)}
+• Qualified: {int(run_data.get('qualified', run_data.get('candidate_queue', 0)) or 0)}
+• Staged: {int(run_data.get('staged', 0) or 0)}
+• Emails Sent: {int(sent or 0)}
+• Revenue: ${_safe(revenue, 40)}
+
+🛡️ **Compliance**
+• Legitimate Interest: {int(run_data.get('passed_li', run_data.get('passed_legitimate_interest', 0)) or 0)}
+• Consent: {int(run_data.get('passed_consent', 0) or 0)}
+• CAN-SPAM: {int(run_data.get('passed_canspam', run_data.get('passed_can_spam', 0)) or 0)}
+• MX Verified: {int(run_data.get('mx_verified', 0) or 0)}
+
+🚦 **Dispatch**
+• Inspected: {int(run_data.get('inspected', (run_data.get('dispatch_metrics') or {}).get('inspected', 0)) or 0)}
+• Eligible: {int(run_data.get('eligible', (run_data.get('dispatch_metrics') or {}).get('eligible', 0)) or 0)}
+• Sent: {int(sent or 0)}
+• Resend IDs: {_safe(resend_ids, 250)}
+
+📋 **Queue Status**
+• Total Records: {int(run_data.get('queue_total', run_data.get('research_queue_size', 0)) or 0)}
+• Ready: {int(run_data.get('queue_ready', run_data.get('candidate_queue', 0)) or 0)}
+• Pending: {int(run_data.get('queue_pending', run_data.get('pending_review_count', 0)) or 0)}
+
+⚠️ **Top Rejections**
+{_safe(top_rejections, 600)}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🔗 Visit: {website}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+"""
+    return report.strip()
+
+
 def build_production_sales_cycle_report(event: Mapping[str, Any]) -> dict:
-    """Build structured sales-cycle reporting; missing evidence stays UNKNOWN."""
-    status = str(event.get("status") or "PARTIAL").upper()
-    color = 0x2ECC71 if status in {"SUCCESS", "OK"} else 0x3498DB
-    payment_events = event.get("payment_events") or []
-    revenue = settled_revenue(payment_events)
-    paid = [e for e in payment_events if e.get("status") == "PAID_CONFIRMED"]
-    txids = [str(e.get("provider_payment_id") or e.get("payment_id") or e.get("txid") or "") for e in paid]
-    txids = [x for x in txids if x]
-    agents = event.get("agent_health") or event.get("agents") or {}
-    stages = event.get("pipeline_stages") or event.get("stages") or {}
-    fields = [
-        {"name": "Pipeline health", "value": pipeline_health(stages, agents), "inline": True},
-        {"name": "Settled revenue (USD)", "value": str(revenue), "inline": True},
-        {"name": "🏹 Hunter Discovery", "value": "Discovered: {0}\nRejected: {1}\nSources: {2}".format(int(event.get("discovered", 0) or 0), int(event.get("rejected", 0) or 0), _safe(event.get("source_summary", "Not reported"))), "inline": True},
-        {"name": "⚖️ Lawful Basis", "value": "Legitimate interest passed: {0}\nConsent passed: {1}\nCAN-SPAM compliant: {2}".format(int(event.get("passed_legitimate_interest", 0) or 0), int(event.get("passed_consent", 0) or 0), int(event.get("passed_can_spam", 0) or 0)), "inline": True},
-        {"name": "Rejection breakdown", "value": _safe(", ".join(f"{_safe(k, 80)}: {int(v)}" for k, v in sorted((event.get("rejection_breakdown") or {}).items(), key=lambda item: (-int(item[1]), str(item[0])))[:8]) or "None", 1000), "inline": False},
-        {"name": "🛡️ Scraper Gate", "value": "DNS MX verified: {0}\nSuppressed: {1}\nDuplicates dropped: {2}\nJunk domains filtered: {3}".format(int(event.get("mx_verified", event.get("staged", 0)) or 0), int(event.get("suppressed", 0) or 0), int(event.get("duplicates_dropped", 0) or 0), int(event.get("junk_domains_filtered", 0) or 0)), "inline": True},
-        {"name": "📊 Strategist & Pricing", "value": "Staged: {0}\nAssigned tiers: {1}\nFloor: $1,000+".format(int(event.get("staged", 0) or 0), _safe(event.get("assigned_tiers", "Custom / Enterprise"))), "inline": True},
-        {"name": "✍️ Copywriter & Dispatch", "value": "Cold sent: {0}\nReplies sent: {1}\nThrottle: 120s\nStatus: {2}".format(int(event.get("cold_sent", 0) or 0), int(event.get("replies_sent", 0) or 0), _safe(status)), "inline": True},
-        {"name": "🤝 Closer & Negotiation", "value": "Inbound replies handled: {0}\nPayment intents: {1}".format(int(event.get("inbound_replies_handled", 0) or 0), int(event.get("payment_intents", 0) or 0)), "inline": True},
-        {"name": "💰 Settled Revenue", "value": "Verified paid revenue: " + "$" + format(revenue, ",.2f") + "\nVerified TxID: " + _safe(", ".join(txids) if txids else "None"), "inline": True},
-    ]
-    agent_names = ("Scout", "Crawler", "Gatekeeper", "Strategist", "Copywriter", "Sentinel", "Closer", "Settlement", "Booster", "Catalyst")
-    safe_agents = {name: ("OK" if str(agents.get(name, "STANDBY")).upper() == "HEALTHY" else str(agents.get(name, "STANDBY")).upper() if str(agents.get(name, "STANDBY")).upper() in {"OK", "ACTIVE", "STANDBY"} else "DEGRADED") for name in agent_names}
-    # Per-lead fields use Discord markdown links so the website/source open on click.
-    staged_leads = list(event.get("staged_leads") or [])
-    rejected_leads = list(event.get("rejected_leads") or [])
-    for index, lead in enumerate(staged_leads[:10], 1):
-        website = str(lead.get("website") or "").strip()
-        source_url = str(lead.get("source_url") or "").strip()
-        website_value = f"[{_safe(website, 180)}]({website})" if website.startswith(("https://", "http://")) else "Not available"
-        source_value = f"[Open source]({source_url})" if source_url.startswith(("https://", "http://")) else "Not available"
-        email = str(lead.get("email") or "Not available").replace("\n", "")[:180]
-        value = (
-            f"🏢 Business: {_safe(lead.get('business'), 160)}\n"
-            f"🌐 Website: {website_value}\n"
-            f"📧 Email: {email}\n"
-            f"📍 Jurisdiction: {_safe(lead.get('jurisdiction'), 100)}\n"
-            f"⚖️ Legal Basis: {_safe(lead.get('legal_basis'), 100)}\n"
-            f"💰 Tier: {_safe(lead.get('tier'), 140)}\n"
-            f"📎 Source: {source_value}"
-        )
-        fields.append({"name": f"🟢 STAGED LEAD #{index}", "value": value[:1024], "inline": False})
-    rejected_lines = []
-    for lead in rejected_leads[:10]:
-        website = str(lead.get("website") or "").strip()
-        website_value = f"[{_safe(website, 120)}]({website})" if website.startswith(("https://", "http://")) else "No website"
-        rejected_lines.append(
-            f"• {_safe(lead.get('business'), 90)} | {website_value} | {_safe(lead.get('reason'), 100)}"
-        )
-    fields.append({
-        "name": "🔴 REJECTED LEADS (first 10)",
-        "value": ("\n".join(rejected_lines) or "None")[:1024],
-        "inline": False,
-    })
-    queue_diagnostics = event.get("queue_diagnostics") or {}
-    evidence_count = sum(1 for lead in staged_leads if lead.get("crawler_evidence_captured"))
-    fields.append({
-        "name": "📊 RESEARCH QUEUE",
-        "value": (
-            f"Total records: {int(event.get('research_queue_size', 0) or 0)}\n"
-            f"Websites crawled: {int(event.get('websites_crawled', 0) or 0)}\n"
-            f"Crawler pages: {int(event.get('crawler_pages', 0) or 0)}\n"
-            f"Contacts extracted: {int(event.get('contacts_extracted', 0) or 0)}\n"
-            f"Evidence captured: {int(event.get('crawler_evidence_count', evidence_count) or 0)}\n"
-            f"Dispatch candidates: {int(event.get('candidate_queue', 0) or 0)}\n"
-            f"Pending review: {int(event.get('pending_review_count', 0) or 0)}"
-        ),
-        "inline": False,
-    })
-    dispatch_errors = list(event.get("dispatch_errors") or [])
-    dispatch_reason = str(event.get("dispatch_reason") or "")
-    fields.append({
-        "name": "🚦 Dispatch diagnostics",
-        "value": f"Reason: {_safe(dispatch_reason or 'Not reported', 200)}\nQueue eligible: {int((event.get('queue_diagnostics') or {}).get('eligible', 0) or 0)}\nErrors: {_safe(', '.join(dispatch_errors) or 'None', 700)}\nResend IDs: {_safe(', '.join(event.get('resend_message_ids') or []) or 'None', 300)}\nDelivery: {_safe(', '.join(str(item.get('message_id')) + '=' + str(item.get('status')) for item in (event.get('delivery_statuses') or [])) or 'Awaiting provider webhook', 300)}",
-        "inline": False,
-    })
-    fields.append({"name": "10-Agent Health", "value": " | ".join(name + ": " + safe_agents[name] for name in agent_names), "inline": False})
-    stage_lines = ["Stage {0:02d}: {1}".format(i, _safe(stages.get("stage_" + str(i), "UNKNOWN"), 80)) for i in range(1, 14)]
-    fields.append({"name": "13-Stage Pipeline", "value": "\n".join(stage_lines), "inline": False})
-    return {"content": "", "embeds": [{"title": "📊 [PRODUCTION SALES CYCLE REPORT]", "color": color,
-        "description": "Run: {0} | Overall: {1}".format(_safe(event.get("run_id", "unknown")), _safe(status)), "fields": fields}]}
+    """Preserve the Discord webhook payload contract with the plain-text report."""
+    return {"content": build_production_report(dict(event)), "embeds": []}
 
 
 def build_message(room: str, event: Mapping[str, Any]) -> dict:

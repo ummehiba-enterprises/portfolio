@@ -189,3 +189,10 @@ def test_duplicate_ledger_recipient_is_strictly_dropped(monkeypatch):
     assert result["staged"] == 0
     assert result["rejected"] >= 1
     assert db.leads == []
+
+
+
+def test_queue_lifecycle_per_record_timeout_is_60_seconds():
+    from core.cmd67_pipeline import PER_RECORD_TIMEOUT
+
+    assert PER_RECORD_TIMEOUT == 60

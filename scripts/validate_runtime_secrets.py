@@ -1,16 +1,31 @@
-"""Read-only validation of outbound runtime credentials.
+"""Read-only validation of outbound runtime credentials and production schema.
 
-Never prints credential values, response bodies, or exception details. No messages,
-emails, payments, or writes are sent. Supabase probes are GET-only table reads.
+Never prints credential values, response bodies, or exception details. Supabase
+probes, including the queue-constraint RPC, are read-only. No messages, emails,
+payments, or database writes are sent.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+
+REQUIRED_QUEUE_STATUSES = {
+    "RESEARCHED",
+    "CRAWLED",
+    "VERIFIED",
+    "READY_FOR_DISPATCH",
+    "QUALIFIED",
+    "NO_WEBSITE",
+    "NO_PUBLIC_CONTACT",
+    "OUTREACH_READY",
+    "ARCHIVED",
+}
 
 
 def report(name: str, ok: bool, detail: str) -> bool:
@@ -51,6 +66,39 @@ def supabase_exact_count(base_url: str, key: str, table: str) -> int | None:
         return None
 
 
+def supabase_queue_status_constraint(base_url: str, key: str) -> str | None:
+    """Read the live CHECK definition through a service-role-only, read-only RPC."""
+    url = f"{base_url.rstrip('/')}/rest/v1/rpc/get_queue_status_constraint"
+    request = Request(url, data=b"{}", headers={
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }, method="POST")
+    try:
+        with urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return payload if isinstance(payload, str) else None
+    except (HTTPError, URLError, TimeoutError, ValueError, UnicodeDecodeError):
+        return None
+
+
+def queue_constraint_allows_required_statuses(definition: str | None) -> bool:
+    if not definition:
+        return False
+    allowed = set(re.findall(r"'([A-Z][A-Z0-9_]*)'", definition))
+    return REQUIRED_QUEUE_STATUSES.issubset(allowed)
+
+
+def report_queue_constraint(base_url: str, key: str) -> bool:
+    definition = supabase_queue_status_constraint(base_url, key)
+    allowed = sorted(set(re.findall(r"'([A-Z][A-Z0-9_]*)'", definition or "")))
+    valid = REQUIRED_QUEUE_STATUSES.issubset(allowed)
+    status = "PASS" if valid else "FAIL"
+    print(f"[PREFLIGHT] queue_status_constraint: {status} (allowed: {allowed})")
+    return valid
+
+
 def main() -> int:
     ok = True
     values = {name: os.getenv(name, "").strip() for name in (
@@ -71,6 +119,8 @@ def main() -> int:
             schema_ok &= report(f"SUPABASE_TABLE_{table.upper()}", accessible, "production table is accessible" if accessible else f"public.{table} is missing or inaccessible")
         count = supabase_exact_count(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], "prospect_research_queue") if schema_ok else None
         schema_ok &= report("PROSPECT_RESEARCH_QUEUE_EXACT_COUNT", count is not None, f"exact count={count}" if count is not None else "exact count unavailable")
+        constraint_ok = bool(url_ok and key_ok and report_queue_constraint(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"]))
+        schema_ok &= constraint_ok
         return 0 if schema_ok else 1
     ok &= report("SUPABASE_URL", bool(url_ok), "valid HTTPS Supabase project URL" if url_ok else "missing or invalid URL")
     ok &= report("SUPABASE_SERVICE_ROLE_KEY", key_ok, "non-empty" if key_ok else "missing")
@@ -79,6 +129,7 @@ def main() -> int:
         ok &= report(f"SUPABASE_TABLE_{table.upper()}", accessible, "read-only service-role query succeeded" if accessible else "read-only query failed")
     queue_count = supabase_exact_count(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"], "prospect_research_queue") if url_ok and key_ok else None
     ok &= report("PROSPECT_RESEARCH_QUEUE_EXACT_COUNT", queue_count is not None, f"exact count={queue_count}" if queue_count is not None else "exact count unavailable")
+    ok &= bool(url_ok and key_ok and report_queue_constraint(supabase_url, values["SUPABASE_SERVICE_ROLE_KEY"]))
 
     resend = values["RESEND_API_KEY"]
     resend_ok = resend.startswith("re_") and len(resend) > 8
