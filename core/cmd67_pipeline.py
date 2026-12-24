@@ -48,14 +48,36 @@ def _checkpoint_queue_progress(db, counts, started):
         counts.get("ready", 0), time.monotonic() - started, write_state)
 
 
+def _claim_queue_record(db, record):
+    """Atomically claim one eligible row using its observed last_processed_at value."""
+    record_id = str(record.get("id") or "")
+    if not record_id:
+        return None
+    previous = record.get("last_processed_at")
+    predicate = "last_processed_at=is.null" if not previous else "last_processed_at=eq." + quote(str(previous), safe="")
+    claimed_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+    rows = db.request(
+        "prospect_research_queue", method="PATCH",
+        query="id=eq." + quote(record_id, safe="") + "&" + predicate,
+        body={"last_processed_at": claimed_at},
+    )
+    if isinstance(rows, list) and not rows:
+        return None
+    return claimed_at
+
+
 def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
     batch_limit = min(BATCH_SIZE, max(1, int(limit)))
     rows = db.request("prospect_research_queue",
-        query="select=*&status=in.(RESEARCHED,CRAWLED,VERIFIED)&order=last_seen_at.desc&limit=" + str(batch_limit))
+        query="select=*&status=in.(RESEARCHED,CRAWLED,VERIFIED)&order=last_processed_at.asc.nullsfirst,created_at.asc&limit=" + str(batch_limit))
     logger.info("[QUEUE LIFECYCLE] found %s RESEARCHED/CRAWLED records to process", len(rows or []))
     counts = Counter()
     started = time.monotonic()
     for record in rows or []:
+        claim_timestamp = _claim_queue_record(db, record)
+        if claim_timestamp is None:
+            counts["claim_lost"] += 1
+            continue
         record_started = time.monotonic()
         deadline = record_started + PER_RECORD_TIMEOUT
         missing = [field for field in ("email", "mx_verified", "legal_basis", "outbound_approved") if not record.get(field)]
@@ -174,6 +196,19 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
                 diagnostic_traceback,
             )
             counts["incomplete"] += 1
+        finally:
+            # Refresh the rotation timestamp after every attempt, including early
+            # continues, permission rejections, timeouts and unexpected failures.
+            try:
+                db.request(
+                    "prospect_research_queue", method="PATCH",
+                    query="id=eq." + quote(str(record["id"]), safe="") +
+                          "&last_processed_at=eq." + quote(claim_timestamp, safe=""),
+                    body={"last_processed_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()},
+                )
+            except Exception as checkpoint_exc:
+                logger.error("[QUEUE ROTATION] timestamp update failed id=%s error=%s",
+                             record.get("id"), type(checkpoint_exc).__name__)
         elapsed = time.monotonic() - record_started
         if elapsed > PER_RECORD_TIMEOUT:
             logger.warning("[QUEUE ENRICH] record=%s slow: %.1fs",
