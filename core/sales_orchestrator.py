@@ -33,11 +33,11 @@ def _unsubscribe_url(email:str,secret:str)->str:
     if len(secret.encode())<32: raise LeadStagingError("UNSUBSCRIBE_HMAC_SECRET_TOO_SHORT")
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
     return f"{UNSUBSCRIBE_BASE}?email={quote(canonical_email(email))}&token={token}"
-def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False,corporate_subscriber_verified:bool=False,public_business_context:bool=True,public_founder_context:bool=False,website:str|None=None,website_crawl_evidence:dict|None=None,base_price_usd:int|None=None,sprint_price_usd:int|None=None)->dict:
+def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False,corporate_subscriber_verified:bool=False,public_business_context:bool=True,public_founder_context:bool=False,website:str|None=None,website_crawl_evidence:dict|None=None,contact_name:str|None=None,base_price_usd:int|None=None,sprint_price_usd:int|None=None)->dict:
     canonical=canonical_email(email); unsubscribe=_unsubscribe_url(canonical,secret)
-    portfolio_url="https://ummehiba-agency-hq.vercel.app/Ummehiba"
+    portfolio_url="https://ummehiba-agency-hq.vercel.app"
     variants = {
-      "custom_web_platform_mvp": ("A website and booking platform idea for {company}", "We build conversion-focused business websites, customer portals and a booking platform with practical booking workflows. For a service business, that can mean clearer service pages, quote requests and online booking without manual back-and-forth."),
+      "custom_web_platform_mvp": ("A website and booking platform idea for {company}", "We can build a customer web portal with clear service pages, quote requests, appointment or booking requests, automated confirmations and an AI receptionist that handles common enquiries and routes complex requests to your team."),
       "experience_booking_platform": ("A smoother online booking experience for {company}", "For an experience business, a clear catalogue of activities, availability enquiries, booking confirmations and customer follow-ups can make it easier for visitors to understand options and complete a booking. We can scope a mobile-friendly booking platform around your existing operations."),
       "full_stack_saas": ("A customer portal or SaaS platform idea for {company}", "We design and build a customer portal or SaaS platform with accounts, dashboards, workflows and integrations, scoped around the product your team actually needs."),
       "ai_agent_suite": ("An AI workflow automation idea for {company}", "We build an AI-agent workflow that reduces repetitive admin and customer-service work, connects existing tools and keeps important decisions under human control."),
@@ -53,7 +53,11 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
     if evidence.get("pages_crawled") and evidence.get("business_content_verified"):
         observed_pages = [str(url) for url in (evidence.get("contact_page_urls") or [])[:1] + (evidence.get("about_page_urls") or [])[:1] if str(url).startswith(("https://", "http://"))]
     observation = ""
-    if observed_pages:
+    verified_observations = evidence.get("verified_observations") if isinstance(evidence.get("verified_observations"), list) else []
+    verified_observations = [str(item).strip()[:220] for item in verified_observations if str(item).strip()][:2]
+    if verified_observations:
+        observation = "A quick check of your public website found: " + "; ".join(verified_observations) + ". These are limited automated observations, not a full performance or security audit."
+    elif observed_pages:
         observation = "For context, our limited public-page review checked " + ", ".join(observed_pages) + ". This was a basic page review, not a full performance, security or conversion audit."
     elif website and str(website).startswith(("https://", "http://")):
         observation = f"We found your public website at {website}; we have not run a full technical or conversion audit."
@@ -68,11 +72,12 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
     if not ok: raise LeadStagingError(f"COMPLIANCE_BLOCK:{jurisdiction}:{reason}")
     basis_notice = (f"Where applicable, this targeted B2B outreach is based on a documented legitimate-interest assessment: {lia_basis}. You can object at any time using the opt-out below.") if legal_basis in {"legitimate_interest", "legitimate_interest_pecr"} else ("This is a commercial message. You can opt out at any time using the link below." if legal_basis == "can_spam_compliant" else "You are receiving this because your business previously requested or authorized contact.")
     transparency = ("This message is addressed to your publicly listed professional contact. We use your business contact details only for relevant B2B communication; you can object at any time.\n\n" if transparency_notice else "")
-    text=(f"Hello {company} team,\n\n{message}\n\n{observation}\n\n{price_line}\n\n"
+    greeting = f"Hello {str(contact_name).strip()}," if contact_name and str(contact_name).strip() else f"Hello {company} team,"
+    text=(f"{greeting}\n\n{message}\n\n{observation}\n\n{price_line}\n\n"
       f"If improving bookings or customer enquiries is on your roadmap, reply with the main workflow you would like to improve. I can send a concise scope with deliverables, timeline and starting price; if useful, we can then arrange a 15-minute call.\n\n"
       f"Portfolio: {portfolio_url}\n\n{transparency}{basis_notice}\n\n"
       f"Ummehiba Enterprises\nRegistered UK Office: {REGISTERED_UK_OFFICE}\nReply STOP to unsubscribe.\nUnsubscribe: {unsubscribe}")
-    html_body=(f"<p>Hello {company} team,</p><p>{message}</p>"
+    html_body=(f"<p>{greeting}</p><p>{message}</p>"
       + (f"<p>{observation}</p>" if observation else "")
       + (f"<p>{price_line}</p>" if price_line else "")
       + "<p>If improving bookings or customer enquiries is on your roadmap, reply with the main workflow you would like to improve. I can send a concise scope with deliverables, timeline and starting price; if useful, we can then arrange a 15-minute call.</p>"
@@ -109,6 +114,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       public_founder_context=candidate.get("public_founder_context") is True,
       website=candidate.get("website"),
       website_crawl_evidence=candidate.get("website_crawl_evidence"),
+      contact_name=candidate.get("contact_name"),
       base_price_usd=base,sprint_price_usd=sprint)
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,**({"is_permission_verified": True} if candidate.get("is_permission_verified") is True else {}),"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],

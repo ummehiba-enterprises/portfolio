@@ -179,7 +179,7 @@ def test_pitch_includes_portfolio_truthful_audit_context_and_scope_price():
         base_price_usd=1000, sprint_price_usd=1250,
     )
     body = pitch["body_text"]
-    assert "https://ummehiba-agency-hq.vercel.app/Ummehiba" in body
+    assert "https://ummehiba-agency-hq.vercel.app" in body
     assert "https://example.com/contact" in body
     assert "limited public-page review" in body
     assert "$1,000" in body and "$1,250" in body
@@ -204,3 +204,25 @@ def test_publisher_domains_are_excluded_and_experience_businesses_get_booking_co
     assert "availability enquiries" in pitch["body_text"].lower()
     assert "15-minute call" in pitch["body_text"]
     assert "https://ummehiba-agency-hq.vercel.app/Ummehiba" in pitch["body_text"]
+
+
+def test_pitch_uses_named_greeting_verified_site_observations_and_root_portfolio():
+    from core.sales_orchestrator import build_compliant_pitch
+    pitch = build_compliant_pitch(
+        email="info@example.com", company="Reliable Heating & Air", contact_name="Mr. Reliable",
+        country="US", secret="s" * 40, lia_basis="Relevant B2B software services",
+        pitch_variant="custom_web_platform_mvp", legal_basis="can_spam_compliant",
+        public_business_context=True,
+        website_crawl_evidence={
+            "pages_crawled": 2, "business_content_verified": True,
+            "verified_observations": ["the homepage source did not expose a standard mobile viewport tag"],
+            "contact_page_urls": ["https://example.com/contact"],
+        },
+        base_price_usd=1000, sprint_price_usd=1250,
+    )
+    assert pitch["body_text"].startswith("Hello Mr. Reliable,")
+    assert "mobile viewport tag" in pitch["body_text"]
+    assert "https://ummehiba-agency-hq.vercel.app" in pitch["body_text"]
+    assert "/Ummehiba" not in pitch["body_text"]
+    assert "AI receptionist" in pitch["body_text"]
+    assert "Hello Mr. Reliable," in pitch["body_html"]

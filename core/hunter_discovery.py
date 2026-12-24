@@ -252,6 +252,8 @@ class DomainContactCrawler:
         legal_pattern_matches = set()
         visible_text_chars = 0
         pages_crawled = 0
+        mobile_viewport_meta_found = False
+        structured_data_found = False
         no_unsolicited_statement = True
         publicly_published = False
         business_terms = ("services", "products", "solutions", "about us", "our company", "what we do", "contact us", "pricing", "registered office", "company number", "registration number", "abn", "acn")
@@ -264,7 +266,11 @@ class DomainContactCrawler:
                 found.update(page_emails)
                 if page_emails:
                     publicly_published = True
-                visible_source = html.unescape(document or "")
+                raw_document = document or ""
+                if path == "":
+                    mobile_viewport_meta_found = bool(re.search(r'<meta\b[^>]*name=["\']viewport["\']', raw_document, re.I))
+                structured_data_found = structured_data_found or bool(re.search(r'<script\b[^>]*type=["\']application/ld\+json["\']', raw_document, re.I))
+                visible_source = html.unescape(raw_document)
                 visible_source = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", visible_source)
                 visible = re.sub(r"<[^>]+>", " ", visible_source)
                 visible = re.sub(r"\s+", " ", visible).strip()
@@ -300,6 +306,12 @@ class DomainContactCrawler:
         self.last_evidence = {
             "business_content_verified": len(proof_urls) >= 2,
             "pages_crawled": pages_crawled,
+            "mobile_viewport_meta_found": mobile_viewport_meta_found,
+            "structured_data_found": structured_data_found,
+            "verified_observations": (
+                ([] if mobile_viewport_meta_found else ["the homepage source did not expose a standard mobile viewport tag"])
+                + ([] if structured_data_found else ["no JSON-LD structured data was detected on the pages checked"])
+            ),
             "proof_urls": proof_urls[:5],
             "domain": host,
             "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
@@ -749,7 +761,7 @@ class HunterDiscoveryEngine:
                 "experience_booking_platform" if any(term in service_text for term in ("horse", "equestrian", "riding", "stable", "stables", "tour", "experience", "activity booking")) else
                 "custom_web_platform_mvp" if any(term in service_text for term in ("website", "web design", "booking", "no website", "plumber", "electrician")) else None
             )
-            found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
+            found.append({"email":email,"company":title[:160],"contact_name":result.get("contact_name"),"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
                 "tier_key":"starter" if no_website else "professional",
                 "pitch_variant": result.get("pitch_variant") or inferred_variant or ("custom_web_platform_mvp" if no_website else None),
                 "scope_label":"Custom Web Platform MVP" if no_website else None,
