@@ -39,7 +39,9 @@ NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
     "noreply", "no-reply", "donotreply", "do-not-reply", "dpo", "dataprotectionofficer",
     "privacyoffice", "support", "help", "customer-service", "customerservice",
     "letters", "editorial", "newsroom", "dmca", "copyright", "press",
-    "careers", "jobs", "hr", "recruitment", "investorrelations",
+    "careers", "jobs", "hr", "recruitment", "investorrelations", "online", "sports",
+    "sportsplus", "community", "feedback", "subscriptions", "advertising", "advert",
+    "media", "editor", "news", "androidhelp", "ipadhelp", "kindlehelp",
 })
 SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "freelance", "self_employed", "self-employed", "individual"})
 
@@ -226,7 +228,12 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     email = str(candidate.get("email") or "").strip().lower()
     if email.count("@") == 1:
         local_part = email.rsplit("@", 1)[0].split("+", 1)[0].lower()
-        if local_part in NON_COMMERCIAL_ROLE_MAILBOXES:
+        role_parts = [part for part in re.split(r"[^a-z0-9]+", local_part) if part]
+        if (
+            local_part in NON_COMMERCIAL_ROLE_MAILBOXES
+            or any(part in NON_COMMERCIAL_ROLE_MAILBOXES for part in role_parts)
+            or local_part.endswith(("help", "support", "service"))
+        ):
             raise PermissionGateError("NON_COMMERCIAL_ROLE_MAILBOX")
     email_type = classify_email_type(email, candidate.get("business_type") or candidate.get("entity_type"))
     jurisdiction_input = dict(candidate)
