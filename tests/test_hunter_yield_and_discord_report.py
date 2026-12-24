@@ -60,7 +60,7 @@ def test_media_news_domain_filter_removes_all_requested_hosts_before_counts(capl
     with caplog.at_level("INFO"):
         filtered = hunter_discovery._filter_media_news_sources(rows)
     assert [row["title"] for row in filtered] == ["Clinic"]
-    assert "[SOURCE FILTER] removed 23 media/social domains" in caplog.text
+    assert "[SOURCE FILTER] removed 24 media/social domains" in caplog.text
 
 
 def test_discovery_sources_drop_known_editorial_publishers():
