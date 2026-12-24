@@ -126,3 +126,49 @@ def test_queue_constraint_preflight_logs_fail_and_missing_statuses(capsys):
     output = capsys.readouterr().out
     assert "[PREFLIGHT] queue_status_constraint: FAIL" in output
     assert "RESEARCHED" in output
+
+
+def test_gmail_primary_does_not_require_resend_key(capsys):
+    env = {
+        "SUPABASE_URL": "https://project.supabase.co",
+        "SUPABASE_SERVICE_ROLE_KEY": "SUPABASE_SECRET_SENTINEL",
+        "RESEND_API_KEY": "",
+        "GMAIL_USER": "ummehiba290@gmail.com",
+        "GMAIL_APP_PASSWORD": "GMAIL_APP_PASSWORD_SENTINEL",
+        "SENDER_EMAIL": "",
+        "RESEND_FROM_EMAIL": "",
+        "DISCORD_BOSS_WEBHOOK_URL": "https://discord.com/api/webhooks/123/token",
+        "DISCORD_DEAL_WEBHOOK_URL": "https://discord.com/api/webhooks/456/token",
+        "SERPAPI_API_KEY": "SERPAPI_SECRET_SENTINEL_12345",
+        "NOWPAYMENTS_API_KEY": "NOWPAYMENTS_SECRET_SENTINEL",
+        "NOWPAYMENTS_IPN_SECRET": "NOWPAYMENTS_IPN_SENTINEL",
+        "DEAL_APPROVAL_HMAC_SECRET": "H" * 40,
+    }
+    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0), patch.object(validator, "report_queue_constraint", return_value=True):
+        assert validator.main() == 0
+    output = capsys.readouterr().out
+    assert "PASS EMAIL_PROVIDER: Gmail SMTP primary credentials valid" in output
+    assert "PASS RESEND_API_KEY: optional; Gmail SMTP is primary" in output
+    assert "PASS SENDER_EMAIL_RESOLUTION" in output
+
+
+def test_missing_all_email_providers_fails_closed(capsys):
+    env = {
+        "SUPABASE_URL": "https://project.supabase.co",
+        "SUPABASE_SERVICE_ROLE_KEY": "SUPABASE_SECRET_SENTINEL",
+        "RESEND_API_KEY": "",
+        "GMAIL_USER": "",
+        "GMAIL_APP_PASSWORD": "",
+        "SENDER_EMAIL": "",
+        "RESEND_FROM_EMAIL": "",
+        "DISCORD_BOSS_WEBHOOK_URL": "https://discord.com/api/webhooks/123/token",
+        "DISCORD_DEAL_WEBHOOK_URL": "https://discord.com/api/webhooks/456/token",
+        "SERPAPI_API_KEY": "SERPAPI_SECRET_SENTINEL_12345",
+        "NOWPAYMENTS_API_KEY": "NOWPAYMENTS_SECRET_SENTINEL",
+        "NOWPAYMENTS_IPN_SECRET": "NOWPAYMENTS_IPN_SENTINEL",
+        "DEAL_APPROVAL_HMAC_SECRET": "H" * 40,
+    }
+    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0), patch.object(validator, "report_queue_constraint", return_value=True):
+        assert validator.main() == 1
+    output = capsys.readouterr().out
+    assert "FAIL EMAIL_PROVIDER" in output
