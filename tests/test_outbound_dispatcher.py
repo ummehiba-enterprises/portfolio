@@ -247,3 +247,28 @@ def test_older_delivered_entry_blocks_retry_even_if_newest_entry_failed(monkeypa
          "created_at": (current - timedelta(days=40)).isoformat(), "status": "DELIVERED"},
     ]
     assert ledger_recipient_exists(db, digest) is True
+
+
+def test_provider_wide_403_stops_remaining_candidates_immediately():
+    calls=[]
+    def blocked(*args):
+        calls.append(1)
+        raise DispatchError("error code: 1010", http_status=403)
+    result=dispatch_batch([candidate("one@example.com"),candidate("two@example.com")],
+        db=FakeDB(),env=env(),mailer=blocked,sleep=lambda _:None)
+    assert len(calls)==1
+    assert result["sent"]==0
+    assert result["provider_circuit_open"] is True
+    assert result["status"]=="PROVIDER_CIRCUIT_OPEN"
+
+
+def test_recent_provider_403_opens_circuit_before_any_send():
+    class PreviouslyBlocked(FakeDB):
+        def request(self,table,*,method="GET",query="",body=None,prefer="return=representation"):
+            if table=="outbound_delivery_ledger" and "status=eq.FAILED" in query:
+                return [{"error_details":{"http_status":403,"error_message":"error code: 1010"}}]
+            return super().request(table,method=method,query=query,body=body,prefer=prefer)
+    calls=[]
+    result=dispatch_batch([candidate()],db=PreviouslyBlocked(),env=env(),mailer=lambda *a:calls.append(a))
+    assert result["sent"]==0 and result["status"]=="PROVIDER_CIRCUIT_OPEN"
+    assert result["provider_circuit_reason"]=="HTTP_403" and not calls
