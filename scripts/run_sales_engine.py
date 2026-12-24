@@ -106,6 +106,8 @@ def _counts_from_output(output: str) -> dict:
             "junk_domains_filtered": int(discovery.get("junk_domains_filtered", 0) or 0),
             "cold_sent": int(dispatch.get("cold_sent", 0) or 0),
             "replies_sent": int(dispatch.get("replies_sent", 0) or 0),
+            "inspected": int(dispatch.get("inspected", 0) or 0),
+            "eligible": int(dispatch.get("eligible", 0) or 0),
             "mx_verified": int(discovery.get("mx_verified", discovery.get("staged", 0)) or 0),
             "suppressed": int(discovery.get("suppressed", 0) or 0),
             "duplicates_dropped": int(discovery.get("duplicates_dropped", 0) or 0),

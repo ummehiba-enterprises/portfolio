@@ -106,3 +106,17 @@ def test_sales_telemetry_counts_casl_as_a_distinct_lawful_basis():
     counts = _counts_from_output(output)
     assert counts["passed_casl"] == 1
     assert counts["passed_legitimate_interest"] == 1
+
+
+def test_sales_telemetry_preserves_dispatch_inspected_and_eligible_counts():
+    import json
+    from scripts.run_sales_engine import _counts_from_output
+
+    counts = _counts_from_output(json.dumps({
+        "discovery": {"discovered": 18, "staged": 0},
+        "dispatch": {"inspected": 20, "eligible": 2, "sent": 1,
+                     "cold_sent": 1, "replies_sent": 0},
+    }))
+    assert counts["inspected"] == 20
+    assert counts["eligible"] == 2
+    assert counts["cold_sent"] == 1
