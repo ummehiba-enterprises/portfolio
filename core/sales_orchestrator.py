@@ -38,6 +38,7 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
     portfolio_url="https://ummehiba-agency-hq.vercel.app/Ummehiba"
     variants = {
       "custom_web_platform_mvp": ("A website and booking platform idea for {company}", "We build conversion-focused business websites, customer portals and a booking platform with practical booking workflows. For a service business, that can mean clearer service pages, quote requests and online booking without manual back-and-forth."),
+      "experience_booking_platform": ("A smoother online booking experience for {company}", "For an experience business, a clear catalogue of activities, availability enquiries, booking confirmations and customer follow-ups can make it easier for visitors to understand options and complete a booking. We can scope a mobile-friendly booking platform around your existing operations."),
       "full_stack_saas": ("A customer portal or SaaS platform idea for {company}", "We design and build a customer portal or SaaS platform with accounts, dashboards, workflows and integrations, scoped around the product your team actually needs."),
       "ai_agent_suite": ("An AI workflow automation idea for {company}", "We build an AI-agent workflow that reduces repetitive admin and customer-service work, connects existing tools and keeps important decisions under human control."),
       "ecommerce_solution": ("An ecommerce improvement idea for {company}", "We build an ecommerce storefront with clearer product discovery, checkout, inventory connections and order workflows, based on the store's current setup."),
@@ -68,13 +69,13 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
     basis_notice = (f"Where applicable, this targeted B2B outreach is based on a documented legitimate-interest assessment: {lia_basis}. You can object at any time using the opt-out below.") if legal_basis in {"legitimate_interest", "legitimate_interest_pecr"} else ("This is a commercial message. You can opt out at any time using the link below." if legal_basis == "can_spam_compliant" else "You are receiving this because your business previously requested or authorized contact.")
     transparency = ("This message is addressed to your publicly listed professional contact. We use your business contact details only for relevant B2B communication; you can object at any time.\n\n" if transparency_notice else "")
     text=(f"Hello {company} team,\n\n{message}\n\n{observation}\n\n{price_line}\n\n"
-      f"If this is relevant, would a website/platform improvement or workflow automation be a priority this quarter? I can send a short scope based on your requirements.\n\n"
+      f"If improving bookings or customer enquiries is on your roadmap, reply with the main workflow you would like to improve. I can send a concise scope with deliverables, timeline and starting price; if useful, we can then arrange a 15-minute call.\n\n"
       f"Portfolio: {portfolio_url}\n\n{transparency}{basis_notice}\n\n"
       f"Ummehiba Enterprises\nRegistered UK Office: {REGISTERED_UK_OFFICE}\nReply STOP to unsubscribe.\nUnsubscribe: {unsubscribe}")
     html_body=(f"<p>Hello {company} team,</p><p>{message}</p>"
       + (f"<p>{observation}</p>" if observation else "")
       + (f"<p>{price_line}</p>" if price_line else "")
-      + "<p>If this is relevant, would a website/platform improvement or workflow automation be a priority this quarter? I can send a short scope based on your requirements.</p>"
+      + "<p>If improving bookings or customer enquiries is on your roadmap, reply with the main workflow you would like to improve. I can send a concise scope with deliverables, timeline and starting price; if useful, we can then arrange a 15-minute call.</p>"
       + f'<p>Portfolio: <a href="{portfolio_url}">{portfolio_url}</a></p>'
       + (f"<p>{transparency.strip()}</p>" if transparency_notice else "")
       + f"<p>{basis_notice}</p><p>Ummehiba Enterprises<br>Registered UK Office: {REGISTERED_UK_OFFICE}</p><p>Reply STOP to unsubscribe. <a href=\"{unsubscribe}\">Unsubscribe</a></p>")

@@ -60,6 +60,7 @@ MEDIA_NEWS_DOMAINS = [
     "bbc.co.uk",
     "cnn.com",
     "nytimes.com",
+    "nypost.com",
     "theguardian.com",
     "reuters.com",
     "bloomberg.com",
@@ -745,6 +746,7 @@ class HunterDiscoveryEngine:
                 "startup_mvp" if any(term in service_text for term in ("startup", "founder", "mvp", "idea stage")) else
                 "full_stack_saas" if any(term in service_text for term in ("saas", "app", "customer portal", "software platform")) else
                 "enterprise_architecture" if "enterprise" in service_text else
+                "experience_booking_platform" if any(term in service_text for term in ("horse", "equestrian", "riding", "stable", "stables", "tour", "experience", "activity booking")) else
                 "custom_web_platform_mvp" if any(term in service_text for term in ("website", "web design", "booking", "no website", "plumber", "electrician")) else None
             )
             found.append({"email":email,"company":title[:160],"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),

@@ -187,3 +187,20 @@ def test_pitch_includes_portfolio_truthful_audit_context_and_scope_price():
     assert "Unsubscribe:" in body
     assert "Ummehiba Enterprises" in pitch["body_html"]
     assert "href=\"https://ummehiba-agency-hq.vercel.app/Ummehiba\"" in pitch["body_html"]
+
+
+
+def test_publisher_domains_are_excluded_and_experience_businesses_get_booking_copy():
+    from core.hunter_discovery import MEDIA_NEWS_DOMAIN_SET
+    from core.sales_orchestrator import build_compliant_pitch
+    assert "nypost.com" in MEDIA_NEWS_DOMAIN_SET
+    pitch = build_compliant_pitch(
+        email="info@example.com", company="HorseXperiences", country="US",
+        secret="s" * 40, lia_basis="Relevant business services",
+        pitch_variant="experience_booking_platform", legal_basis="can_spam_compliant",
+        public_business_context=True,
+    )
+    assert "online booking experience" in pitch["subject"].lower()
+    assert "availability enquiries" in pitch["body_text"].lower()
+    assert "15-minute call" in pitch["body_text"]
+    assert "https://ummehiba-agency-hq.vercel.app/Ummehiba" in pitch["body_text"]
