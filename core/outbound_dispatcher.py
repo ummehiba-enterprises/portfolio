@@ -181,16 +181,27 @@ def _send_smtp(candidate:dict,headers:dict,env:dict)->str:
 
 
 def _is_provider_wide_failure(exc: Exception) -> bool:
-    """Stop the whole batch when credentials, edge policy, or provider rate limits reject transport."""
+    """Stop retrying a transport after account-, edge-, or provider-wide rejection."""
     status = getattr(exc, "http_status", None)
     message = str(exc).lower()
     return status in {401, 403, 429} or "error code: 1010" in message or "cloudflare" in message
 
+def _is_resend_edge_rejection(exc: Exception) -> bool:
+    """A deterministic Resend 401/403 can fail over; never fail over on ambiguous timeouts."""
+    status = getattr(exc, "http_status", None)
+    message = str(exc).lower()
+    return status in {401, 403} or "error code: 1010" in message
+
+def _smtp_configured(env: dict) -> bool:
+    """Require a complete authenticated SMTP identity before considering failover."""
+    return all(str(env.get(key) or "").strip() for key in
+               ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL"))
+
 def _recent_provider_circuit_reason(db: Any, current: datetime) -> str | None:
-    """Do not repeatedly hit a provider after a recent account/edge-level rejection."""
+    """Do not repeatedly hit Resend after a recent Resend-specific edge rejection."""
     since = (current - timedelta(hours=6)).isoformat()
     rows = db.request("outbound_delivery_ledger", query=(
-        "select=error_details,created_at&status=eq.FAILED&created_at=gte." +
+        "select=error_details,created_at,provider&status=eq.FAILED&provider=eq.resend&created_at=gte." +
         quote(since) + "&order=created_at.desc&limit=25"
     ))
     for row in rows:
@@ -229,13 +240,13 @@ def _unsubscribe(email:str,secret:str,base_url:str)->str:
     return f"{base_url.rstrip('/')}/api/unsubscribe?email={quote(canonical_email(email))}&token={token}"
 
 
-def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=time.sleep, now=None, budget=MAX_PER_RUN) -> dict:
+def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=time.sleep, now=None, budget=MAX_PER_RUN, force_smtp=False) -> dict:
     """Send Closer responses before cold outreach; malformed/legacy rows stay queued."""
     if budget <= 0: return {"sent": 0, "skipped": 0, "errors": []}
     current = now or _now()
     rows = db.request("outbound_delivery_ledger", query="select=id,recipient_email,recipient_hash,subject,text,html,metadata,created_at&status=eq.QUEUED&order=created_at.asc&limit="+str(min(budget, MAX_PER_RUN)))
     sent = 0; skipped = 0; errors = []; provider_circuit_open = False
-    sender = mailer or (_send_resend if env.get("RESEND_API_KEY") else _send_smtp)
+    sender = mailer or (_send_smtp if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else _send_resend if env.get("RESEND_API_KEY") else _send_smtp)
     for row in rows:
         if sent >= budget: break
         email = canonical_email(str(row.get("recipient_email") or ""))
@@ -310,17 +321,20 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     run_id=env.get("GITHUB_RUN_ID") or str(uuid.uuid4()); sent=0; skipped=0; errors=[]; resend_ids=[]; inspected=int(pre_inspected or 0); eligible=0; rejected=sum((pre_rejection_reasons or {}).values()); rejection_reasons=dict(pre_rejection_reasons or {})
     _trace_agent_phases(run_id)
     provider_circuit_reason = _recent_provider_circuit_reason(db, current)
-    if provider_circuit_reason:
+    force_smtp = bool(provider_circuit_reason and _smtp_configured(env) and mailer is None)
+    if provider_circuit_reason and not force_smtp:
         summary={"sent":0,"skipped":len(candidates),"errors":["PROVIDER_CIRCUIT_OPEN:"+provider_circuit_reason],"resend_message_ids":[],"run_id":run_id,"replies_sent":0,"cold_sent":0,"bounce_rate":0.0,"status":"PROVIDER_CIRCUIT_OPEN","provider_circuit_open":True,"provider_circuit_reason":provider_circuit_reason,"staged_this_run":staged_this_run,"inspected":inspected,"eligible":0,"rejected":rejected,"rejection_reasons":rejection_reasons}
         summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)
-        logger.warning("[DISPATCH] provider circuit open reason=%s; no provider calls attempted", provider_circuit_reason)
+        logger.warning("[DISPATCH] Resend circuit open reason=%s; no SMTP failover credentials configured", provider_circuit_reason)
         return summary
+    if force_smtp:
+        logger.warning("[DISPATCH] Resend circuit open; using explicitly configured authenticated SMTP transport")
     recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
     bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
     hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
     if bounce and hard/len(bounce)>=0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
-    reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)))
+    reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)), force_smtp=force_smtp)
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
     if reply_result.get("provider_circuit_open"):
         summary={"sent":sent,"skipped":skipped+len(candidates),"errors":errors+["PROVIDER_CIRCUIT_OPEN"],"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":0,"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN","provider_circuit_open":True,"staged_this_run":staged_this_run,"inspected":inspected,"eligible":0,"rejected":rejected,"rejection_reasons":rejection_reasons}
@@ -391,7 +405,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
             reject("missing_permission"); errors.append("MINIMUM_GAP"); break
         # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
-        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":"resend" if env.get("RESEND_API_KEY") else "smtp","status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
+        active_provider = "smtp" if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else "resend" if env.get("RESEND_API_KEY") else "smtp"
+        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":active_provider,"status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
         try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
         except DispatchError as exc: reject("duplicate_in_ledger"); errors.append("CLAIM_FAILED"); continue
         eligible += 1
@@ -400,14 +415,23 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         headers={**compliance_headers,"List-Unsubscribe":f"<{unsub}>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"}
         if mailer is not None:
             sender = mailer
-        elif env.get("RESEND_API_KEY"):
+        elif active_provider == "resend":
             from core.deliverability_booster import DeliverabilityBooster
             sender = DeliverabilityBooster(env=env).send
         else:
             sender = _send_smtp
         provider_accepted=False
         try:
-            message_id=sender(candidate,headers,env)
+            try:
+                message_id=sender(candidate,headers,env)
+            except Exception as resend_exc:
+                if mailer is not None or active_provider != "resend" or not _smtp_configured(env) or not _is_resend_edge_rejection(resend_exc):
+                    raise
+                logger.warning("[DISPATCH] Resend rejected request with HTTP %s; failing over to configured SMTP", getattr(resend_exc, "http_status", None))
+                active_provider = "smtp"
+                claim["provider"] = "smtp"
+                db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"%26recipient_hash=eq."+digest+"%26status=eq.CLAIMED",body={"provider":"smtp"})
+                message_id = _send_smtp(candidate,headers,env)
             provider_accepted=True
             resend_ids.append(message_id)
             db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
@@ -446,7 +470,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         if sent<MAX_PER_RUN and len(candidates)>sent:
             sleep(MIN_GAP_SECONDS)
             current=_now()
-    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN" if provider_circuit_open else ("CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK"),"provider_circuit_open":provider_circuit_open,"booster_status":"OK" if sent > 0 and env.get("RESEND_API_KEY") else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":rejected,"rejection_reasons":rejection_reasons}
+    summary={"sent":sent,"skipped":skipped,"errors":errors,"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":sent-reply_result["sent"],"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN" if provider_circuit_open else ("CIRCUIT_OPEN" if bounce and hard/len(bounce)>=0.02 else "OK"),"provider_circuit_open":provider_circuit_open,"booster_status":"OK" if sent > 0 and active_provider == "resend" else "SMTP_FAILOVER" if sent > 0 else "STANDBY","staged_this_run":staged_this_run,"inspected":inspected,"eligible":eligible,"rejected":rejected,"rejection_reasons":rejection_reasons}
     summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)
     logger.info("[DISPATCH] inspected=%s eligible=%s sent=%s throttled=%s errors=%s resend_ids=%s",
         inspected, eligible, sent, sum(1 for item in errors if item in {"MINIMUM_GAP", "ROLLING_24H_CAP"}),
