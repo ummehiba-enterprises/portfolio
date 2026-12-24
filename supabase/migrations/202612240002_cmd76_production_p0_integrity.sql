@@ -22,6 +22,7 @@ alter table public.sales_engine_runs
   add column if not exists discovered_count integer not null default 0,
   add column if not exists verified_ready_count integer not null default 0,
   add column if not exists held_count integer not null default 0,
+  add column if not exists rejected_count integer not null default 0,
   add column if not exists mx_verified_count integer not null default 0,
   add column if not exists emails_sent_count integer not null default 0,
   add column if not exists bounces_count integer not null default 0,
