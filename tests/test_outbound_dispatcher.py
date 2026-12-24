@@ -347,3 +347,63 @@ def test_resend_request_uses_descriptive_user_agent_and_accept(monkeypatch):
     assert request.get_header("User-agent")=="UmmeHibaEngine/1.0 (+https://ummehiba-agency-hq.vercel.app)"
     assert request.get_header("Accept")=="application/json"
     assert json.loads(request.data.decode())["to"]==["buyer@example.com"]
+
+
+
+def test_gmail_smtp_is_primary_even_when_resend_circuit_is_open(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    calls = []
+    monkeypatch.setattr(dispatcher, "_recent_provider_circuit_reason", lambda *args: "HTTP_403")
+    monkeypatch.setattr(dispatcher, "_send_gmail_smtp", lambda *args: calls.append("gmail") or "gmail-smtp:<test@example.com>")
+    monkeypatch.setattr(dispatcher, "_send_resend", lambda *args: calls.append("resend") or "resend-id")
+    gmail_env = env(GMAIL_USER="ummehiba290@gmail.com", GMAIL_APP_PASSWORD="sixteencharsecret")
+    db = FakeDB()
+    result = dispatch_batch([candidate()], db=db, env=gmail_env, sleep=lambda _: None)
+    assert result["sent"] == 1
+    assert calls == ["gmail"]
+    assert any(row.get("provider") == "gmail_smtp" and row.get("provider_message_id") == "gmail-smtp:<test@example.com>" for row in db.rows)
+
+
+def test_gmail_smtp_uses_starttls_and_records_exact_250_response(monkeypatch, caplog):
+    import core.outbound_dispatcher as dispatcher
+    captured = {"port": None, "tls": False, "mail": None, "recipient": None, "data": False}
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            captured.update(host=host, port=port, timeout=timeout)
+        def ehlo(self):
+            return 250, b"hello"
+        def starttls(self, context):
+            captured["tls"] = True
+            return 220, b"ready"
+        def login(self, user, password):
+            captured["login"] = (user, password)
+            return 235, b"2.7.0 Accepted"
+        def mail(self, sender):
+            captured["mail"] = sender
+            return 250, b"2.1.0 OK"
+        def rcpt(self, recipient):
+            captured["recipient"] = recipient
+            return 250, b"2.1.5 OK"
+        def data(self, payload):
+            captured["data"] = b"Message-ID:" in payload
+            return 250, b"2.0.0 OK queued as test-queue-id"
+        def quit(self):
+            return 221, b"bye"
+
+    monkeypatch.setattr(dispatcher.smtplib, "SMTP", FakeSMTP)
+    with caplog.at_level("INFO"):
+        message_id = dispatcher._send_gmail_smtp(
+            candidate("buyer@example.com"),
+            {"List-Unsubscribe": "<https://example.com/unsubscribe>"},
+            {"GMAIL_USER": "ummehiba290@gmail.com", "GMAIL_APP_PASSWORD": "app-password"},
+        )
+    assert captured["host"] == "smtp.gmail.com"
+    assert captured["port"] == 587
+    assert captured["tls"] is True
+    assert captured["mail"] == "ummehiba290@gmail.com"
+    assert captured["recipient"] == "buyer@example.com"
+    assert captured["data"] is True
+    assert message_id.startswith("gmail-smtp:<")
+    assert "smtp_code=250" in caplog.text
+    assert "2.0.0 OK queued as test-queue-id" in caplog.text
