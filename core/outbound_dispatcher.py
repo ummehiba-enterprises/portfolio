@@ -379,11 +379,18 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                     logger.error("Lead status reconciliation failed lead_id=%s error=%s", candidate["lead_id"], type(status_exc).__name__)
         except Exception as exc:
             if not provider_accepted:
+                details = _provider_error_details(exc, env)
+                logger.error(
+                    "[DISPATCH PROVIDER ERROR] provider=%s campaign=%s error_type=%s "
+                    "http_status=%s provider_code=%s message=%s",
+                    claim.get("provider"), claim["campaign_key"], details["error_type"],
+                    details["http_status"], details["provider_code"], details["error_message"],
+                )
                 try:
                     db.request("outbound_delivery_ledger", method="PATCH",
                         query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+
                               "&recipient_hash=eq."+digest+"&status=eq.CLAIMED",
-                        body={"status":"FAILED", "error_details":_provider_error_details(exc, env)})
+                        body={"status":"FAILED", "error_details":details})
                 except Exception as persist_exc:
                     logger.error("Dispatch failure detail persistence failed campaign=%s error=%s",
                                  claim["campaign_key"], type(persist_exc).__name__)
