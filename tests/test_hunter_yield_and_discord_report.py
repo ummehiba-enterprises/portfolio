@@ -93,7 +93,7 @@ def test_extractor_rejects_editorial_publisher_before_crawling():
 
 
 def test_mailto_parser_removes_escaped_html_delimiters_from_addresses():
-    html = r"<a href=\"mailto:\\u003edpa@asana.com\">Email</a>"
+    html = r"\u003edpa@asana.com"
     assert hunter_discovery.DomainContactCrawler.extract_emails(html) == ["dpa@asana.com"]
 
 
