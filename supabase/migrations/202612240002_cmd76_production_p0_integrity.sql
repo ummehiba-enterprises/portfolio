@@ -50,7 +50,9 @@ create table if not exists public.client_orders (
   id uuid primary key default gen_random_uuid(),
   deal_id uuid references public.closer_deals(id) on delete set null,
   order_id text not null unique,
-  provider_payment_id text not null unique,
+  provider_invoice_id text not null unique,
+  invoice_url text not null,
+  provider_payment_id text unique,
   amount_usd numeric(12,2) not null check (amount_usd > 0),
   payment_status text not null default 'PENDING'
     check (payment_status in ('PENDING','PAID_CONFIRMED','FAILED','REFUNDED','EXPIRED')),
