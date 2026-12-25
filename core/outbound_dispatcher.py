@@ -355,7 +355,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
                     provider_used = "smtp"
                 else:
                     raise
-            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider":provider_used,"provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
+            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider":provider_used,"provider_message_id":message_id,"sent_at":_now().isoformat()})
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
