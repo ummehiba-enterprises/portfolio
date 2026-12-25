@@ -58,3 +58,8 @@ html[data-theme="light"] .legal p{color:#536177}
 @media(max-width:800px){.topbar{gap:12px}.status-badge{font-size:10px}.stats-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:560px){.topbar{height:68px}.status-badge{display:none}.nav{gap:10px}.theme-toggle{width:34px;height:34px}.stats-grid{grid-template-columns:repeat(2,1fr)}.stat-card{min-height:100px;padding:16px}.founder-shell p{font-size:15px}}
 @media(prefers-reduced-motion:reduce){.status-pulse{animation:none;opacity:1}}
+
+.status-checking .status-pulse{background:#a0a8b5;box-shadow:none;animation:none}
+.status-unavailable .status-pulse{background:#e36c6c;box-shadow:0 0 0 0 #e36c6c55;animation:pulse 1.8s ease-in-out infinite}
+html[data-theme="light"] .status-checking .status-pulse{background:#8793a4}
+html[data-theme="light"] .status-unavailable .status-pulse{background:#c94b4b}
