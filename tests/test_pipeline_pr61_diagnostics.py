@@ -64,7 +64,7 @@ def test_queue_diagnostics_logs_breakdown_and_missing_dispatch_fields(caplog):
     assert "outbound_approved" in caplog.text
 
 
-def test_ddg_stops_after_two_empty_results_and_uses_serpapi_fallback(monkeypatch):
+def test_serpapi_is_primary_and_skips_duckduckgo_when_results_exist(monkeypatch):
     engine = HunterDiscoveryEngine(db=object(), env={"SERPAPI_KEY": "configured-test-key"})
     ddg_calls = []
     serp_calls = []
@@ -80,8 +80,8 @@ def test_ddg_stops_after_two_empty_results_and_uses_serpapi_fallback(monkeypatch
     monkeypatch.setattr(engine, "_ddg", ddg)
     monkeypatch.setattr(engine, "_serp", serp)
     results = engine._sources()
-    assert len(ddg_calls) == 2
     assert len(serp_calls) == 1
+    assert ddg_calls == []
     assert results[0]["source"] == "serpapi"
 
 
