@@ -130,6 +130,8 @@ def test_duplicate_hash_claim_blocks_second_send():
     assert len(calls) == 1
     assert len(db.ledger) == 1
     assert db.ledger[0]["status"] == "SENT"
+    assert "provider_message_id" in db.ledger[0]
+    assert "resend_id" not in db.ledger[0]
     assert db.ledger[0]["recipient_hash"] == email_hash("pilot@example.test")
 
 
