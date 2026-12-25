@@ -84,7 +84,7 @@ def test_catalog_fallback_stages_four_when_external_search_is_blocked(monkeypatc
             return f'<a href="https://business{index}.example.com">Business</a>'
         host = url.split("/")[2]
         index = int(host.replace("business", "").split(".")[0])
-        return f"<p>Public commercial contact: contact{index}@business{index}.example.com</p>"
+        return f"<p>Public commercial contact: contact{index}@business{index}.example.com</p><p>Team of 10 employees</p>"
 
     engine = hunter_discovery.HunterDiscoveryEngine(db=db, env=env, http_get=http_get)
     monkeypatch.setattr(engine, "_sources", lambda: [])
