@@ -228,6 +228,8 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
     logger.info("[QUEUE LIFECYCLE] batch_limit=%s per_record_timeout=%ss", batch_limit, PER_RECORD_TIMEOUT)
     logger.info("[QUEUE LIFECYCLE] processed=%s enriched=%s ready_for_dispatch=%s still_incomplete=%s",
         counts["processed"], counts["crawled"] + counts["verified"], counts["ready"], counts["incomplete"])
+    for key in ("processed", "crawled", "verified", "ready", "incomplete", "claim_lost"):
+        counts.setdefault(key, 0)
     return dict(counts)
 
 US_UK_QUERIES = (
