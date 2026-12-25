@@ -111,6 +111,7 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_extract",
                         lambda self, result: [{"email": "contact@domain.com", "company": "Domain Co",
                             "website": "https://domain.com", "country": "US", "tier_key": "professional",
+                            "industry": "software startup", "employee_count": 10,
                             "business_relevance_score": 0.9, "lia_basis": "Public commercial website",
                             "public_business_context": True, "source": "serpapi"}])
 
