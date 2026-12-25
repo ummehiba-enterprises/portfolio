@@ -61,6 +61,33 @@ def canonical_email(value:str)->str:
 def email_hash(value:str)->str:
     return hashlib.sha256(canonical_email(value).encode()).hexdigest()
 
+def _finalize_accepted_ledger(db: Any, query: str, *, provider: str, message_id: str) -> dict:
+    """Persist and verify exactly one CLAIMED row after provider acceptance."""
+    rows = db.request(
+        "outbound_delivery_ledger",
+        method="PATCH",
+        query=query + "&status=eq.CLAIMED",
+        body={
+            "status": "SENT",
+            "provider": provider,
+            "provider_message_id": message_id,
+            "sent_at": _now().isoformat(),
+        },
+        prefer="return=representation",
+    )
+    if not isinstance(rows, list) or len(rows) != 1:
+        raise DispatchError(
+            "Provider accepted message but ledger finalization returned "
+            + str(len(rows) if isinstance(rows, list) else "invalid")
+            + " rows"
+        )
+    row = rows[0]
+    if (str(row.get("status") or "").upper() != "SENT"
+            or str(row.get("provider_message_id") or "") != message_id):
+        raise DispatchError("Provider accepted message but ledger finalization could not be verified")
+    return row
+
+
 class SupabaseREST:
     def __init__(self,url:str,key:str,timeout:int=15):
         if not url.startswith("https://") or not key: raise DispatchError("Supabase service configuration missing")
@@ -355,7 +382,12 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
                     provider_used = "smtp"
                 else:
                     raise
-            db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED", body={"status":"SENT","provider":provider_used,"provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
+            _finalize_accepted_ledger(
+                db,
+                "id=eq." + quote(str(row["id"]), safe=""),
+                provider=provider_used,
+                message_id=message_id,
+            )
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
@@ -428,6 +460,9 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     current = _now()
     provider_circuit_open = False
     smtp_failover_used = force_smtp
+    # Re-check publisher exclusions at dispatch time so stale READY rows cannot
+    # bypass a newer discovery-source filter.
+    from core.hunter_discovery import _host, _is_non_prospect_publisher
     for candidate in candidates[:20]:
         if sent>=MAX_PER_RUN: break
         def reject(reason):
@@ -436,6 +471,11 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             rejected += 1
             rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
             logger.info("dispatch_rejected run_id=%s lead_id=%s reason=%s", run_id, candidate.get("lead_id"), reason)
+        candidate_host = _host(str(candidate.get("website") or candidate.get("source_reference") or ""))
+        email_host = canonical_email(str(candidate.get("email") or "")).rsplit("@", 1)[-1]
+        if _is_non_prospect_publisher(candidate_host) or _is_non_prospect_publisher(email_host):
+            reject("non_prospect_publisher_domain")
+            continue
         if not candidate.get("subject"):
             reject("missing_subject"); continue
         if not candidate.get("text") or not candidate.get("html"):
@@ -533,7 +573,12 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                     raise
             provider_accepted=True
             resend_ids.append(message_id)
-            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
+            _finalize_accepted_ledger(
+                db,
+                "campaign_key=eq." + quote(claim["campaign_key"], safe="") + "&recipient_hash=eq." + digest,
+                provider=active_provider,
+                message_id=message_id,
+            )
             if candidate.get("lead_id"):
                 try:
                     db.request("platform_leads", method="PATCH", query="id=eq."+quote(str(candidate["lead_id"]),safe="")+"&status=eq.READY_FOR_DISPATCH", body={"status":"DISPATCHED"})
@@ -547,10 +592,12 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                 # classify it as skipped or trigger a retry that could duplicate outreach.
                 sent += 1
                 errors.append("LEDGER_FINALIZATION_FAILED")
+                details = _provider_error_details(exc, env)
                 logger.error(
                     "[DISPATCH] provider accepted message but SENT ledger finalization failed "
-                    "campaign=%s provider=%s error_type=%s",
-                    claim["campaign_key"], claim.get("provider"), type(exc).__name__,
+                    "campaign=%s provider=%s error_type=%s error_message=%s",
+                    claim["campaign_key"], claim.get("provider"),
+                    details["error_type"], details["error_message"],
                 )
                 current = _now()
                 if sent < MAX_PER_RUN and len(candidates) > sent:
