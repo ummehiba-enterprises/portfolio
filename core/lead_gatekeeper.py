@@ -213,6 +213,103 @@ def verify_corporate_subscriber(candidate: dict[str, Any]) -> tuple[bool, str]:
         return False, "MX_AND_PUBLIC_DOMAIN_REQUIRE_ENTITY_REVIEW"
     return False, "CORPORATE_SUBSCRIBER_NOT_VERIFIED"
 
+
+# Target-market qualification is separate from legal permission. Only verified
+# size/revenue/public-company evidence can hard-disqualify a prospect.
+TARGET_HIGH_TERMS = (
+    "restaurant", "cafe", "clinic", "dentist", "medical practice", "salon",
+    "beauty", "local shop", "retail store", "real estate agent", "estate agent",
+    "law firm", "solicitor", "gym", "fitness studio", "plumber", "electrician",
+    "roofer", "tradesperson", "small agency", "marketing agency", "design agency",
+)
+TARGET_MEDIUM_TERMS = (
+    "startup", "start-up", "ecommerce", "e-commerce", "shopify", "consultant",
+    "consultancy", "professional services", "software startup",
+)
+TARGET_LOW_TERMS = (
+    "bank", "banking", "insurance", "insurer", "government", "council",
+    "municipality", "media", "newspaper", "publisher", "university", "college",
+    "large technology", "telecommunications", "investment fund",
+)
+TARGET_BLOCKED_DOMAINS = frozenset({
+    "starlingbank.com", "nytimes.com", "nypost.com", "barclays.com",
+    "hsbc.com", "lloydsbank.com", "natwest.com", "santander.co.uk",
+    "jpmorganchase.com", "chase.com", "bankofamerica.com", "wellsfargo.com",
+    "citigroup.com", "goldmansachs.com", "morganstanley.com",
+    "allianz.com", "aviva.com", "prudential.com", "aig.com",
+})
+
+def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
+    """Score likely client fit; never infer a small company from missing data."""
+    name = str(candidate.get("company") or candidate.get("company_name") or candidate.get("title") or "unknown").strip()
+    website = str(candidate.get("website") or candidate.get("url") or "").strip()
+    host = (urlparse(website).hostname or "").lower().removeprefix("www.")
+    category = str(candidate.get("business_category") or candidate.get("industry") or candidate.get("niche") or "").strip().lower()
+    evidence_text = " ".join(str(candidate.get(k) or "") for k in ("title", "snippet", "description", "about_text")).lower()
+    text_value = " ".join((name.lower(), category, evidence_text, host))
+    employee_value = candidate.get("employee_count", candidate.get("employees"))
+    if employee_value is None:
+        match = re.search(r"\b(?:employees?|team(?:\s+of)?|staff)\s*[:~\-]?\s*(\d{1,6})\b|\b(\d{1,6})\s+(?:employees?|staff)\b", text_value, re.I)
+        if match:
+            employee_value = next((v for v in match.groups() if v), None)
+    try:
+        employees = int(str(employee_value).replace(",", "")) if employee_value is not None else None
+        if employees is not None and employees < 0:
+            employees = None
+    except (TypeError, ValueError):
+        employees = None
+    revenue_value = candidate.get("annual_revenue_usd", candidate.get("revenue_usd"))
+    try:
+        revenue = float(revenue_value) if revenue_value is not None else None
+    except (TypeError, ValueError):
+        revenue = None
+    sic = str(candidate.get("sic_code") or candidate.get("sic") or "").strip()
+    public_company = candidate.get("publicly_traded") is True or candidate.get("public_company") is True or bool(candidate.get("stock_ticker"))
+    blocked_domain = any(host == d or host.endswith("." + d) for d in TARGET_BLOCKED_DOMAINS)
+    regulated_or_excluded = any(term in text_value for term in TARGET_LOW_TERMS)
+    high = any(term in text_value for term in TARGET_HIGH_TERMS)
+    medium = any(term in text_value for term in TARGET_MEDIUM_TERMS)
+    # SIC 55-56 accommodation/food, 86 human health, 93 sports,
+    # 68 property, 69-75 professional services, 95-96 personal services.
+    sic_prefix = sic[:2] if sic else ""
+    if sic_prefix in {"55", "56", "68", "69", "70", "71", "73", "74", "75", "86", "93", "95", "96"}:
+        high = True
+    if sic_prefix in {"62", "63", "64", "65", "66", "78"}:
+        medium = True
+    reasons = []
+    if blocked_domain:
+        reasons.append("BLOCKLISTED_MAJOR_ENTERPRISE")
+    if public_company:
+        reasons.append("PUBLICLY_TRADED_COMPANY")
+    if regulated_or_excluded:
+        reasons.append("EXCLUDED_INDUSTRY")
+    if employees is not None and employees >= 100:
+        reasons.append("EMPLOYEES_100_PLUS")
+    if revenue is not None and revenue >= 5_000_000:
+        reasons.append("REVENUE_5M_PLUS")
+    hard_block = bool(reasons)
+    score = "low" if hard_block or not (high or medium) else ("high" if high else "medium")
+    if employees is None:
+        size_status = "unknown"
+    elif employees <= 50:
+        size_status = "target"
+    elif employees < 100:
+        size_status = "outside_target_band"
+    else:
+        size_status = "disqualified"
+    logger.info("[TARGET SCORE] company=%s employees=%s industry=%s score=%s size_status=%s revenue_usd=%s reasons=%s",
+                name[:120], employees if employees is not None else "unknown",
+                category or "unknown", score, size_status,
+                revenue if revenue is not None else "unknown", ",".join(reasons) or "none")
+    return {
+        "target_score": score, "target_match": not hard_block and score != "low",
+        "target_hard_block": hard_block, "target_reasons": reasons,
+        "employee_count": employees, "employee_size_status": size_status,
+        "annual_revenue_usd": revenue, "industry": category or "unknown",
+        "publicly_traded": public_company,
+    }
+
+
 def _valid_timestamp(value: str) -> str:
     try:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -390,6 +487,10 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
 
 def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) -> tuple[bool, str]:
     email = str(lead.get("email") or "")
+    target = evaluate_target_market(lead)
+    if target["target_hard_block"]:
+        return False, "TARGET_MARKET_DISQUALIFIED:" + ",".join(target["target_reasons"])
+
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()):
         return False, "INVALID_EMAIL_SYNTAX"
     canonical, recipient_hash = canonicalize_email(email)
