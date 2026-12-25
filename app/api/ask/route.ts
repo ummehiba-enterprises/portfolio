@@ -101,7 +101,7 @@ export async function POST(request: NextRequest) {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
+        model: "qwen/qwen3.8-27b",
         temperature: 0.25,
         max_tokens: 220,
         messages: [{ role: "system", content: systemPrompt }, { role: "user", content: question.trim() }],
