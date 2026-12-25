@@ -260,7 +260,7 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
         employees = None
     revenue_value = candidate.get("annual_revenue_usd", candidate.get("revenue_usd"))
     if revenue_value is None:
-        revenue_match = re.search(r"\\b(?:annual\\s+)?revenue\\s*(?:of|is|:|~)?\\s*[$£€]?\\s*(\\d+(?:\\.\\d+)?)\\s*(m|million|bn|billion)?\\b|\\b[$£€]\\s*(\\d+(?:\\.\\d+)?)\\s*(m|million|bn|billion)\\s+(?:annual\\s+)?revenue\\b", text_value, re.I)
+        revenue_match = re.search(r"\b(?:annual\s+)?revenue\s*(?:of|is|:|~)?\s*[$£€]?\s*(\d+(?:\.\d+)?)\s*(m|million|bn|billion)?\b|\b[$£€]\s*(\d+(?:\.\d+)?)\s*(m|million|bn|billion)\s+(?:annual\s+)?revenue\b", text_value, re.I)
         if revenue_match:
             amount = float(revenue_match.group(1) or revenue_match.group(3))
             unit = (revenue_match.group(2) or revenue_match.group(4) or "").lower()
