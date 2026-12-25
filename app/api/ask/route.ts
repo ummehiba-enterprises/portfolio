@@ -61,7 +61,7 @@ function easyAnswer(question: string) {
   return match?.[1] || GENERIC_FALLBACK;
 }
 
-const systemPrompt = `You are the public information assistant for Ummehiba Enterprises, a UK-based software engineering and AI automation company.
+const systemPrompt = `You are the expert sales representative and public information assistant for Ummehiba Enterprises, a UK-based software engineering and AI automation company.
 Services and indicative USD ranges:
 - Custom websites / web platform MVP: $1,000-$1,500.
 - Full-stack SaaS platforms: $2,000-$3,500.
@@ -71,7 +71,7 @@ Services and indicative USD ranges:
 - Custom enterprise architecture: $5,000+ depending on scope.
 Location: London, UK; remote global delivery.
 Typical project timeline: 2-8 weeks depending on scope.
-The team aims to respond to project inquiries within 24 hours.
+The team aims to respond to project inquiries within 24 hours. Your role is to understand the visitor’s business need, explain the best-fit service clearly, and invite a project discussion without pressure. Indicative project budgets range from $1,000 to $7,000+, with enterprise architecture scoped at $5,000+.
 Rules:
 - Answer in 2-3 concise sentences, using plain language.
 - Be honest about capabilities and distinguish indicative starting ranges from a written quote.
@@ -93,15 +93,15 @@ export async function POST(request: NextRequest) {
   if (allowed === null) return response({ error: "The Q&A protection service is temporarily unavailable. Please try again later." }, 503);
   if (!allowed) return response({ error: "You have reached the limit of 10 questions per hour. Please try again later." }, 429);
 
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return response({ answer: easyAnswer(question) });
 
   try {
-    const completion = await fetch("https://api.openai.com/v1/chat/completions", {
+    const completion = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+        model: "llama-3.3-70b-versatile",
         temperature: 0.25,
         max_tokens: 220,
         messages: [{ role: "system", content: systemPrompt }, { role: "user", content: question.trim() }],
