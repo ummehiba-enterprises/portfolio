@@ -32,7 +32,7 @@ def test_site_displays_the_same_six_tier_ranges():
         ("Multi-Agent Autonomous Operations", 4000, 7000),
         ("Custom Enterprise Architecture", 5000, None),
     ]:
-        expected = f'name:"{label}",low:{low},high:{str(high).lower() if high is None else high}'
+        expected = f'name:"{label}",low:{low},high:{"null" if high is None else str(high)}'
         assert expected in site
 
 
