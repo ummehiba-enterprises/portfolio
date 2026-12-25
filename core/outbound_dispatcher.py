@@ -541,7 +541,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                     raise
             provider_accepted=True
             resend_ids.append(message_id)
-            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"resend_id":message_id,"sent_at":_now().isoformat()})
+            db.request("outbound_delivery_ledger",method="PATCH",query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+"&recipient_hash=eq."+digest,body={"status":"SENT","provider_message_id":message_id,"sent_at":_now().isoformat()})
             if candidate.get("lead_id"):
                 try:
                     db.request("platform_leads", method="PATCH", query="id=eq."+quote(str(candidate["lead_id"]),safe="")+"&status=eq.READY_FOR_DISPATCH", body={"status":"DISPATCHED"})
