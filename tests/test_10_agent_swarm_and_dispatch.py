@@ -31,7 +31,10 @@ class FakeDB:
             if method == "PATCH":
                 matched = []
                 for row in self.ledger:
-                    if row.get("recipient_hash", "") not in query and row.get("campaign_key", "") not in query:
+                    matches_id = bool(row.get("id")) and f"id=eq.{row['id']}" in query
+                    matches_recipient = bool(row.get("recipient_hash")) and f"recipient_hash=eq.{row['recipient_hash']}" in query
+                    matches_campaign = bool(row.get("campaign_key")) and f"campaign_key=eq.{row['campaign_key']}" in query
+                    if not (matches_id or matches_recipient or matches_campaign):
                         continue
                     if "status=eq.CLAIMED" in query and row.get("status") != "CLAIMED":
                         continue
