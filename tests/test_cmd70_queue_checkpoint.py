@@ -206,3 +206,57 @@ def test_queue_lifecycle_accepts_au_role_only_with_category_and_source_evidence(
     assert staged[0]["business_role_relevance_confirmed"] is True
     assert staged[0]["business_role_relevance_evidence"]["category_match"] is True
     assert staged[0]["business_role_relevance_evidence"]["published_business_contact"] is True
+
+
+def test_au_and_casl_revalidation_rejects_legacy_boolean_only_role_evidence():
+    import pytest
+    from core.lead_gatekeeper import PermissionGateError, verify_permission
+
+    for country, expected in (("AU", "AU_ROLE_RELEVANCE_NOT_CONFIRMED"),
+                              ("CA", "CASL_ROLE_RELEVANCE_NOT_CONFIRMED")):
+        candidate = {
+            "email": "info@example.com",
+            "country": country,
+            "website": "https://example.com",
+            "source_reference": "https://example.com/contact",
+            "public_business_context": True,
+            "business_relevance_score": 0.8,
+            "unsubscribe_functional": True,
+            "publicly_published": True,
+            "no_unsolicited_statement": True,
+            "business_role_relevance_confirmed": True,
+            "business_role_relevance_evidence": {
+                "mailbox_role": "info", "role_match": True,
+                "business_category": "b2b_saas",
+            },
+        }
+        with pytest.raises(PermissionGateError, match=expected):
+            verify_permission(candidate)
+
+
+def test_au_and_casl_revalidation_accepts_complete_same_site_role_evidence():
+    from core.lead_gatekeeper import verify_permission
+
+    for country, expected_basis in (("AU", "inferred_consent_spam_act"),
+                                    ("CA", "implied_consent_casl")):
+        candidate = {
+            "email": "info@example.com",
+            "country": country,
+            "website": "https://example.com",
+            "source_reference": "https://example.com/contact",
+            "public_business_context": True,
+            "business_relevance_score": 0.8,
+            "unsubscribe_functional": True,
+            "publicly_published": True,
+            "no_unsolicited_statement": True,
+            "business_role_relevance_confirmed": True,
+            "business_role_relevance_evidence": {
+                "source_url": "https://example.com/contact",
+                "business_category": "b2b_saas",
+                "category_match": True,
+                "published_business_contact": True,
+                "no_unsolicited_statement": True,
+            },
+        }
+        audit = verify_permission(candidate)
+        assert audit["legal_basis"] == expected_basis
