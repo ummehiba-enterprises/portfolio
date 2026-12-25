@@ -122,3 +122,74 @@ def test_auto_replenishment_stages_four_mx_verified_hash_deduped_leads(monkeypat
     assert len(db.leads) == 4
     assert all(row["status"] == "READY_FOR_DISPATCH" for row in db.leads)
     assert all(row["recommended_quote_usd"] >= 1000 for row in db.leads)
+
+
+
+def test_serpapi_quota_exhaustion_falls_back_to_duckduckgo(monkeypatch, caplog):
+    engine = hunter_discovery.HunterDiscoveryEngine(
+        db=FakeDB(), env={"SERPAPI_API_KEY": "s" * 32}
+    )
+    calls = {"ddg": 0, "brave": 0}
+
+    def serp(_query):
+        engine.serpapi_circuit_open = True
+        return []
+
+    def ddg(_query):
+        calls["ddg"] += 1
+        return [{"url": "https://clinic.example", "title": "Clinic", "source": "duckduckgo"}]
+
+    monkeypatch.setattr(engine, "_serp", serp)
+    monkeypatch.setattr(engine, "_ddg", ddg)
+    monkeypatch.setattr(engine, "_brave", lambda _query: calls.__setitem__("brave", calls["brave"] + 1) or [])
+    rows = engine._sources()
+    assert rows and rows[0]["source"] == "duckduckgo"
+    assert calls["ddg"] > 0
+    assert calls["brave"] == 0
+    assert "monthly quota exhausted, switching to DDG/Brave" in caplog.text
+
+
+def test_brave_is_secondary_fallback_when_duckduckgo_returns_empty(monkeypatch):
+    engine = hunter_discovery.HunterDiscoveryEngine(
+        db=FakeDB(), env={"BRAVE_SEARCH_API_KEY": "brave-test-key"}
+    )
+    calls = {"brave": 0}
+    monkeypatch.setattr(engine, "_ddg", lambda _query: [])
+    monkeypatch.setattr(engine, "_brave", lambda _query: calls.__setitem__("brave", calls["brave"] + 1) or [
+        {"url": "https://brave-clinic.example", "title": "Brave Clinic", "source": "brave"}
+    ])
+    rows = engine._sources()
+    assert rows and rows[0]["source"] == "brave"
+    assert calls["brave"] > 0
+
+
+def test_brave_search_uses_documented_endpoint_and_subscription_header(monkeypatch):
+    observed = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return json.dumps({"web": {"results": [
+                {"url": "https://clinic.example", "title": "Clinic", "description": "Public business"}
+            ]}}).encode()
+
+    def fake_urlopen(request, timeout):
+        observed["url"] = request.full_url
+        observed["key"] = request.get_header("X-subscription-token")
+        observed["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr(hunter_discovery, "urlopen", fake_urlopen)
+    engine = hunter_discovery.HunterDiscoveryEngine(
+        db=FakeDB(), env={"BRAVE_SEARCH_API_KEY": "brave-test-key"}
+    )
+    rows = engine._brave("clinic website")
+    assert rows[0]["source"] == "brave"
+    assert observed["url"].startswith("https://api.search.brave.com/res/v1/web/search?q=")
+    assert observed["key"] == "brave-test-key"
+    assert observed["timeout"] <= engine.REQUEST_TIMEOUT_SECONDS
