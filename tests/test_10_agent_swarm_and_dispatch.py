@@ -29,10 +29,15 @@ class FakeDB:
                 self.ledger.append(row)
                 return [row]
             if method == "PATCH":
+                matched = []
                 for row in self.ledger:
-                    if row.get("recipient_hash", "") in query or row.get("campaign_key", "") in query:
-                        row.update(body or {})
-                return [{"updated": True}]
+                    if row.get("recipient_hash", "") not in query and row.get("campaign_key", "") not in query:
+                        continue
+                    if "status=eq.CLAIMED" in query and row.get("status") != "CLAIMED":
+                        continue
+                    row.update(body or {})
+                    matched.append(dict(row))
+                return matched
             if "status=eq.QUEUED" in query:
                 return []
             if "status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)" in query:
