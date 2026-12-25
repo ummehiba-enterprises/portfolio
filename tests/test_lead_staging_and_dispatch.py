@@ -173,6 +173,45 @@ def test_provider_accepted_email_is_not_counted_as_skipped_when_ledger_finalize_
     assert "LEDGER_FINALIZATION_FAILED" in result["errors"]
 
 
+def test_provider_accepted_email_with_empty_ledger_patch_response_stays_claimed_and_is_not_retried():
+    class EmptyFinalizeDB(FakeDB):
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table == "outbound_delivery_ledger" and method == "PATCH" and body and body.get("status") == "SENT":
+                return []
+            return super().request(table, method=method, query=query, body=body, prefer=prefer)
+
+    db = EmptyFinalizeDB()
+    lead = {"lead_id": "lead-empty-finalize", "campaign_key": "campaign-empty-finalize",
+            "email": "pilot@example.test", "tier_label": "Autonomous AI Agent Suite",
+            "target_budget": 2500, "country": "US", "source_reference": "https://example.test/contact",
+            "public_business_context": True, "corporate_subscriber_verified": True,
+            "legal_basis": "legitimate_interest",
+            "lia_purpose": "B2B software development services outreach",
+            "lia_necessity": "Published business email is the available direct professional contact channel",
+            "lia_balancing": "One personalized message, opt-out included, no sensitive data",
+            "subject": "A truthful B2B proposal", "text": "Relevant proposal.",
+            "html": "<p>Relevant proposal.</p>", "mx_verified": True, "outbound_approved": True,
+            "compliance": {"client_country": "US", "legal_basis": "legitimate_interest",
+                           "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
+                           "subject_is_truthful": True}}
+    env = {"ENABLE_AUTONOMOUS_OUTREACH": "true", "OUTBOUND_DISPATCHER_READY": "true",
+           "PUBLIC_SITE_URL": "https://ummehiba-agency-hq.vercel.app",
+           "UNSUBSCRIBE_HMAC_SECRET": "s" * 40,
+           "BUSINESS_POSTAL_ADDRESS": "71-75 Shelton Street, London, WC2H 9JQ",
+           "RESEND_API_KEY": "mock"}
+    sends = []
+    result = dispatch_batch([lead], db=db, env=env,
+                            mailer=lambda *_: sends.append("accepted") or "accepted-message-empty-row",
+                            sleep=lambda _: None, now=datetime.now(timezone.utc))
+    assert sends == ["accepted"]
+    assert result["sent"] == 1
+    assert result["cold_sent"] == 1
+    assert result["skipped"] == 0
+    assert "LEDGER_FINALIZATION_FAILED" in result["errors"]
+    assert db.ledger[0]["status"] == "CLAIMED"
+    assert "provider_message_id" not in db.ledger[0]
+
+
 def test_service_aware_copy_variants_include_specific_need_and_opt_out():
     from core.sales_orchestrator import build_compliant_pitch
     variants = {
