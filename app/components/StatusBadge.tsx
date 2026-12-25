@@ -1,0 +1,1 @@
+export function StatusBadge(){return <div className="status-badge" aria-label="Systems Operational — 24/7"><span className="status-pulse" aria-hidden="true"/><span>Systems Operational <i>— 24/7</i></span></div>}
