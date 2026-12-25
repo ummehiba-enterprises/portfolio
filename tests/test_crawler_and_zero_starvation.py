@@ -37,7 +37,7 @@ def _four_osm_rows():
     return [
         {"url": f"https://clinic{i}.example.com", "email": f"contact{i}@clinic{i}.example.com",
          "title": f"Clinic {i}", "source": "overpass", "public_listing": True,
-         "country": "US", "region": "New York"}
+         "country": "US", "region": "New York", "industry": "clinic", "employee_count": 10}
         for i in range(4)
     ]
 
