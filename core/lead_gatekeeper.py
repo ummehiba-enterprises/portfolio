@@ -259,6 +259,12 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         employees = None
     revenue_value = candidate.get("annual_revenue_usd", candidate.get("revenue_usd"))
+    if revenue_value is None:
+        revenue_match = re.search(r"\\b(?:annual\\s+)?revenue\\s*(?:of|is|:|~)?\\s*[$£€]?\\s*(\\d+(?:\\.\\d+)?)\\s*(m|million|bn|billion)?\\b|\\b[$£€]\\s*(\\d+(?:\\.\\d+)?)\\s*(m|million|bn|billion)\\s+(?:annual\\s+)?revenue\\b", text_value, re.I)
+        if revenue_match:
+            amount = float(revenue_match.group(1) or revenue_match.group(3))
+            unit = (revenue_match.group(2) or revenue_match.group(4) or "").lower()
+            revenue_value = amount * (1_000_000_000 if unit in {"bn", "billion"} else 1_000_000 if unit in {"m", "million"} else 1)
     try:
         revenue = float(revenue_value) if revenue_value is not None else None
     except (TypeError, ValueError):
@@ -283,8 +289,8 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
         reasons.append("PUBLICLY_TRADED_COMPANY")
     if regulated_or_excluded:
         reasons.append("EXCLUDED_INDUSTRY")
-    if employees is not None and employees >= 100:
-        reasons.append("EMPLOYEES_100_PLUS")
+    if employees is not None and employees > 50:
+        reasons.append("EMPLOYEES_OUTSIDE_TARGET_BAND" if employees < 100 else "EMPLOYEES_100_PLUS")
     if revenue is not None and revenue >= 5_000_000:
         reasons.append("REVENUE_5M_PLUS")
     hard_block = bool(reasons)
