@@ -54,10 +54,15 @@ class FakeDB:
                 self.ledger.append(row)
                 return [row]
             if method == "PATCH":
+                matched = []
                 for row in self.ledger:
-                    if row.get("campaign_key") and row["campaign_key"] in query:
-                        row.update(body or {})
-                return [row for row in self.ledger if row.get("status") in {"QUEUED", "SENT"}]
+                    if not row.get("campaign_key") or row["campaign_key"] not in query:
+                        continue
+                    if "status=eq.CLAIMED" in query and row.get("status") != "CLAIMED":
+                        continue
+                    row.update(body or {})
+                    matched.append(dict(row))
+                return matched
             if "status=eq.QUEUED" in query:
                 return [row for row in self.ledger if row.get("status") == "QUEUED"]
             return [row for row in self.ledger if row.get("status") in {"CLAIMED", "SENT", "DELIVERED", "HARD_BOUNCED", "COMPLAINED"}]
@@ -76,7 +81,7 @@ def test_hunter_email_regex_and_founder_address():
     db = FakeDB()
     sample = "Contact contact@domain.com; founder founder@gmail.com; assets logo@2x.png and style@3x.jpg"
     engine = hunter_discovery.HunterDiscoveryEngine(db=db, env={}, http_get=lambda _url: sample)
-    rows = engine._extract({"url": "https://domain.com", "title": "Domain Co", "source": "serpapi"})
+    rows = engine._extract({"url": "https://domain.com", "title": "Domain Co", "source": "serpapi", "business_category": "b2b_saas", "employee_count": 10})
     found = {row["email"] for row in rows}
     assert "contact@domain.com" in found
     assert "founder@gmail.com" in found
