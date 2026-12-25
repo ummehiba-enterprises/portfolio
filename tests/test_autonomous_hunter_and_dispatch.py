@@ -56,7 +56,8 @@ class FakeDB:
             if method == "PATCH":
                 matched = []
                 for row in self.ledger:
-                    if row.get("recipient_hash", "") not in query and (not row.get("campaign_key") or row["campaign_key"] not in query):
+                    selectors = ("id", "recipient_hash", "campaign_key")
+                    if not any(row.get(key) and f"{key}=eq.{row[key]}" in query for key in selectors):
                         continue
                     if "status=eq.CLAIMED" in query and row.get("status") != "CLAIMED":
                         continue
@@ -88,7 +89,7 @@ def test_hunter_email_regex_and_founder_address():
     assert "logo@2x.png" not in found
     assert "style@3x.jpg" not in found
     no_site = engine._extract({"url": "", "email": "owner@gmail.com", "title": "Local Cafe",
-        "source": "overpass", "public_listing": True, "commercial_without_website": True, "country": "AE"})
+        "source": "overpass", "public_listing": True, "commercial_without_website": True, "country": "AE", "employee_count": 10})
     assert no_site[0]["tier_key"] == "starter"
     assert no_site[0]["pitch_variant"] == "custom_web_platform_mvp"
     assert no_site[0]["price_range_usd"] == [1000, 1500]
