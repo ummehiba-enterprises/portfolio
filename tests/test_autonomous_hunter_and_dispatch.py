@@ -183,7 +183,8 @@ def test_sandbox_dispatch_ledger_assertions(monkeypatch):
     candidates = []
     for index in range(2):
         candidates.append({"email": f"buyer{index}@example.com", "tier_label": "Custom Web Platform MVP",
-            "target_budget": 1500, "country": "US", "source_reference": "https://example.com/contact",
+            "target_budget": 1500, "country": "US", "industry": "small agency", "employee_count": 10,
+            "source_reference": "https://example.com/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "corporate_registry_verified": True,
             "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
@@ -195,6 +196,7 @@ def test_sandbox_dispatch_ledger_assertions(monkeypatch):
             "lia_balancing": "One personalized message, opt-out included, no sensitive data",
             "subject": "A relevant platform improvement idea", "text": "Hello, relevant business offer.",
             "html": "<p>Hello, relevant business offer.</p>", "mx_verified": True, "outbound_approved": True,
+            "unsubscribe_functional": True,
             "campaign_key": f"campaign-{index}", "client_country": "US",
             "compliance": {"client_country": "US", "legal_basis": "legitimate_interest", "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
                 "unsubscribe_functional": True, "subject_is_truthful": True}})
