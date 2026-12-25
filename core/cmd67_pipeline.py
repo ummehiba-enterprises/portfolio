@@ -10,7 +10,7 @@ from collections import Counter
 from urllib.parse import quote
 
 from core.compliance_matrix import detect_jurisdiction
-from core.hunter_discovery import DomainContactCrawler
+from core.hunter_discovery import DomainContactCrawler, _infer_role_relevance
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 
@@ -121,11 +121,17 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
             candidate = None
             for email in emails:
                 local = email.split("@", 1)[0].lower()
-                role_relevant = local in {"info", "sales", "business", "partnerships", "enquiries", "contact", "admin"}
-                role_evidence = {"mailbox_role": local, "role_match": role_relevant,
-                    "business_category": record.get("niche") or "business services"}
-                if not role_relevant:
+                mailbox_role_relevant = local in {"info", "sales", "business", "partnerships", "enquiries", "contact", "admin"}
+                if not mailbox_role_relevant:
                     continue
+                role_relevant, role_evidence = _infer_role_relevance(
+                    {"url": record.get("website_url") or domain,
+                     "niche": record.get("niche") or ""},
+                    evidence,
+                    email=email,
+                )
+                role_evidence = {**role_evidence, "mailbox_role": local,
+                    "mailbox_role_match": mailbox_role_relevant}
                 candidate = {
                     "email": email, "company": record.get("business_name") or domain,
                     "website": record.get("website_url") or domain, "domain": domain,
@@ -135,7 +141,7 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
                     "business_relevance_score": 0.8, "public_business_context": True,
                     "publicly_published": email in set(evidence.get("published_emails") or []),
                     "no_unsolicited_statement": evidence.get("no_unsolicited_statement") is True,
-                    "business_role_relevance_confirmed": True,
+                    "business_role_relevance_confirmed": role_relevant,
                     "business_role_relevance_evidence": role_evidence,
                     "business_category": record.get("niche") or "business services",
                     "business_type": "corporate",
