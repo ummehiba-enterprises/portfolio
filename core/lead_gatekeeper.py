@@ -289,7 +289,11 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
         reasons.append("PUBLICLY_TRADED_COMPANY")
     if regulated_or_excluded:
         reasons.append("EXCLUDED_INDUSTRY")
-    if employees is not None and employees > 50:
+    if employees is None:
+        reasons.append("EMPLOYEE_COUNT_UNVERIFIED")
+    elif employees < 1:
+        reasons.append("EMPLOYEE_COUNT_OUTSIDE_TARGET_BAND")
+    elif employees > 50:
         reasons.append("EMPLOYEES_OUTSIDE_TARGET_BAND" if employees < 100 else "EMPLOYEES_100_PLUS")
     if revenue is not None and revenue >= 5_000_000:
         reasons.append("REVENUE_5M_PLUS")
@@ -308,7 +312,7 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
                 category or "unknown", score, size_status,
                 revenue if revenue is not None else "unknown", ",".join(reasons) or "none")
     return {
-        "target_score": score, "target_match": not hard_block and score != "low",
+        "target_score": score, "target_match": not hard_block and score != "low" and size_status == "target",
         "target_hard_block": hard_block, "target_reasons": reasons,
         "employee_count": employees, "employee_size_status": size_status,
         "annual_revenue_usd": revenue, "industry": category or "unknown",

@@ -40,10 +40,12 @@ def test_public_company_is_blocked():
     assert "PUBLICLY_TRADED_COMPANY" in result["target_reasons"]
 
 
-def test_startup_is_medium_priority_when_size_unknown():
+def test_startup_with_unknown_size_is_review_only_not_send_eligible():
     result = evaluate_target_market({"company": "SaaS Startup", "industry": "startup"})
-    assert result["target_score"] == "medium"
-    assert result["target_match"] is True
+    assert result["target_score"] == "low"
+    assert result["target_match"] is False
+    assert result["target_hard_block"] is True
+    assert "EMPLOYEE_COUNT_UNVERIFIED" in result["target_reasons"]
     assert result["employee_size_status"] == "unknown"
 
 
