@@ -35,7 +35,7 @@ class FakeResolver:
 
 def _four_osm_rows():
     return [
-        {"url": f"https://clinic{i}.example.com", "email": f"contact{i}@clinic{i}.example.com",
+        {"url": f"https://clinic{i}.co.uk", "email": f"contact{i}@clinic{i}.co.uk",
          "title": f"Clinic {i}", "source": "overpass", "public_listing": True,
          "country": "US", "region": "New York", "industry": "clinic", "employee_count": 10}
         for i in range(4)
