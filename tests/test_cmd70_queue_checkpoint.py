@@ -89,3 +89,120 @@ def test_queue_enrichment_uses_twenty_record_batch_and_sixty_second_deadline(mon
     assert "timeout after 60s" in " ".join(record.getMessage() for record in caplog.records)
     assert result["incomplete"] == 1
     assert result["processed"] == 1
+
+
+def test_queue_lifecycle_requires_evidence_backed_au_role_relevance(monkeypatch):
+    import core.cmd67_pipeline as pipeline
+
+    class EvidenceCrawler:
+        def __init__(self, _http_get, *, deadline=None):
+            self.last_evidence = {}
+
+        def crawl(self, _domain):
+            self.last_evidence = {
+                "domain": "example.au",
+                "pages_crawled": 5,
+                "contact_page_urls": ["https://example.au/contact"],
+                "published_emails": ["info@example.au"],
+                "no_unsolicited_statement": True,
+            }
+            return ["info@example.au"]
+
+    class EvidenceDB:
+        def __init__(self):
+            self.row = {
+                "id": "au-queue-1", "status": "RESEARCHED",
+                "domain": "example.au", "website_url": "https://example.au",
+                "business_name": "Example", "country": "AU", "niche": "unknown",
+                "source_reference": "https://example.au/contact",
+            }
+            self.patches = []
+
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table != "prospect_research_queue":
+                return []
+            if method == "GET":
+                return [dict(self.row)]
+            if method == "PATCH":
+                self.patches.append(dict(body or {}))
+                self.row.update(body or {})
+                return [dict(self.row)]
+            return []
+
+    monkeypatch.setattr(pipeline, "DomainContactCrawler", EvidenceCrawler)
+    staged = []
+    monkeypatch.setattr(
+        pipeline, "stage_candidate_lead",
+        lambda candidate, **kwargs: staged.append(dict(candidate)) or {
+            "lead": {"id": "lead-1"}, "mx_hosts": ["mx.example.au"]
+        },
+    )
+    db = EvidenceDB()
+    result = pipeline.process_researched_queue(
+        db, {"UNSUBSCRIBE_HMAC_SECRET": "x" * 40}, limit=1,
+        http_get=lambda _url: "",
+    )
+
+    assert result["incomplete"] == 1
+    assert result["ready"] == 0
+    assert staged == []
+    assert not any(patch.get("status") == "READY_FOR_DISPATCH" for patch in db.patches)
+
+
+def test_queue_lifecycle_accepts_au_role_only_with_category_and_source_evidence(monkeypatch):
+    import core.cmd67_pipeline as pipeline
+
+    class EvidenceCrawler:
+        def __init__(self, _http_get, *, deadline=None):
+            self.last_evidence = {}
+
+        def crawl(self, _domain):
+            self.last_evidence = {
+                "domain": "example.au",
+                "pages_crawled": 5,
+                "contact_page_urls": ["https://example.au/contact"],
+                "published_emails": ["info@example.au"],
+                "no_unsolicited_statement": True,
+            }
+            return ["info@example.au"]
+
+    class EvidenceDB:
+        def __init__(self):
+            self.row = {
+                "id": "au-queue-2", "status": "RESEARCHED",
+                "domain": "example.au", "website_url": "https://example.au",
+                "business_name": "Example", "country": "AU", "niche": "b2b_saas",
+                "source_reference": "https://example.au/contact",
+            }
+            self.patches = []
+
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table != "prospect_research_queue":
+                return []
+            if method == "GET":
+                return [dict(self.row)]
+            if method == "PATCH":
+                self.patches.append(dict(body or {}))
+                self.row.update(body or {})
+                return [dict(self.row)]
+            return []
+
+    monkeypatch.setattr(pipeline, "DomainContactCrawler", EvidenceCrawler)
+    staged = []
+    monkeypatch.setattr(
+        pipeline, "stage_candidate_lead",
+        lambda candidate, **kwargs: staged.append(dict(candidate)) or {
+            "lead": {"id": "lead-2"}, "mx_hosts": ["mx.example.au"]
+        },
+    )
+    db = EvidenceDB()
+    result = pipeline.process_researched_queue(
+        db, {"UNSUBSCRIBE_HMAC_SECRET": "x" * 40}, limit=1,
+        http_get=lambda _url: "",
+    )
+
+    assert result["ready"] == 1
+    assert len(staged) == 1
+    assert staged[0]["business_role_relevance_confirmed"] is True
+    assert staged[0]["business_role_relevance_evidence"]["category_match"] is True
+    assert staged[0]["business_role_relevance_evidence"]["published_business_contact"] is True
