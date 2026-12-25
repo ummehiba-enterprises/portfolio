@@ -221,10 +221,14 @@ TARGET_HIGH_TERMS = (
     "beauty", "local shop", "retail store", "real estate agent", "estate agent",
     "law firm", "solicitor", "gym", "fitness studio", "plumber", "electrician",
     "roofer", "tradesperson", "small agency", "marketing agency", "design agency",
+    "medical_dental", "property_real_estate", "local_services", "professional_services",
+    "hospitality", "healthcare", "real estate", "property management",
 )
 TARGET_MEDIUM_TERMS = (
     "startup", "start-up", "ecommerce", "e-commerce", "shopify", "consultant",
     "consultancy", "professional services", "software startup",
+    "b2b_saas", "saas", "ecommerce", "e-commerce", "logistics_supply_chain",
+    "it_services", "software_development", "cybersecurity",
 )
 TARGET_LOW_TERMS = (
     "bank", "banking", "insurance", "insurer", "government", "council",
