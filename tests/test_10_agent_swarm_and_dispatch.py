@@ -175,3 +175,17 @@ def test_gmail_smtp_primary_is_healthy_booster_when_provider_accepts():
         "booster_status": "GMAIL_SMTP_PRIMARY",
     })
     assert agents["Booster"] == "OK"
+
+
+def test_closer_health_reflects_gmail_inbox_connection_not_only_reply_volume():
+    from scripts.run_sales_engine import _build_agent_stage_telemetry
+    connected, _ = _build_agent_stage_telemetry({
+        "discovered": 0, "staged": 0, "mx_verified": 0,
+        "cold_sent": 0, "replies_sent": 0, "gmail_inbox_status": "CONNECTED",
+    })
+    failed, _ = _build_agent_stage_telemetry({
+        "discovered": 0, "staged": 0, "mx_verified": 0,
+        "cold_sent": 0, "replies_sent": 0, "gmail_inbox_status": "AUTH_FAILED",
+    })
+    assert connected["Closer"] == "OK"
+    assert failed["Closer"] == "DEGRADED"

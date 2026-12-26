@@ -162,6 +162,8 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
     sent = int(counts.get("cold_sent", 0) or 0) + int(counts.get("replies_sent", 0) or 0)
     inbound = int(counts.get("inbound_replies_handled", 0) or 0)
     payment_intents = int(counts.get("payment_intents", 0) or 0)
+    gmail_inbox_status = str(counts.get("gmail_inbox_status", "NOT_CONFIGURED")).upper()
+    closer_connected = gmail_inbox_status == "CONNECTED"
     ipn_verified = int(counts.get("payment_ipn_verified", 0) or 0)
     crawled = int(counts.get("crawler_pages", 0) or 0) or int(counts.get("contacts_extracted", 0) or 0)
     agents = {
@@ -171,7 +173,7 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
         "Strategist": "OK" if staged > 0 else ("ACTIVE" if mx_verified > 0 else "STANDBY"),
         "Copywriter": "OK" if staged > 0 or sent > 0 else "STANDBY",
         "Sentinel": "OK" if sent > 0 else ("ACTIVE" if staged > 0 else "STANDBY"),
-        "Closer": "OK" if inbound > 0 or payment_intents > 0 else "STANDBY",
+        "Closer": "OK" if inbound > 0 or payment_intents > 0 or closer_connected else ("DEGRADED" if gmail_inbox_status in {"ERROR", "AUTH_FAILED", "INBOX_UNAVAILABLE", "SEARCH_FAILED"} else "STANDBY"),
         "Settlement": "OK" if ipn_verified > 0 else "STANDBY",
         "Booster": ("OK" if str(counts.get("booster_status", "STANDBY")).upper() in {"GMAIL_SMTP_PRIMARY", "SMTP_FAILOVER"} and sent > 0 else "ACTIVE" if str(counts.get("booster_status", "STANDBY")).upper() in {"GMAIL_SMTP_PRIMARY", "SMTP_FAILOVER"} else str(counts.get("booster_status", "STANDBY")).upper()) if str(counts.get("booster_status", "STANDBY")).upper() in {"OK", "ACTIVE", "STANDBY", "GMAIL_SMTP_PRIMARY", "SMTP_FAILOVER"} else "DEGRADED",
         "Catalyst": "OK" if bool(counts.get("catalyst_activated")) and staged > 0 else ("ACTIVE" if bool(counts.get("catalyst_activated")) else "STANDBY"),
@@ -185,7 +187,7 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
         "stage_6": "COMPLETED" if staged > 0 else "STANDBY",
         "stage_7": "COMPLETED" if sent > 0 else "STANDBY",
         "stage_8": "COMPLETED" if sent > 0 else "STANDBY",
-        "stage_9": "COMPLETED" if inbound > 0 else "STANDBY",
+        "stage_9": "COMPLETED" if closer_connected or inbound > 0 else ("ACTIVE" if gmail_inbox_status in {"ERROR", "AUTH_FAILED", "INBOX_UNAVAILABLE", "SEARCH_FAILED"} else "STANDBY"),
         "stage_10": "COMPLETED" if inbound > 0 else "STANDBY",
         "stage_11": "COMPLETED" if payment_intents > 0 else "STANDBY",
         "stage_12": "COMPLETED" if ipn_verified > 0 else "STANDBY",
