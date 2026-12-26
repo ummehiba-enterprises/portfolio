@@ -667,7 +667,7 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
                 "website_crawl_evidence", "business_type", "entity_type", "public_business_context", "public_founder_context",
                 "source_reference", "business_relevance_score", "transparency_notice_included",
                 "publicly_published", "no_unsolicited_statement", "business_role_relevance_confirmed",
-                "business_role_relevance_evidence", "business_category", "corporate_evidence_type",
+                "business_role_relevance_evidence", "business_category", "employee_count", "employee_size_status", "target_score", "target_match", "industry", "corporate_evidence_type",
                 "corporate_evidence_source_url", "website", "unsubscribe_functional", "opt_out_included",
             )}
             permission.update({"email": canonical_email(email), "country": row.get("client_country")})
