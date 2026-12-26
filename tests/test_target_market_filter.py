@@ -95,3 +95,21 @@ def test_employee_band_requires_verified_one_to_fifty():
             "company": "Local Clinic", "industry": "clinic", "employee_count": count,
         })
         assert result["target_match"] is False
+
+
+def test_crawler_records_only_explicit_employee_count_evidence():
+    from core.hunter_discovery import DomainContactCrawler
+
+    crawler = DomainContactCrawler(lambda _url, timeout=None: "<p>Our team of 10 employees supports local clinics.</p>")
+    crawler.crawl("https://smallclinic.com")
+    assert crawler.last_evidence["employee_count"] == 10
+    assert crawler.last_evidence["employee_count_evidence"] == [10]
+
+
+def test_conflicting_employee_count_statements_fail_closed():
+    from core.hunter_discovery import DomainContactCrawler
+
+    crawler = DomainContactCrawler(lambda _url, timeout=None: "<p>Team of 10 employees. We now have 75 staff.</p>")
+    crawler.crawl("https://smallclinic.com")
+    assert crawler.last_evidence["employee_count"] is None
+    assert crawler.last_evidence["employee_count_evidence"] == [10, 75]
