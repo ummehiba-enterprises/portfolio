@@ -34,9 +34,10 @@ class FakeDB:
                 for row in self.ledger:
                     if "status=eq.CLAIMED" in query and row.get("status") != "CLAIMED":
                         continue
+                    matches_id = bool(row.get("id")) and f"id=eq.{row['id']}" in query
                     matches_recipient = bool(row.get("recipient_hash")) and f"recipient_hash=eq.{row['recipient_hash']}" in query
                     matches_campaign = bool(row.get("campaign_key")) and f"campaign_key=eq.{row['campaign_key']}" in query
-                    if matches_recipient or matches_campaign:
+                    if matches_id or matches_recipient or matches_campaign:
                         row.update(body or {})
                         updated.append(dict(row))
                 return updated
@@ -167,7 +168,7 @@ def test_dispatcher_sends_two_mocked_resend_messages_with_120_second_gap(monkeyp
 
     candidates = [{
         "lead_id": f"lead-{n}", "campaign_key": f"campaign-{n}",
-        "email": f"buyer{n}@example.com", "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
+        "email": f"info@business{n}.example.com", "company": f"Example Software Studio {n}", "website": f"https://business{n}.example.com", "business_category": "software startup", "industry": "software startup", "employee_count": 8, "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
         "country": "US", "source_reference": "https://example.com/contact",
         "public_business_context": True, "corporate_subscriber_verified": True,
         "legal_basis": "legitimate_interest",

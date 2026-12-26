@@ -132,8 +132,8 @@ def test_booster_dispatches_two_mock_resend_messages_with_120_second_gap(monkeyp
     candidates = [
         {
             "lead_id": f"lead-{i}", "campaign_key": f"campaign-{i}",
-            "email": f"buyer{i}@example.com", "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
-            "country": "US", "source_reference": "https://example.com/contact",
+            "email": f"info@buyer{i}.com", "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
+            "country": "US", "website": f"https://buyer{i}.com", "industry": "small agency", "business_category": "small agency", "employee_count": 5, "source_reference": f"https://buyer{i}.com/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "legal_basis": "legitimate_interest",
             "lia_purpose": "B2B software development services outreach",
@@ -165,3 +165,27 @@ def test_staged_scope_pricing_floor_and_dns_mx_validation():
     assert mx_hosts
     assert quote("professional") >= 1000
     assert quote("enterprise") >= 1000
+
+
+def test_gmail_smtp_primary_is_healthy_booster_when_provider_accepts():
+    from scripts.run_sales_engine import _build_agent_stage_telemetry
+    agents, _stages = _build_agent_stage_telemetry({
+        "discovered": 5, "staged": 2, "mx_verified": 2,
+        "cold_sent": 2, "replies_sent": 0,
+        "booster_status": "GMAIL_SMTP_PRIMARY",
+    })
+    assert agents["Booster"] == "OK"
+
+
+def test_closer_health_reflects_gmail_inbox_connection_not_only_reply_volume():
+    from scripts.run_sales_engine import _build_agent_stage_telemetry
+    connected, _ = _build_agent_stage_telemetry({
+        "discovered": 0, "staged": 0, "mx_verified": 0,
+        "cold_sent": 0, "replies_sent": 0, "gmail_inbox_status": "CONNECTED",
+    })
+    failed, _ = _build_agent_stage_telemetry({
+        "discovered": 0, "staged": 0, "mx_verified": 0,
+        "cold_sent": 0, "replies_sent": 0, "gmail_inbox_status": "AUTH_FAILED",
+    })
+    assert connected["Closer"] == "OK"
+    assert failed["Closer"] == "DEGRADED"

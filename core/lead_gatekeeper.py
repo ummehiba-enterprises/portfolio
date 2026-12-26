@@ -43,6 +43,34 @@ NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
     "sportsplus", "community", "feedback", "subscriptions", "advertising", "advert",
     "media", "editor", "news", "androidhelp", "ipadhelp", "kindlehelp",
 })
+
+NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
+    "legal", "dpa", "privacy", "dataprotection", "dispute", "dispute-notice",
+    "abuse", "security", "postmaster", "billing", "invoices", "accounts-payable",
+    "noreply", "no-reply", "donotreply", "do-not-reply", "dpo", "dataprotectionofficer",
+    "privacyoffice", "support", "help", "customer-service", "customerservice",
+    "letters", "editorial", "newsroom", "dmca", "copyright", "press",
+    "careers", "jobs", "hr", "recruitment", "investorrelations", "online", "sports",
+    "sportsplus", "community", "feedback", "subscriptions", "advertising", "advert",
+    "media", "editor", "news", "androidhelp", "ipadhelp", "kindlehelp",
+})
+
+OUTREACH_ALLOWED_ROLE_MAILBOXES = frozenset({"owner", "founder", "director", "info", "hello", "contact"})
+OUTREACH_BLOCKED_DOMAINS = frozenset({"mail.asana.com"})
+OUTREACH_BLOCKED_LOCAL_PREFIXES = ("no-reply", "noreply", "donotreply", "do-not-reply", "billing", "accounts", "invoice", "invoices", "remittance")
+
+
+def is_eligible_outreach_mailbox(email: str) -> bool:
+    raw = str(email or "").strip().lower()
+    if raw.count("@") != 1:
+        return False
+    local, domain = raw.rsplit("@", 1)
+    if domain in PERSONAL_EMAIL_DOMAINS:
+        return False
+    if domain in OUTREACH_BLOCKED_DOMAINS or any(local.startswith(prefix) for prefix in OUTREACH_BLOCKED_LOCAL_PREFIXES):
+        return False
+    return re.sub(r"\d+$", "", local) in OUTREACH_ALLOWED_ROLE_MAILBOXES
+
 SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "freelance", "self_employed", "self-employed", "individual"})
 
 
@@ -213,6 +241,145 @@ def verify_corporate_subscriber(candidate: dict[str, Any]) -> tuple[bool, str]:
         return False, "MX_AND_PUBLIC_DOMAIN_REQUIRE_ENTITY_REVIEW"
     return False, "CORPORATE_SUBSCRIBER_NOT_VERIFIED"
 
+
+# Target-market qualification is separate from legal permission. Only verified
+# size/revenue/public-company evidence can hard-disqualify a prospect.
+TARGET_HIGH_TERMS = (
+    "restaurant", "cafe", "clinic", "dentist", "medical practice", "salon",
+    "beauty", "local shop", "retail store", "real estate agent", "estate agent",
+    "law firm", "solicitor", "gym", "fitness studio", "plumber", "electrician",
+    "roofer", "tradesperson", "small agency", "marketing agency", "design agency",
+    "medical_dental", "property_real_estate", "local_services", "professional_services",
+    "hospitality", "healthcare", "real estate", "property management",
+)
+TARGET_MEDIUM_TERMS = (
+    "startup", "start-up", "ecommerce", "e-commerce", "shopify", "consultant",
+    "consultancy", "professional services", "software startup",
+    "b2b_saas", "saas", "ecommerce", "e-commerce", "logistics_supply_chain",
+    "it_services", "software_development", "cybersecurity",
+)
+TARGET_LOW_TERMS = (
+    "bank", "banking", "insurance", "insurer", "government", "council", "energy supplier", "energy provider", "utility company",
+    "municipality", "media", "newspaper", "publisher", "university", "college",
+    "large technology", "telecommunications", "investment fund",
+)
+TARGET_BLOCKED_NAME_TERMS = ("asana", "octopus energy", "myob")
+TARGET_BLOCKED_DOMAINS = frozenset({
+    "starlingbank.com", "nytimes.com", "nypost.com", "barclays.com",
+    "hsbc.com", "lloydsbank.com", "natwest.com", "santander.co.uk",
+    "jpmorganchase.com", "chase.com", "bankofamerica.com", "wellsfargo.com",
+    "citigroup.com", "goldmansachs.com", "morganstanley.com",
+    "allianz.com", "aviva.com", "prudential.com", "aig.com",
+    "asana.com", "octopus.energy", "octopusenergy.com", "myob.com",
+    "shell.com", "bp.com", "edfenergy.com", "eonenergy.com", "centrica.com",
+    "salesforce.com", "microsoft.com", "google.com", "amazon.com", "apple.com",
+    "meta.com", "oracle.com", "ibm.com", "adobe.com", "servicenow.com",
+})
+
+def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
+    """Score likely client fit; never infer a small company from missing data."""
+    name = str(candidate.get("company") or candidate.get("company_name") or candidate.get("title") or "unknown").strip()
+    website = str(candidate.get("website") or candidate.get("url") or "").strip()
+    host = (urlparse(website).hostname or "").lower().removeprefix("www.")
+    category = str(candidate.get("business_category") or candidate.get("industry") or candidate.get("niche") or "").strip().lower()
+    evidence_text = " ".join(str(candidate.get(k) or "") for k in ("title", "snippet", "description", "about_text")).lower()
+    text_value = " ".join((name.lower(), category, evidence_text, host))
+    employee_value = candidate.get("employee_count", candidate.get("employees"))
+    if employee_value is None:
+        match = re.search(r"\b(?:employees?|team(?:\s+of)?|staff)\s*[:~\-]?\s*(\d{1,6})\b|\b(\d{1,6})\s+(?:employees?|staff)\b", text_value, re.I)
+        if match:
+            employee_value = next((v for v in match.groups() if v), None)
+    try:
+        employees = int(str(employee_value).replace(",", "")) if employee_value is not None else None
+        if employees is not None and employees < 0:
+            employees = None
+    except (TypeError, ValueError):
+        employees = None
+    revenue_value = candidate.get("annual_revenue_usd", candidate.get("revenue_usd"))
+    if revenue_value is None:
+        revenue_match = re.search(r"\b(?:annual\s+)?revenue\s*(?:of|is|:|~)?\s*[$£€]?\s*(\d+(?:\.\d+)?)\s*(m|million|bn|billion)?\b|\b[$£€]\s*(\d+(?:\.\d+)?)\s*(m|million|bn|billion)\s+(?:annual\s+)?revenue\b", text_value, re.I)
+        if revenue_match:
+            amount = float(revenue_match.group(1) or revenue_match.group(3))
+            unit = (revenue_match.group(2) or revenue_match.group(4) or "").lower()
+            revenue_value = amount * (1_000_000_000 if unit in {"bn", "billion"} else 1_000_000 if unit in {"m", "million"} else 1)
+    try:
+        revenue = float(revenue_value) if revenue_value is not None else None
+    except (TypeError, ValueError):
+        revenue = None
+    sic = str(candidate.get("sic_code") or candidate.get("sic") or "").strip()
+    public_company = candidate.get("publicly_traded") is True or candidate.get("public_company") is True or bool(candidate.get("stock_ticker"))
+    blocked_domain = any(host == d or host.endswith("." + d) for d in TARGET_BLOCKED_DOMAINS)
+    blocked_name = any(term in text_value for term in TARGET_BLOCKED_NAME_TERMS)
+    regulated_or_excluded = any(term in text_value for term in TARGET_LOW_TERMS)
+    high = any(term in text_value for term in TARGET_HIGH_TERMS)
+    medium = any(term in text_value for term in TARGET_MEDIUM_TERMS)
+    # SIC 55-56 accommodation/food, 86 human health, 93 sports,
+    # 68 property, 69-75 professional services, 95-96 personal services.
+    sic_prefix = sic[:2] if sic else ""
+    if sic_prefix in {"55", "56", "68", "69", "70", "71", "73", "74", "75", "86", "93", "95", "96"}:
+        high = True
+    if sic_prefix in {"62", "63", "64", "65", "66", "78"}:
+        medium = True
+    reasons = []
+    if blocked_domain or blocked_name:
+        reasons.append("BLOCKLISTED_MAJOR_ENTERPRISE")
+    if public_company:
+        reasons.append("PUBLICLY_TRADED_COMPANY")
+    if regulated_or_excluded:
+        reasons.append("EXCLUDED_INDUSTRY")
+    if employees is None:
+        reasons.append("EMPLOYEE_COUNT_UNVERIFIED")
+    elif employees < 1:
+        reasons.append("EMPLOYEE_COUNT_OUTSIDE_TARGET_BAND")
+    elif employees > 50:
+        reasons.append("EMPLOYEES_OUTSIDE_TARGET_BAND" if employees < 100 else "EMPLOYEES_100_PLUS")
+    if revenue is not None and revenue >= 5_000_000:
+        reasons.append("REVENUE_5M_PLUS")
+    hard_block = bool(reasons)
+    score = "low" if hard_block or not (high or medium) else ("high" if high else "medium")
+    if employees is None:
+        size_status = "unknown"
+    elif employees <= 50:
+        size_status = "target"
+    elif employees < 100:
+        size_status = "outside_target_band"
+    else:
+        size_status = "disqualified"
+    logger.info("[TARGET SCORE] company=%s employees=%s industry=%s score=%s size_status=%s revenue_usd=%s reasons=%s",
+                name[:120], employees if employees is not None else "unknown",
+                category or "unknown", score, size_status,
+                revenue if revenue is not None else "unknown", ",".join(reasons) or "none")
+    return {
+        "target_score": score, "target_match": not hard_block and score != "low" and size_status == "target",
+        "target_hard_block": hard_block, "target_reasons": reasons,
+        "employee_count": employees, "employee_size_status": size_status,
+        "annual_revenue_usd": revenue, "industry": category or "unknown",
+        "publicly_traded": public_company,
+    }
+
+
+
+
+def _has_evidence_backed_role_relevance(candidate: dict[str, Any]) -> bool:
+    """Require persisted, same-site evidence; a legacy boolean or mailbox name is insufficient."""
+    evidence = candidate.get("business_role_relevance_evidence")
+    if not isinstance(evidence, dict):
+        return False
+    if not all(evidence.get(key) is True for key in (
+        "category_match", "published_business_contact", "no_unsolicited_statement"
+    )):
+        return False
+    source_url = str(evidence.get("source_url") or "").strip()
+    website_url = str(candidate.get("website") or candidate.get("domain") or "").strip()
+    if not source_url.startswith(("https://", "http://")):
+        return False
+    if website_url and "://" not in website_url:
+        website_url = "https://" + website_url
+    source_host = (urlparse(source_url).hostname or "").lower().removeprefix("www.")
+    website_host = (urlparse(website_url).hostname or "").lower().removeprefix("www.")
+    return bool(source_host and website_host and source_host == website_host)
+
+
 def _valid_timestamp(value: str) -> str:
     try:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -320,24 +487,26 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     if jurisdiction == "AU":
         if candidate.get("publicly_published") is not True or candidate.get("no_unsolicited_statement") is not True:
             raise PermissionGateError("AU_PUBLICATION_OR_NO_OBJECTION_EVIDENCE_MISSING")
-        if candidate.get("business_role_relevance_confirmed") is not True:
+        if candidate.get("business_role_relevance_confirmed") is not True or not _has_evidence_backed_role_relevance(candidate):
             raise PermissionGateError("AU_ROLE_RELEVANCE_NOT_CONFIRMED")
         return {
             "legal_basis": "inferred_consent_spam_act", "consent_type": "inferred",
             "jurisdiction": "AU", "email_type": email_type,
-            "source_url": source_url, "opt_out_included": "true",
+            "source_url": source_url, "consent_source": "public_business_publication",
+            "consent_reference": source_url, "opt_out_included": "true",
             "lia_recorded": "false", "transparency_notice_required": "false",
         }
 
     if jurisdiction == "CA":
         if candidate.get("publicly_published") is not True or candidate.get("no_unsolicited_statement") is not True:
             raise PermissionGateError("CASL_CONSPICUOUS_PUBLICATION_OR_NO_OBJECTION_MISSING")
-        if candidate.get("business_role_relevance_confirmed") is not True:
+        if candidate.get("business_role_relevance_confirmed") is not True or not _has_evidence_backed_role_relevance(candidate):
             raise PermissionGateError("CASL_ROLE_RELEVANCE_NOT_CONFIRMED")
         return {
             "legal_basis": "implied_consent_casl", "consent_type": "implied",
             "jurisdiction": "CA", "email_type": email_type,
-            "source_url": source_url, "opt_out_included": "true",
+            "source_url": source_url, "consent_source": "conspicuous_publication",
+            "consent_reference": source_url, "opt_out_included": "true",
             "lia_recorded": "false", "transparency_notice_required": "false",
         }
 
@@ -389,8 +558,8 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
 
 
 def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) -> tuple[bool, str]:
-    email = str(lead.get("email") or "")
-    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()):
+    email = str(lead.get("email") or "").strip()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         return False, "INVALID_EMAIL_SYNTAX"
     canonical, recipient_hash = canonicalize_email(email)
     if not canonical:
@@ -401,6 +570,14 @@ def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) ->
         logger.info("[GATEKEEPER REJECT] domain=%s email_present=true jurisdiction=%s legal_basis=%s reason=SUPPRESSED_DOMAIN",
                     domain, detect_jurisdiction(lead), lead.get("legal_basis") or "NONE")
         return False, "SUPPRESSED"
+
+    # Suppression always takes precedence over all other qualification reasons.
+    if not is_eligible_outreach_mailbox(canonical):
+        return False, "NON_COMMERCIAL_ROLE_MAILBOX"
+    target = evaluate_target_market(lead)
+    if target["target_hard_block"] or not target["target_match"]:
+        return False, "TARGET_MARKET_DISQUALIFIED:" + ",".join(target["target_reasons"] or ["TARGET_INDUSTRY_LOW"])
+
     mx_hosts = lead.get("mx_hosts")
     mx_preverified = lead.get("mx_verified") is True and isinstance(mx_hosts, (list, tuple)) and bool(mx_hosts)
     if mx_preverified:

@@ -137,6 +137,8 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       "business_role_relevance_confirmed":candidate.get("business_role_relevance_confirmed") is True,
       "business_role_relevance_evidence":candidate.get("business_role_relevance_evidence"),
       "business_category":candidate.get("business_category"),
+      "employee_count":candidate.get("employee_count"),"employee_size_status":candidate.get("employee_size_status"),
+      "target_score":candidate.get("target_score"),"target_match":candidate.get("target_match"),"industry":candidate.get("industry"),
       "corporate_evidence_type":candidate.get("corporate_evidence_type"),
       "corporate_evidence_source_url":candidate.get("corporate_evidence_source_url"),
       "unsubscribe_functional":True,

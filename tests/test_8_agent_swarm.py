@@ -36,7 +36,7 @@ class FakeResolver:
 def _fixture_engine(monkeypatch):
     db = FakeDB()
     pages = {
-        f"company{i}.example": f'<a href="mailto:contact@company{i}.example">Contact</a>'
+        f"company{i}.co.uk": f'<a href="mailto:contact@company{i}.co.uk">Contact</a>'
         for i in range(1, 5)
     }
 
@@ -52,9 +52,9 @@ def _fixture_engine(monkeypatch):
     monkeypatch.setattr(engine, "_sources", lambda: [])
 
     reservoir = [
-        {"url": f"https://company{i}.example", "title": f"Company {i}",
-         "country": ["US", "UK", "AE", "CA"][i - 1], "source": "reservoir",
-         "public_listing": True}
+        {"url": f"https://company{i}.co.uk", "title": f"Company {i}",
+         "country": ["US", "UK", "AE", "CA"][i - 1], "source": "reservoir", "business_category": "medical_dental",
+         "employee_count": 5, "public_listing": True}
         for i in range(1, 5)
     ]
     monkeypatch.setattr(engine, "_catalog_results", lambda: reservoir)

@@ -138,14 +138,17 @@ def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_ha
         "BUSINESS_POSTAL_ADDRESS": "71-75 Shelton Street, Covent Garden, London, WC2H 9JQ, United Kingdom",
     }
     for i in (1, 2):
-        email = f"buyer{i}@business{i}.example"
+        email = f"info@business{i}.example"
         db.leads.append({
             "id": f"lead-{i}", "canonical_email": email, "tier_key": "professional", "client_country": "US",
             "tier_label": dispatcher.TIERS[2], "recommended_quote_usd": 1500 + i,
-            "title": "Business", "description": "B2B prospect",
+            "title": "Software startup", "description": "B2B software startup with a small team.",
+            "website": f"https://business{i}.example", "employee_count": 8, "business_category": "software startup", "industry": "software startup",
             "client_country": "US", "status": "READY_FOR_DISPATCH",
             "contact_hints": {
                 "email": email, "mx_verified": True, "outbound_approved": True,
+                "website": f"https://business{i}.example", "employee_count": 8,
+                "business_category": "software startup", "industry": "software startup",
                 "subject": "Relevant software scope idea", "body_text": "A relevant business note.",
                 "body_html": "<p>A relevant business note.</p>",
                 "business_relevance_score": 0.9,
@@ -184,8 +187,8 @@ def test_dispatch_loads_two_ready_leads_sends_with_120_second_gap_and_records_ha
     assert gaps == [120]
     assert all(row["status"] == "SENT" for row in db.ledger)
     assert {row["recipient_hash"] for row in db.ledger} == {
-        dispatcher.email_hash("buyer1@business1.example"),
-        dispatcher.email_hash("buyer2@business2.example"),
+        dispatcher.email_hash("info@business1.example"),
+        dispatcher.email_hash("info@business2.example"),
     }
 
 

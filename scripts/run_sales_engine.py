@@ -51,6 +51,10 @@ def _persist_telemetry(db, payload: dict) -> bool:
         "mx_verified_count": payload["mx_verified"],
         "emails_sent_count": payload["cold_sent"] + payload["replies_sent"],
         "bounces_count": int(payload.get("bounces", 0) or 0),
+        "emails_accepted_count": int(payload.get("accepted_count", 0) or 0),
+        "emails_delivered_count": int(payload.get("delivered_count", 0) or 0),
+        "emails_bounced_count": int(payload.get("bounces", 0) or 0),
+        "replies_received_count": int(payload.get("replies_received", 0) or 0),
         "duration_ms": int(payload.get("duration_ms", 0) or 0),
         "discovered": payload["discovered"],
         "rejected": payload["rejected"],
@@ -86,18 +90,20 @@ def _counts_from_output(output: str) -> dict:
         discovery = data.get("discovery") or {}
         dispatch = data.get("dispatch") or data
         queue_diagnostics = dict(data.get("queue_diagnostics") or {})
-        staged_leads = list(discovery.get("staged_leads") or [])
+        discovery_staged_leads = list(discovery.get("staged_leads") or [])
+        staged_leads = list(discovery_staged_leads)
         known_ids = {str(item.get("lead_id")) for item in staged_leads if item.get("lead_id")}
         staged_leads.extend(
             item for item in (queue_diagnostics.get("eligible_leads") or [])
             if item.get("lead_id") and str(item.get("lead_id")) not in known_ids
         )
+        actual_staged_count = len(discovery_staged_leads) if discovery_staged_leads else int(discovery.get("staged", 0) or 0)
         rejected_leads = list(discovery.get("rejected_leads") or [])
         rejected_leads.extend(queue_diagnostics.get("reasons") or [])
         return {
             "discovered": int(discovery.get("discovered", 0) or 0),
             "rejected": int(discovery.get("rejected", 0) or 0),
-            "staged": int(discovery.get("staged", 0) or 0),
+            "staged": actual_staged_count,
             "passed_legitimate_interest": (sum(1 for lead in staged_leads if str(lead.get("legal_basis") or lead.get("lawful_basis") or "").lower().startswith("legitimate_interest")) if staged_leads else int(discovery.get("passed_legitimate_interest", 0) or 0)),
             "passed_consent": (sum(1 for lead in staged_leads if str(lead.get("legal_basis") or lead.get("lawful_basis") or "").lower() == "consent") if staged_leads else int(discovery.get("passed_consent", 0) or 0)),
             "passed_can_spam": sum(1 for lead in staged_leads if str(lead.get("legal_basis") or lead.get("lawful_basis") or "").lower() == "can_spam_compliant"),
@@ -131,14 +137,17 @@ def _counts_from_output(output: str) -> dict:
             "dispatch_reason": str(dispatch.get("reason") or ""),
             "resend_message_ids": list(dispatch.get("resend_message_ids") or []),
             "delivery_statuses": list(dispatch.get("delivery_statuses") or []),
-            "bounces": sum(1 for item in (dispatch.get("delivery_statuses") or [])
-                           if str(item.get("status") or "").upper() == "HARD_BOUNCED"),
+            "accepted_count": int(dispatch.get("accepted_count", 0) or 0),
+            "delivered_count": int(dispatch.get("delivered_count", 0) or 0),
+            "bounces": int(dispatch.get("bounced_count", 0) or 0),
+            "replies_received": int(dispatch.get("replies_received", dispatch.get("inbound_replies_handled", 0)) or 0),
+            "gmail_inbox_status": str(dispatch.get("gmail_inbox_status") or "UNKNOWN"),
             "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")
                         or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }
     return {"discovered": 0, "rejected": 0, "staged": 0,
             "passed_legitimate_interest": 0, "passed_consent": 0, "rejection_breakdown": {},
-            "cold_sent": 0, "replies_sent": 0, "mx_verified": 0, "suppressed": 0, "bounces": 0,
+            "cold_sent": 0, "replies_sent": 0, "accepted_count": 0, "delivered_count": 0, "replies_received": 0, "gmail_inbox_status": "UNKNOWN", "mx_verified": 0, "suppressed": 0, "bounces": 0,
             "duplicates_dropped": 0, "source_summary": "Not reported",
             "passed_legitimate_interest": 0, "passed_consent": 0, "rejection_breakdown": {},
             "inbound_replies_handled": 0, "payment_intents": 0, "crawler_pages": 0, "websites_crawled": 0, "crawler_evidence_count": 0, "pending_review_count": 0, "contacts_extracted": 0, "payment_ipn_verified": 0, "catalyst_activated": False, "booster_status": "STANDBY", "staged_leads": [], "rejected_leads": [], "queue_diagnostics": {}, "candidate_queue": 0, "research_queue_size": 0, "dispatch_errors": [], "dispatch_reason": "", "resend_message_ids": [], "delivery_statuses": [], "partial": True}
@@ -153,6 +162,8 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
     sent = int(counts.get("cold_sent", 0) or 0) + int(counts.get("replies_sent", 0) or 0)
     inbound = int(counts.get("inbound_replies_handled", 0) or 0)
     payment_intents = int(counts.get("payment_intents", 0) or 0)
+    gmail_inbox_status = str(counts.get("gmail_inbox_status", "NOT_CONFIGURED")).upper()
+    closer_connected = gmail_inbox_status == "CONNECTED"
     ipn_verified = int(counts.get("payment_ipn_verified", 0) or 0)
     crawled = int(counts.get("crawler_pages", 0) or 0) or int(counts.get("contacts_extracted", 0) or 0)
     agents = {
@@ -162,9 +173,9 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
         "Strategist": "OK" if staged > 0 else ("ACTIVE" if mx_verified > 0 else "STANDBY"),
         "Copywriter": "OK" if staged > 0 or sent > 0 else "STANDBY",
         "Sentinel": "OK" if sent > 0 else ("ACTIVE" if staged > 0 else "STANDBY"),
-        "Closer": "OK" if inbound > 0 or payment_intents > 0 else "STANDBY",
+        "Closer": "OK" if inbound > 0 or payment_intents > 0 or closer_connected else ("DEGRADED" if gmail_inbox_status in {"ERROR", "AUTH_FAILED", "INBOX_UNAVAILABLE", "SEARCH_FAILED"} else "STANDBY"),
         "Settlement": "OK" if ipn_verified > 0 else "STANDBY",
-        "Booster": str(counts.get("booster_status", "STANDBY")).upper() if str(counts.get("booster_status", "STANDBY")).upper() in {"OK", "ACTIVE", "STANDBY"} else "DEGRADED",
+        "Booster": ("OK" if str(counts.get("booster_status", "STANDBY")).upper() in {"GMAIL_SMTP_PRIMARY", "SMTP_FAILOVER"} and sent > 0 else "ACTIVE" if str(counts.get("booster_status", "STANDBY")).upper() in {"GMAIL_SMTP_PRIMARY", "SMTP_FAILOVER"} else str(counts.get("booster_status", "STANDBY")).upper()) if str(counts.get("booster_status", "STANDBY")).upper() in {"OK", "ACTIVE", "STANDBY", "GMAIL_SMTP_PRIMARY", "SMTP_FAILOVER"} else "DEGRADED",
         "Catalyst": "OK" if bool(counts.get("catalyst_activated")) and staged > 0 else ("ACTIVE" if bool(counts.get("catalyst_activated")) else "STANDBY"),
     }
     stages = {
@@ -176,7 +187,7 @@ def _build_agent_stage_telemetry(counts: dict) -> tuple[dict, dict]:
         "stage_6": "COMPLETED" if staged > 0 else "STANDBY",
         "stage_7": "COMPLETED" if sent > 0 else "STANDBY",
         "stage_8": "COMPLETED" if sent > 0 else "STANDBY",
-        "stage_9": "COMPLETED" if inbound > 0 else "STANDBY",
+        "stage_9": "COMPLETED" if closer_connected or inbound > 0 else ("ACTIVE" if gmail_inbox_status in {"ERROR", "AUTH_FAILED", "INBOX_UNAVAILABLE", "SEARCH_FAILED"} else "STANDBY"),
         "stage_10": "COMPLETED" if inbound > 0 else "STANDBY",
         "stage_11": "COMPLETED" if payment_intents > 0 else "STANDBY",
         "stage_12": "COMPLETED" if ipn_verified > 0 else "STANDBY",

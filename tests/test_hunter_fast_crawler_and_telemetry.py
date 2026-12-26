@@ -36,9 +36,12 @@ class FakeResolver:
 
 def _candidate(index):
     return {
-        "email": f"buyer{index}@company{index}.example",
+        "email": f"info@company{index}.example",
         "company": f"Company {index}",
         "website": f"https://company{index}.example",
+        "business_category": "software startup",
+        "industry": "software startup",
+        "employee_count": 8,
         "country": ("UK", "US", "AE", "CA", "AU")[index % 5],
         "tier_key": "professional",
         "business_relevance_score": 0.9,

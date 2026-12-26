@@ -17,7 +17,9 @@ def mock_mx(monkeypatch):
 
 def corporate_lia(email="info@example.co.uk", **overrides):
     row = {
-        "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact", "unsubscribe_functional": True,
+        "email": email, "company": "Example Software Limited", "website": "https://example.co.uk",
+        "business_category": "software startup", "industry": "software startup", "employee_count": 8,
+        "country": "UK", "source_reference": "https://example.co.uk/contact", "unsubscribe_functional": True,
         "public_business_context": True, "corporate_subscriber_verified": True,
         "corporate_registry_verified": True,
         "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
@@ -66,7 +68,7 @@ def test_declared_freelancer_with_business_domain_still_requires_consent():
 
 def test_canada_does_not_get_blanket_legitimate_interest_route():
     with pytest.raises(PermissionGateError, match="CASL_CONSPICUOUS_PUBLICATION"):
-        verify_permission(corporate_lia("info@example.ca", country="CA",
+        verify_permission(corporate_lia("info@example.ca", country="CA", website="https://example.ca",
             source_reference="https://example.ca/contact"))
 
 
@@ -210,7 +212,8 @@ def test_companies_house_inactive_entity_does_not_pass(monkeypatch):
 
 
 def test_us_business_lia_does_not_require_uk_corporate_subscriber_registry():
-    row = corporate_lia("info@example.com", country="US")
+    row = corporate_lia("info@example.com", country="US", website="https://example.com",
+                        source_reference="https://example.com/contact")
     row.update(corporate_registry_verified=False, corporate_registry_url="",
                corporate_registry_id="", corporate_registry_name="")
     audit = verify_permission(row)

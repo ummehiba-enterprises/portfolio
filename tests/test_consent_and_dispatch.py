@@ -17,6 +17,8 @@ def mock_dns_mx(monkeypatch):
 def authorized_lead(**overrides):
     lead = {
         "email": "contact@example.com",
+        "company": "Example Software Studio", "website": "https://example.com",
+        "business_category": "software startup", "industry": "software startup", "employee_count": 8,
         "budget": 1500,
         "is_permission_verified": True,
         "consent_type": "explicit_opt_in",

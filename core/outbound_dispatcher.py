@@ -88,6 +88,36 @@ def _finalize_accepted_ledger(db: Any, query: str, *, provider: str, message_id:
     return row
 
 
+
+def _record_gmail_acceptance_event(db: Any, message_id: str, recipient_hash: str) -> bool:
+    """Record Gmail's SMTP acceptance separately from any later delivery receipt."""
+    event_id = "gmail-smtp-accepted:" + hashlib.sha256(str(message_id).encode("utf-8")).hexdigest()
+    try:
+        existing = db.request(
+            "outbound_provider_events",
+            query="select=id&provider_event_id=eq." + quote(event_id, safe="") + "&limit=1",
+        )
+        if existing:
+            return True
+        db.request(
+            "outbound_provider_events",
+            method="POST",
+            body={
+                "provider_event_id": event_id,
+                "provider_message_id": message_id,
+                "event_type": "email.accepted",
+                "recipient_hash": recipient_hash,
+            },
+            prefer="return=representation",
+        )
+        return True
+    except Exception as exc:
+        # SMTP 250 is already authoritative acceptance; event telemetry must not
+        # trigger a retry or re-send if the secondary event write fails.
+        logger.error("[DELIVERY EVENT] Gmail acceptance event persistence failed type=%s",
+                     type(exc).__name__)
+        return False
+
 class SupabaseREST:
     def __init__(self,url:str,key:str,timeout:int=15):
         if not url.startswith("https://") or not key: raise DispatchError("Supabase service configuration missing")
@@ -106,56 +136,22 @@ class SupabaseREST:
         except (URLError,TimeoutError) as exc: raise DispatchError(f"Supabase {table} unavailable") from exc
 
 def ledger_recipient_exists(db:Any,digest:str)->bool:
-    """Suppress delivered/opted-out recipients; retry failed attempts after 24 hours."""
+    """Never send a second cold-outreach message to the same canonical recipient."""
     if not digest:
         return False
-    rows = db.request("outbound_delivery_ledger",
+    rows = db.request(
+        "outbound_delivery_ledger",
         query="select=id,recipient_hash,recipient_email,created_at,status&recipient_hash=eq."
-              + quote(digest, safe="") + "&order=created_at.desc")
+              + quote(digest, safe="") + "&order=created_at.desc",
+    )
     if not rows:
         return False
-
-    # A permanent outcome anywhere in this recipient's ledger wins over a
-    # later transient failure; never retry a delivered or opted-out address.
-    permanent_statuses = {"DELIVERED", "SUPPRESSED", "HARD_BOUNCED", "COMPLAINED"}
-    permanent = next((entry for entry in rows
-                      if str(entry.get("status") or "UNKNOWN").upper() in permanent_statuses), None)
-    if permanent:
-        email = canonical_email(str(permanent.get("recipient_email") or ""))
-        status = str(permanent.get("status") or "UNKNOWN").upper()
-        logger.info("[DEDUP BLOCK] email=%s status=%s; permanent suppression",
-                    email or "UNKNOWN", status)
-        return True
-
-    # Evaluate the newest remaining attempt. CLAIMED/SENT/unknown states stay
-    # blocked; only a sufficiently old FAILED entry can be retried.
     row = rows[0]
     email = canonical_email(str(row.get("recipient_email") or ""))
-    domain = email.rsplit("@", 1)[-1] if "@" in email else "UNKNOWN"
     status = str(row.get("status") or "UNKNOWN").upper()
-    created_at = str(row.get("created_at") or "")
-    logger.info("[DEDUP MATCH] email=%s domain=%s matched_on=recipient_hash ledger_entry_date=%s ledger_status=%s",
-                email or "UNKNOWN", domain, created_at or "UNKNOWN", status)
-
-    if status == "FAILED":
-        if not created_at:
-            logger.warning("[DEDUP RETRY] FAILED entry missing created_at; retaining duplicate block")
-            return True
-        try:
-            age = _now() - _parse(created_at)
-        except (TypeError, ValueError):
-            logger.warning("[DEDUP RETRY] FAILED entry has invalid created_at; retaining duplicate block")
-            return True
-        if age >= timedelta(hours=24):
-            logger.info("[DEDUP OVERRIDE] FAILED entry older than 24h; allowing retry for %s",
-                        email or "UNKNOWN")
-            return False
-        logger.info("[DEDUP BLOCK] FAILED entry younger than 24h; retry not yet allowed for %s",
-                    email or "UNKNOWN")
-        return True
-
-    # CLAIMED, SENT, and unknown states remain blocked; only an aged FAILED
-    # attempt is eligible for retry. A missing ledger row is handled above.
+    domain = email.rsplit("@", 1)[-1] if "@" in email else "UNKNOWN"
+    logger.info("[DEDUP BLOCK] email=%s domain=%s ledger_status=%s; recipient is never re-contacted",
+                email or "UNKNOWN", domain, status)
     return True
 
 def _now()->datetime: return datetime.now(timezone.utc)
@@ -353,7 +349,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
         if suppressed:
             db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe=""), body={"status":"SUPPRESSED","metadata":{**(row.get("metadata") if isinstance(row.get("metadata"), dict) else {}),"reason":"SUPPRESSION_LIST_MATCH"}})
             skipped += 1; errors.append("QUEUED_REPLY_SUPPRESSED"); continue
-        recent = db.request("outbound_delivery_ledger", query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+        recent = db.request("outbound_delivery_ledger", query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,SOFT_BOUNCED,COMPLAINED)")
         if len(recent) >= MAX_PER_24H:
             errors.append("ROLLING_24H_CAP"); break
         stamps = [_parse(item["sent_at"]) for item in recent if item.get("sent_at")]
@@ -382,6 +378,8 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
                     provider_used = "smtp"
                 else:
                     raise
+            if provider_used == "gmail_smtp":
+                _record_gmail_acceptance_event(db, message_id, digest)
             _finalize_accepted_ledger(
                 db,
                 "id=eq." + quote(str(row["id"]), safe=""),
@@ -445,7 +443,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         return summary
     if force_smtp:
         logger.warning("[DISPATCH] Resend circuit open; using explicitly configured authenticated SMTP transport")
-    recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+    recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,SOFT_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
     bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
     hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
@@ -507,7 +505,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             record_gate_decision(db, gate_lead, rejection_reason=gate_reason)
             reject("suppressed" if gate_reason == "SUPPRESSED" else "missing_permission")
             errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason); continue
-        permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "consent_type", "consent_source", "consent_reference", "consent_granted_at") if key in candidate}
+        permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url", "source_url", "source_reference", "consent_type", "consent_source", "consent_reference", "consent_granted_at", "business_role_relevance_evidence", "publicly_published", "no_unsolicited_statement", "employee_count", "employee_size_status", "target_score", "industry") if key in candidate}
         compliance_lead=dict(candidate.get("compliance") or {})
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
@@ -524,7 +522,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         # Any active public contact rate-limit record for the recipient hash blocks.
         limits=db.request("public_contact_rate_limits",query="select=id&contact_hash=eq."+digest+"&limit=1")
         if limits: reject("suppressed"); errors.append("RATE_LIMITED"); continue
-        recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+        recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,SOFT_BOUNCED,COMPLAINED)")
         if len(recent)>=MAX_PER_24H: reject("missing_permission"); errors.append("ROLLING_24H_CAP"); break
         stamps=[_parse(row["sent_at"]) for row in recent if row.get("sent_at")]
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
@@ -572,6 +570,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                 else:
                     raise
             provider_accepted=True
+            if active_provider == "gmail_smtp":
+                _record_gmail_acceptance_event(db, message_id, digest)
             resend_ids.append(message_id)
             _finalize_accepted_ledger(
                 db,
@@ -667,7 +667,7 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
                 "website_crawl_evidence", "business_type", "entity_type", "public_business_context", "public_founder_context",
                 "source_reference", "business_relevance_score", "transparency_notice_included",
                 "publicly_published", "no_unsolicited_statement", "business_role_relevance_confirmed",
-                "business_role_relevance_evidence", "business_category", "corporate_evidence_type",
+                "business_role_relevance_evidence", "business_category", "employee_count", "employee_size_status", "target_score", "target_match", "industry", "corporate_evidence_type",
                 "corporate_evidence_source_url", "website", "unsubscribe_functional", "opt_out_included",
             )}
             permission.update({"email": canonical_email(email), "country": row.get("client_country")})

@@ -12,9 +12,10 @@ from core.outbound_dispatcher import dispatch_batch, email_hash
 from core.sales_orchestrator import stage_candidate_lead
 
 
-def permission(email="buyer@example.com"):
+def permission(email="info@example.com"):
     return {
-        "email": email, "country": "US", "unsubscribe_functional": True,
+        "email": email, "company": "Example Commercial Ltd", "website": "https://example.com",
+        "business_category": "software startup", "industry": "software startup", "employee_count": 8, "country": "US", "unsubscribe_functional": True,
         "source_reference": "https://example.com/contact",
         "public_business_context": True, "corporate_subscriber_verified": True,
         "business_relevance_score": 0.95,
@@ -58,7 +59,7 @@ class FakeDB:
         raise AssertionError(table)
 
 
-def candidate(email="buyer@example.com"):
+def candidate(email="info@example.com"):
     return {
         "email": email,
         "company": "Example Commercial Ltd",
@@ -81,11 +82,12 @@ def dispatch_env():
     }
 
 
-def dispatch_candidate(email="buyer@example.com"):
+def dispatch_candidate(email="info@example.com"):
     return {
         "lead_id": "lead-1",
         "campaign_key": "lead-1",
-        "email": email,
+        "email": email, "company": "Example Commercial Ltd", "website": "https://example.com",
+        "business_category": "software startup", "industry": "software startup", "employee_count": 8,
         "tier_label": "Autonomous AI Agent Suite",
         "target_budget": 2200,
         "subject": "A relevant platform proposal",
@@ -131,7 +133,7 @@ def test_dispatcher_sends_only_permission_verified_and_waits_120_seconds():
     waits = []
     sent = []
     result = dispatch_batch(
-        [dispatch_candidate("one@example.com"), dispatch_candidate("two@example.com")],
+        [dispatch_candidate("info@one.example.com"), dispatch_candidate("info@two.example.com")],
         db=db,
         env=dispatch_env(),
         mailer=lambda lead, headers, env: (sent.append(lead["email"]) or "resend-test-id"),

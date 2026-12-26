@@ -188,10 +188,6 @@ def process_inbound_reply(message:str,*,provider_event_id:str,email:str,lead:Map
         queue_response({"to":email,"subject":"Your Ummehiba project scope proposal",
                         "proposal":proposal,"reply_to_event_id":provider_event_id})
         queued=True
-    if deal is None and bool(lead.get("deal_lock")):
-        deal=persist_deal(db,lead={**dict(lead),"email":email},tier_key=tier_key,sprint=sprint,
-                          secret=secret,public_url=public_url,discord_transport=discord_transport,
-                          send_discord=send_discord,now=now)
     return {**result,"proposal":proposal,"response_queued":queued,"deal":deal}
 
 

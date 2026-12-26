@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual, randomUUID } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -49,16 +49,23 @@ function verifyInternal(raw: string, request: NextRequest, secret: string): bool
   const expected = createHmac("sha256", secret).update(timestamp + "." + raw).digest("hex");
   return timingSafeHexEqual(expected, supplied);
 }
+function stableUuid(value: string): string {
+  const bytes = createHash("sha256").update(value).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
 function makeApprovalToken(payload: { deal_id: string; company: string; tier: string; amount: number; exp: number }, secret: string): string {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const signature = createHmac("sha256", secret).update(body, "ascii").digest("base64url");
   return body + "." + signature;
 }
-async function supabase(table: string, method: string, body: unknown, query = ""): Promise<Response> {
+async function supabase(table: string, method: string, body: unknown, query = "", prefer = "return=representation"): Promise<Response> {
   const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("Supabase service credentials are not configured");
   return fetch(`${url.replace(/\/$/, "")}/rest/v1/${table}${query}`, {
-    method, headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: "return=representation" },
+    method, headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: prefer },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), cache: "no-store", signal: AbortSignal.timeout(10000),
   });
 }
@@ -109,7 +116,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     try {
       const response = await supabase("suppression_list", "POST", {
         canonical_email: email, email_hash: emailHash, reason: "INBOUND_OPT_OUT", source: "NATIVE_CLOSER",
-      }, "?on_conflict=canonical_email");
+      }, "?on_conflict=canonical_email", "resolution=ignore-duplicates,return=representation");
       if (!response.ok) throw new Error("suppression persistence failed");
       return json(200, { ok: true, intent, status: "SUPPRESSED" });
     } catch { return json(503, { ok: false, error: "Opt-out could not be persisted; no further processing occurred." }); }
@@ -134,8 +141,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const company = String(leadContext.company ?? leadContext.title ?? email).slice(0, 200);
   const sourceLeadId = String(leadContext.source_lead_id ?? leadContext.id ?? "") || null;
-  const dealId = randomUUID();
-  const dealLock = intent === "PAYMENT_INTENT" || Boolean(leadContext.deal_lock);
+  const campaignKey = "closer:" + eventId;
+  try {
+    const existingQueue = await supabase(
+      "outbound_delivery_ledger", "GET", undefined,
+      "?campaign_key=eq." + encodeURIComponent(campaignKey) + "&recipient_hash=eq." + emailHash + "&select=id,status&limit=1",
+    );
+    if (!existingQueue.ok) return json(503, { ok: false, error: "Could not verify the existing reply queue." });
+    const queuedRows = await existingQueue.json() as Array<Record<string, unknown>>;
+    if (queuedRows.length) return json(200, { ok: true, status: "ALREADY_QUEUED", provider_event_id: eventId });
+  } catch {
+    return json(503, { ok: false, error: "Could not verify the existing reply queue." });
+  }
+  const dealId = stableUuid(eventId);
+  const dealLock = intent === "PAYMENT_INTENT";
   const approvalSecret = process.env.DEAL_APPROVAL_HMAC_SECRET;
   if (intent === "PAYMENT_INTENT" && (!approvalSecret || Buffer.byteLength(approvalSecret) < 32)) return json(503, { ok: false, error: "Payment approval signing is not configured." });
   if (intent === "PAYMENT_INTENT" && !process.env.DISCORD_BOSS_WEBHOOK_URL) return json(503, { ok: false, error: "Boss payment alert webhook is not configured." });
@@ -149,7 +168,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     const event = await supabase("closer_reply_events", "POST", {
       provider_event_id: eventId, client_email: email, intent, message_hash: createHash("sha256").update(message).digest("hex"), outcome: "PROCESSED",
-    }, "?on_conflict=provider_event_id");
+    }, "?on_conflict=provider_event_id", "resolution=ignore-duplicates,return=representation");
     if (!event.ok) throw new Error("reply event persistence failed");
 
     const deal = await supabase("closer_deals", "POST", {
@@ -157,7 +176,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       tier_key: tier.key, tier_label: tier.label, base_amount_usd: baseAmount, final_amount_usd: amount,
       sprint, discount_percent: discount, status, approval_token_hash: approvalToken ? createHash("sha256").update(approvalToken).digest("hex") : null,
       approval_expires_at: approvalToken ? new Date(exp * 1000).toISOString() : null,
-    });
+    }, "?on_conflict=id", "resolution=merge-duplicates,return=representation");
     if (!deal.ok) throw new Error("deal persistence failed");
 
     const discord = await notifyDiscord(company, intent, tier.label, amount, approvalUrl);
@@ -178,12 +197,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[char] ?? char);
     const responseHtml = "<p>" + responseText.split("\n\n").map((part) => escapeHtml(part).replace(/\n/g, "<br>")).join("</p><p>") + "</p>";
     const queued = await supabase("outbound_delivery_ledger", "POST", {
-      run_id: "closer:" + eventId, campaign_key: "closer:" + eventId,
+      run_id: campaignKey, campaign_key: campaignKey,
       recipient_email: email, recipient_hash: emailHash, subject: responseSubject,
       text: responseText, html: responseHtml, status: "QUEUED", provider: "RESEND", source: "CLOSER_AUTO_REPLY",
       provider_message_id: null, created_at: new Date().toISOString(),
       metadata: { provider_event_id: eventId, intent, company, tier: tier.label, base_amount_usd: baseAmount, sprint_amount_usd: sprintAmount, final_amount_usd: amount, approval_url: approvalUrl },
-    });
+    }, "?on_conflict=campaign_key,recipient_hash", "resolution=ignore-duplicates,return=representation");
     if (!queued.ok) throw new Error("response email queue persistence failed");
 
     return json(202, { ok: true, intent, status, deal_id: dealId, pricing: { tier: tier.label, base_amount_usd: baseAmount, sprint_amount_usd: sprintAmount, final_amount_usd: amount, sprint, discount_percent: discount }, approval_url: approvalUrl, response_queue: "QUEUED", discord });
