@@ -121,7 +121,7 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
             candidate = None
             for email in emails:
                 local = email.split("@", 1)[0].lower()
-                mailbox_role_relevant = local in {"info", "sales", "business", "partnerships", "enquiries", "contact", "admin"}
+                mailbox_role_relevant = local in {"owner", "founder", "director", "info", "hello", "contact"}
                 if not mailbox_role_relevant:
                     continue
                 role_relevant, role_evidence = _infer_role_relevance(
@@ -143,7 +143,9 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
                     "no_unsolicited_statement": evidence.get("no_unsolicited_statement") is True,
                     "business_role_relevance_confirmed": role_relevant,
                     "business_role_relevance_evidence": role_evidence,
-                    "business_category": record.get("niche") or "business services",
+                    "business_category": record.get("niche") or record.get("business_category") or "",
+                    "industry": record.get("industry") or record.get("niche") or record.get("business_category") or "",
+                    "employee_count": record.get("employee_count") or record.get("employees"),
                     "business_type": "corporate",
                     "unsubscribe_functional": len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32,
                     "website_crawl_evidence": evidence,
