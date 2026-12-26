@@ -108,7 +108,7 @@ def test_two_per_run_limit_and_gap(monkeypatch):
     monkeypatch.setattr(dispatcher,"_now",lambda:state["now"])
     def fake_sleep(seconds): state["now"] += timedelta(seconds=seconds)
     db=FakeDB()
-    result=dispatch_batch([candidate("a@example.com"),candidate("b@example.com"),candidate("c@example.com")],
+    result=dispatch_batch([candidate("info@a.example.com"),candidate("info@b.example.com"),candidate("info@c.example.com")],
       db=db,env=env(),mailer=lambda lead,headers,environment:"msg-"+lead["email"],sleep=fake_sleep)
     # This test protects the hard two-send cap. Timing is covered by the
     # dispatcher pacing tests; avoid coupling this cap test to sleep internals.

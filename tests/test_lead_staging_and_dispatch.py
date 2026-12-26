@@ -146,7 +146,7 @@ def test_provider_accepted_email_is_not_counted_as_skipped_when_ledger_finalize_
 
     db = FinalizeFailDB()
     lead = {"lead_id": "lead-finalize", "campaign_key": "campaign-finalize",
-            "email": "info@pilot.example.test", "tier_label": "Autonomous AI Agent Suite",
+            "email": "info@pilot.example.test", "company": "Pilot Software Studio", "website": "https://pilot.example.test", "business_category": "software startup", "industry": "software startup", "employee_count": 8, "tier_label": "Autonomous AI Agent Suite",
             "target_budget": 2500, "country": "US", "source_reference": "https://example.test/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "legal_basis": "legitimate_interest",
@@ -182,7 +182,7 @@ def test_provider_accepted_email_with_empty_ledger_patch_response_stays_claimed_
 
     db = EmptyFinalizeDB()
     lead = {"lead_id": "lead-empty-finalize", "campaign_key": "campaign-empty-finalize",
-            "email": "info@pilot.example.test", "tier_label": "Autonomous AI Agent Suite",
+            "email": "info@pilot.example.test", "company": "Pilot Software Studio", "website": "https://pilot.example.test", "business_category": "software startup", "industry": "software startup", "employee_count": 8, "tier_label": "Autonomous AI Agent Suite",
             "target_budget": 2500, "country": "US", "source_reference": "https://example.test/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "legal_basis": "legitimate_interest",

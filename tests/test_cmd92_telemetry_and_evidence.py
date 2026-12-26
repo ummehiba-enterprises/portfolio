@@ -25,6 +25,7 @@ def test_staged_telemetry_uses_actual_staged_lead_rows():
 def test_casl_publication_reference_is_persistable_audit_evidence():
     candidate = {
         "email": "info@smallclinic.ca", "website": "https://smallclinic.ca",
+        "business_category": "medical_dental", "industry": "medical_dental", "employee_count": 8,
         "country": "CA",
         "source_reference": "https://smallclinic.ca/contact",
         "public_business_context": True,
@@ -34,6 +35,7 @@ def test_casl_publication_reference_is_persistable_audit_evidence():
         "business_role_relevance_confirmed": True,
         "business_role_relevance_evidence": {
             "category_match": True,
+            "business_category": "medical_dental",
             "published_business_contact": True,
             "no_unsolicited_statement": True,
             "source_url": "https://smallclinic.ca/contact",
