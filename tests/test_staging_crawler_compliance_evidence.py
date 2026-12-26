@@ -232,6 +232,8 @@ def test_run_telemetry_persists_reported_mx_verification_count():
             self.row = None
 
         def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table == "outbound_delivery_ledger":
+                return []
             self.row = body
             return [{"run_id": body["run_id"]}]
 
