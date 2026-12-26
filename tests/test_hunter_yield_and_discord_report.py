@@ -174,10 +174,10 @@ def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkey
     )
     engine.CATALOG_BUDGET_SECONDS = 45
     monkeypatch.setattr(engine, "_sources", lambda: [
-        {"url": "https://clinic.example", "title": "Clinic Example", "country": "UK",
-         "source": "seed_catalog", "public_listing": True},
-        {"url": "https://dental.example", "title": "Dental Example", "country": "US",
-         "source": "seed_catalog", "public_listing": True},
+        {"url": "https://clinic.co.uk", "title": "Clinic Example", "country": "UK",
+         "source": "seed_catalog", "public_listing": True, "business_category": "medical_dental", "employee_count": 5},
+        {"url": "https://dental.co.uk", "title": "Dental Example", "country": "US",
+         "source": "seed_catalog", "public_listing": True, "business_category": "medical_dental", "employee_count": 5},
     ])
     monkeypatch.setattr(engine, "_catalog_results", lambda: [])
     def stage(candidate, *, db, env):
