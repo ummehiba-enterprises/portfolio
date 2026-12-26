@@ -354,6 +354,28 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+
+
+def _has_evidence_backed_role_relevance(candidate: dict[str, Any]) -> bool:
+    """Require persisted, same-site evidence; a legacy boolean or mailbox name is insufficient."""
+    evidence = candidate.get("business_role_relevance_evidence")
+    if not isinstance(evidence, dict):
+        return False
+    if not all(evidence.get(key) is True for key in (
+        "category_match", "published_business_contact", "no_unsolicited_statement"
+    )):
+        return False
+    source_url = str(evidence.get("source_url") or "").strip()
+    website_url = str(candidate.get("website") or candidate.get("domain") or "").strip()
+    if not source_url.startswith(("https://", "http://")):
+        return False
+    if website_url and "://" not in website_url:
+        website_url = "https://" + website_url
+    source_host = (urlparse(source_url).hostname or "").lower().removeprefix("www.")
+    website_host = (urlparse(website_url).hostname or "").lower().removeprefix("www.")
+    return bool(source_host and website_host and source_host == website_host)
+
+
 def _valid_timestamp(value: str) -> str:
     try:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -461,7 +483,7 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     if jurisdiction == "AU":
         if candidate.get("publicly_published") is not True or candidate.get("no_unsolicited_statement") is not True:
             raise PermissionGateError("AU_PUBLICATION_OR_NO_OBJECTION_EVIDENCE_MISSING")
-        if candidate.get("business_role_relevance_confirmed") is not True:
+        if candidate.get("business_role_relevance_confirmed") is not True or not _has_evidence_backed_role_relevance(candidate):
             raise PermissionGateError("AU_ROLE_RELEVANCE_NOT_CONFIRMED")
         return {
             "legal_basis": "inferred_consent_spam_act", "consent_type": "inferred",
@@ -473,7 +495,7 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
     if jurisdiction == "CA":
         if candidate.get("publicly_published") is not True or candidate.get("no_unsolicited_statement") is not True:
             raise PermissionGateError("CASL_CONSPICUOUS_PUBLICATION_OR_NO_OBJECTION_MISSING")
-        if candidate.get("business_role_relevance_confirmed") is not True:
+        if candidate.get("business_role_relevance_confirmed") is not True or not _has_evidence_backed_role_relevance(candidate):
             raise PermissionGateError("CASL_ROLE_RELEVANCE_NOT_CONFIRMED")
         return {
             "legal_basis": "implied_consent_casl", "consent_type": "implied",
