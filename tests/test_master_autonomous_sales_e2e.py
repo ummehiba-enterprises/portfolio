@@ -41,7 +41,7 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
     # 1. Synthetic global lead discovery and ingestion.
     lead = {
         "company": "Acme Pilot Corp",
-        "email": "buyer@example.com",
+        "email": "info@example.com", "website": "https://example.com", "business_category": "software startup", "industry": "software startup", "employee_count": 8,
         "tier_key": "professional",
         "mx_verified": True,
         "outbound_approved": True,
@@ -57,7 +57,7 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
     candidate = {
         "lead_id": "pilot-lead-1",
         "campaign_key": "pilot-campaign-1",
-        "email": lead["email"],
+        "email": lead["email"], "company": lead["company"], "website": lead["website"], "business_category": lead["business_category"], "industry": lead["industry"], "employee_count": lead["employee_count"],
         "tier_label": "Autonomous AI Agent Suite", "target_budget": 2500, "country": "US",
         "source_reference": "https://example.com/contact", "public_business_context": True,
         "corporate_subscriber_verified": True, "legal_basis": "legitimate_interest",

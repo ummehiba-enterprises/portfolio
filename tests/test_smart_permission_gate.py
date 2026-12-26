@@ -17,7 +17,9 @@ def mock_mx(monkeypatch):
 
 def corporate_lia(email="info@example.co.uk", **overrides):
     row = {
-        "email": email, "country": "UK", "source_reference": "https://example.co.uk/contact", "unsubscribe_functional": True,
+        "email": email, "company": "Example Software Limited", "website": "https://example.co.uk",
+        "business_category": "software startup", "industry": "software startup", "employee_count": 8,
+        "country": "UK", "source_reference": "https://example.co.uk/contact", "unsubscribe_functional": True,
         "public_business_context": True, "corporate_subscriber_verified": True,
         "corporate_registry_verified": True,
         "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",

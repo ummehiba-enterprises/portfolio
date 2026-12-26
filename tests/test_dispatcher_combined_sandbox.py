@@ -15,6 +15,8 @@ from core.outbound_dispatcher import dispatch_batch, email_hash
 def _lead(email):
     return {
         "lead_id": email, "campaign_key": email, "email": email,
+        "company": "Example Software Studio", "website": "https://example.com",
+        "business_category": "software startup", "industry": "software startup", "employee_count": 8,
         "tier_label": "Custom Web Platform MVP", "target_budget": 1500, "country": "US",
         "source_reference": "https://example.com/contact", "public_business_context": True,
         "corporate_subscriber_verified": True, "legal_basis": "legitimate_interest",
@@ -56,7 +58,7 @@ def test_combined_dispatch_lifecycle_is_throttled_suppression_safe_and_bounded(m
                 "html": "<p>Here is the requested follow-up.</p>", "metadata": {"thread": "thread-1"},
                 "created_at": clock["now"].isoformat(), "status": "QUEUED", "source": "CLOSER_REPLY",
             }]
-            self.suppressed = {"blocked@example.com"}
+            self.suppressed = {"info@blocked.example.com"}
             self.mail_calls = []
 
         def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
@@ -102,22 +104,22 @@ def test_combined_dispatch_lifecycle_is_throttled_suppression_safe_and_bounded(m
         return "mock-provider-" + str(len(db.mail_calls))
 
     result = dispatch_batch(
-        [_lead("blocked@example.com"), _lead("valid@example.com")],
+        [_lead("info@blocked.example.com"), _lead("info@valid.example.com")],
         db=db, env=_env(), mailer=mock_mailer, sleep=fake_sleep, now=clock["now"],
     )
 
     queued = next(row for row in db.rows if row.get("id") == "closer-queued-1")
-    suppressed = next(row for row in db.rows if row.get("recipient_email") == "blocked@example.com")
-    valid = next(row for row in db.rows if row.get("recipient_email") == "valid@example.com")
+    suppressed = next(row for row in db.rows if row.get("recipient_email") == "info@blocked.example.com")
+    valid = next(row for row in db.rows if row.get("recipient_email") == "info@valid.example.com")
     assert queued["status"] == "SENT"
     assert suppressed["status"] == "SUPPRESSED"
     assert suppressed["source"] == "COLD_OUTREACH"
     assert suppressed["metadata"]["reason"] == "SUPPRESSION_LIST_MATCH"
     assert valid["status"] == "SENT"
-    assert db.mail_calls == ["reply@example.com", "valid@example.com"]
+    assert db.mail_calls == ["reply@example.com", "info@valid.example.com"]
     assert sleeps == [120]
     assert result["sent"] == 2
-    assert "blocked@example.com" not in db.mail_calls
+    assert "info@blocked.example.com" not in db.mail_calls
 
     class BounceDB(SandboxDB):
         def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
@@ -129,7 +131,7 @@ def test_combined_dispatch_lifecycle_is_throttled_suppression_safe_and_bounded(m
 
     breaker_calls = []
     blocked = dispatch_batch(
-        [_lead("must-not-send@example.com")], db=BounceDB(), env=_env(),
+        [_lead("info@must-not-send.example.com")], db=BounceDB(), env=_env(),
         mailer=lambda *args: breaker_calls.append(args), sleep=fake_sleep, now=clock["now"],
     )
     assert blocked["reason"] == "HARD_BOUNCE_CIRCUIT_OPEN"
