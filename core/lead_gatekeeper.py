@@ -241,6 +241,10 @@ TARGET_BLOCKED_DOMAINS = frozenset({
     "jpmorganchase.com", "chase.com", "bankofamerica.com", "wellsfargo.com",
     "citigroup.com", "goldmansachs.com", "morganstanley.com",
     "allianz.com", "aviva.com", "prudential.com", "aig.com",
+    "asana.com", "octopus.energy", "octopusenergy.com", "myob.com",
+    "shell.com", "bp.com", "edfenergy.com", "eonenergy.com", "centrica.com",
+    "salesforce.com", "microsoft.com", "google.com", "amazon.com", "apple.com",
+    "meta.com", "oracle.com", "ibm.com", "adobe.com", "servicenow.com",
 })
 
 def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
