@@ -106,6 +106,7 @@ def build_production_report(run_data: dict) -> str:
 • Delivered: {int(run_data.get("delivered_count", 0) or 0)}
 • Bounced / Complained: {int(run_data.get("bounces", 0) or 0)}
 • Replies Received: {int(run_data.get("replies_received", 0) or 0)}
+• Gmail Inbox: {_safe(run_data.get("gmail_inbox_status", "UNKNOWN"), 40)}
 • Revenue: ${_safe(revenue, 40)}
 
 🛡️ **Compliance**

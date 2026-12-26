@@ -142,13 +142,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const company = String(leadContext.company ?? leadContext.title ?? email).slice(0, 200);
   const sourceLeadId = String(leadContext.source_lead_id ?? leadContext.id ?? "") || null;
   const campaignKey = "closer:" + eventId;
-  const existingQueue = await supabase(
-    "outbound_delivery_ledger", "GET", undefined,
-    "?campaign_key=eq." + encodeURIComponent(campaignKey) + "&recipient_hash=eq." + emailHash + "&select=id,status&limit=1",
-  );
-  if (!existingQueue.ok) return json(503, { ok: false, error: "Could not verify the existing reply queue." });
-  const queuedRows = await existingQueue.json() as Array<Record<string, unknown>>;
-  if (queuedRows.length) return json(200, { ok: true, status: "ALREADY_QUEUED", provider_event_id: eventId });
+  try {
+    const existingQueue = await supabase(
+      "outbound_delivery_ledger", "GET", undefined,
+      "?campaign_key=eq." + encodeURIComponent(campaignKey) + "&recipient_hash=eq." + emailHash + "&select=id,status&limit=1",
+    );
+    if (!existingQueue.ok) return json(503, { ok: false, error: "Could not verify the existing reply queue." });
+    const queuedRows = await existingQueue.json() as Array<Record<string, unknown>>;
+    if (queuedRows.length) return json(200, { ok: true, status: "ALREADY_QUEUED", provider_event_id: eventId });
+  } catch {
+    return json(503, { ok: false, error: "Could not verify the existing reply queue." });
+  }
   const dealId = stableUuid(eventId);
   const dealLock = intent === "PAYMENT_INTENT" || Boolean(leadContext.deal_lock);
   const approvalSecret = process.env.DEAL_APPROVAL_HMAC_SECRET;

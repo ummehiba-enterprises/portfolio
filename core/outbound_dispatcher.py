@@ -136,56 +136,22 @@ class SupabaseREST:
         except (URLError,TimeoutError) as exc: raise DispatchError(f"Supabase {table} unavailable") from exc
 
 def ledger_recipient_exists(db:Any,digest:str)->bool:
-    """Suppress delivered/opted-out recipients; retry failed attempts after 24 hours."""
+    """Never send a second cold-outreach message to the same canonical recipient."""
     if not digest:
         return False
-    rows = db.request("outbound_delivery_ledger",
+    rows = db.request(
+        "outbound_delivery_ledger",
         query="select=id,recipient_hash,recipient_email,created_at,status&recipient_hash=eq."
-              + quote(digest, safe="") + "&order=created_at.desc")
+              + quote(digest, safe="") + "&order=created_at.desc",
+    )
     if not rows:
         return False
-
-    # A permanent outcome anywhere in this recipient's ledger wins over a
-    # later transient failure; never retry a delivered or opted-out address.
-    permanent_statuses = {"DELIVERED", "SUPPRESSED", "HARD_BOUNCED", "SOFT_BOUNCED", "COMPLAINED"}
-    permanent = next((entry for entry in rows
-                      if str(entry.get("status") or "UNKNOWN").upper() in permanent_statuses), None)
-    if permanent:
-        email = canonical_email(str(permanent.get("recipient_email") or ""))
-        status = str(permanent.get("status") or "UNKNOWN").upper()
-        logger.info("[DEDUP BLOCK] email=%s status=%s; permanent suppression",
-                    email or "UNKNOWN", status)
-        return True
-
-    # Evaluate the newest remaining attempt. CLAIMED/SENT/unknown states stay
-    # blocked; only a sufficiently old FAILED entry can be retried.
     row = rows[0]
     email = canonical_email(str(row.get("recipient_email") or ""))
-    domain = email.rsplit("@", 1)[-1] if "@" in email else "UNKNOWN"
     status = str(row.get("status") or "UNKNOWN").upper()
-    created_at = str(row.get("created_at") or "")
-    logger.info("[DEDUP MATCH] email=%s domain=%s matched_on=recipient_hash ledger_entry_date=%s ledger_status=%s",
-                email or "UNKNOWN", domain, created_at or "UNKNOWN", status)
-
-    if status == "FAILED":
-        if not created_at:
-            logger.warning("[DEDUP RETRY] FAILED entry missing created_at; retaining duplicate block")
-            return True
-        try:
-            age = _now() - _parse(created_at)
-        except (TypeError, ValueError):
-            logger.warning("[DEDUP RETRY] FAILED entry has invalid created_at; retaining duplicate block")
-            return True
-        if age >= timedelta(hours=24):
-            logger.info("[DEDUP OVERRIDE] FAILED entry older than 24h; allowing retry for %s",
-                        email or "UNKNOWN")
-            return False
-        logger.info("[DEDUP BLOCK] FAILED entry younger than 24h; retry not yet allowed for %s",
-                    email or "UNKNOWN")
-        return True
-
-    # CLAIMED, SENT, and unknown states remain blocked; only an aged FAILED
-    # attempt is eligible for retry. A missing ledger row is handled above.
+    domain = email.rsplit("@", 1)[-1] if "@" in email else "UNKNOWN"
+    logger.info("[DEDUP BLOCK] email=%s domain=%s ledger_status=%s; recipient is never re-contacted",
+                email or "UNKNOWN", domain, status)
     return True
 
 def _now()->datetime: return datetime.now(timezone.utc)

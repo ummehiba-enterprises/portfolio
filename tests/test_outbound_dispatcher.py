@@ -191,8 +191,8 @@ def test_dispatch_rejects_missing_copy_and_permission_with_exact_reasons():
 
 @pytest.mark.parametrize("status,age_hours,expected_block", [
     ("FAILED", 23, True),
-    ("FAILED", 24, False),
-    ("FAILED", 30, False),
+    ("FAILED", 24, True),
+    ("FAILED", 30, True),
     ("DELIVERED", 900, True),
     ("SUPPRESSED", 900, True),
     ("HARD_BOUNCED", 900, True),
@@ -200,7 +200,7 @@ def test_dispatch_rejects_missing_copy_and_permission_with_exact_reasons():
     ("SENT", 900, True),
     ("CLAIMED", 900, True),
 ])
-def test_ledger_retry_policy_by_status_and_age(monkeypatch, status, age_hours, expected_block):
+def test_any_prior_attempt_permanently_blocks_cold_outreach(monkeypatch, status, age_hours, expected_block):
     import core.outbound_dispatcher as dispatcher
     current = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
     monkeypatch.setattr(dispatcher, "_now", lambda: current)
