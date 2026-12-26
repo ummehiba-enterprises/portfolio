@@ -29,9 +29,9 @@ class FakeResolver:
 def test_overpass_direct_no_website_business_is_extracted():
     engine = hunter_discovery.HunterDiscoveryEngine(db=FakeDB(), env={"ENABLE_AUTONOMOUS_OUTREACH": "true"})
     result = engine._extract({
-        "url": "", "title": "Local Clinic", "email": "contact@clinic.example",
+        "url": "", "title": "Local Clinic", "email": "contact@clinic.co.uk",
         "source": "overpass_direct", "public_listing": True,
-        "commercial_without_website": True, "country": "US",
+        "commercial_without_website": True, "country": "US",\n        "business_category": "medical_dental", "employee_count": 5,
     })
     assert len(result) == 1
     assert result[0]["company"] == "Local Clinic"
@@ -164,7 +164,7 @@ def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkey
     db = FakeDB()
     pages = {
         "clinic.example": '<footer><a href="mailto:contact@clinic.example?subject=Booking">Contact</a></footer>',
-        "dental.example": '<a href="mailto:info@dental.example?subject=Appointments">Email</a>',
+        "dental.co.uk": '<a href="mailto:info@dental.co.uk?subject=Appointments">Email</a>',
     }
     def http_get(url, *, timeout):
         host = url.split("/")[2]
