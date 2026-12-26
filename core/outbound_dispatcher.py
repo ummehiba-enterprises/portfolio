@@ -576,7 +576,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             reject("suppressed" if gate_reason == "SUPPRESSED" else "missing_permission")
             errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason); continue
         permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url", "source_url", "source_reference", "consent_type", "consent_source", "consent_reference", "consent_granted_at", "business_role_relevance_evidence", "publicly_published", "no_unsolicited_statement", "employee_count", "employee_size_status", "target_score", "industry") if key in candidate}
-        compliance_lead=dict(candidate.get("compliance") or {})
+        compliance_lead = dict(candidate)
+        compliance_lead.update(candidate.get("compliance") or {})
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
         if not compliant: reject("missing_permission"); errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
@@ -776,7 +777,8 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
             )}
             permission.update({"email": canonical_email(email), "country": row.get("client_country")})
             try:
-                verify_permission(permission)
+                verified_permission = verify_permission(permission)
+                permission.update(verified_permission)
             except PermissionGateError as exc:
                 reason = str(exc)
                 domain = permission["email"].rsplit("@", 1)[-1] if "@" in permission["email"] else ""
