@@ -108,6 +108,21 @@ def _count_hunter_jurisdictions(all_discovered):
     return jurisdictions
 
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
+OUTREACH_ROLE_MAILBOXES = frozenset({'owner', 'founder', 'director', 'info', 'hello', 'contact'})
+BLOCKED_OUTREACH_DOMAINS = frozenset({'mail.asana.com'})
+BLOCKED_OUTREACH_LOCAL_PREFIXES = ('no-reply', 'noreply', 'donotreply', 'do-not-reply', 'billing', 'accounts', 'invoice', 'invoices', 'remittance')
+
+def _eligible_outreach_mailbox(email: str) -> bool:
+    raw = str(email or '').strip().lower()
+    if raw.count('@') != 1:
+        return False
+    local, domain = raw.rsplit('@', 1)
+    if domain in BLOCKED_OUTREACH_DOMAINS:
+        return False
+    if any(local.startswith(prefix) for prefix in BLOCKED_OUTREACH_LOCAL_PREFIXES):
+        return False
+    role = re.sub(r'\d+$', '', local)
+    return role in OUTREACH_ROLE_MAILBOXES
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
 CONTACT_PATHS = ("", "/about", "/about-us", "/company", "/corporate", "/contact", "/contact-us", "/legal", "/terms", "/privacy", "/team", "/get-in-touch", "/imprint", "/registered-office")
 LEGAL_ENTITY_PATTERNS = (
@@ -224,6 +239,8 @@ class DomainContactCrawler:
         for value in values:
             email = canonical_email(value.strip(".,;:()[]{}<>\r\n\t"))
             if not EMAIL_RE.fullmatch(email):
+                continue
+            if not _eligible_outreach_mailbox(email):
                 continue
             if is_blocked_domain(email.rsplit("@", 1)[-1]):
                 continue
@@ -727,6 +744,10 @@ class HunterDiscoveryEngine:
         for raw in set(emails):
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
+            if not _eligible_outreach_mailbox(email):
+                self._last_extract_rejections.append("NON_COMMERCIAL_ROLE_MAILBOX")
+                logger.info("[HUNTER REJECT] source=%s domain=%s reason=NON_COMMERCIAL_ROLE_MAILBOX", result.get("source") or "unknown", domain)
+                continue
             if is_blocked_domain(domain):
                 self._last_extract_rejections.append("BLOCKED_DOMAIN")
                 logger.info("[HUNTER REJECT] source=%s domain=%s email_present=true reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain)
