@@ -19,7 +19,7 @@ from urllib.error import URLError, HTTPError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.compliance_matrix import detect_jurisdiction
-from core.lead_gatekeeper import isis_eligible_outreach_mailbox
+from core.lead_gatekeeper import is_eligible_outreach_mailbox
 from core.outbound_dispatcher import canonical_email, email_hash, ledger_recipient_exists
 from core.prospect_research_queue import persist_research_prospects
 from core.prospect_research_queue import is_blocked_domain
