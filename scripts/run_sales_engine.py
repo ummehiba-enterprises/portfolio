@@ -92,12 +92,13 @@ def _counts_from_output(output: str) -> dict:
             item for item in (queue_diagnostics.get("eligible_leads") or [])
             if item.get("lead_id") and str(item.get("lead_id")) not in known_ids
         )
+        actual_staged_count = len(staged_leads) if staged_leads else int(discovery.get("staged", 0) or 0)
         rejected_leads = list(discovery.get("rejected_leads") or [])
         rejected_leads.extend(queue_diagnostics.get("reasons") or [])
         return {
             "discovered": int(discovery.get("discovered", 0) or 0),
             "rejected": int(discovery.get("rejected", 0) or 0),
-            "staged": int(discovery.get("staged", 0) or 0),
+            "staged": actual_staged_count,
             "passed_legitimate_interest": (sum(1 for lead in staged_leads if str(lead.get("legal_basis") or lead.get("lawful_basis") or "").lower().startswith("legitimate_interest")) if staged_leads else int(discovery.get("passed_legitimate_interest", 0) or 0)),
             "passed_consent": (sum(1 for lead in staged_leads if str(lead.get("legal_basis") or lead.get("lawful_basis") or "").lower() == "consent") if staged_leads else int(discovery.get("passed_consent", 0) or 0)),
             "passed_can_spam": sum(1 for lead in staged_leads if str(lead.get("legal_basis") or lead.get("lawful_basis") or "").lower() == "can_spam_compliant"),
