@@ -337,3 +337,5 @@ def process_gmail_inbox(*, db, env: dict, imap_factory=None, closer_post=None, m
                 mailbox.logout()
             except Exception:
                 pass
+
+# CMD-98: poll only unread messages and never equate SMTP acceptance with delivery.
