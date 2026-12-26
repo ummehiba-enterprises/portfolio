@@ -19,6 +19,7 @@ from urllib.error import URLError, HTTPError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.compliance_matrix import detect_jurisdiction
+from core.lead_gatekeeper import is_eligible_outreach_mailbox
 from core.outbound_dispatcher import canonical_email, email_hash, ledger_recipient_exists
 from core.prospect_research_queue import persist_research_prospects
 from core.prospect_research_queue import is_blocked_domain
@@ -224,6 +225,8 @@ class DomainContactCrawler:
         for value in values:
             email = canonical_email(value.strip(".,;:()[]{}<>\r\n\t"))
             if not EMAIL_RE.fullmatch(email):
+                continue
+            if not _eligible_outreach_mailbox(email):
                 continue
             if is_blocked_domain(email.rsplit("@", 1)[-1]):
                 continue
@@ -727,6 +730,10 @@ class HunterDiscoveryEngine:
         for raw in set(emails):
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
+            if not _eligible_outreach_mailbox(email):
+                self._last_extract_rejections.append("NON_COMMERCIAL_ROLE_MAILBOX")
+                logger.info("[HUNTER REJECT] source=%s domain=%s reason=NON_COMMERCIAL_ROLE_MAILBOX", result.get("source") or "unknown", domain)
+                continue
             if is_blocked_domain(domain):
                 self._last_extract_rejections.append("BLOCKED_DOMAIN")
                 logger.info("[HUNTER REJECT] source=%s domain=%s email_present=true reason=BLOCKED_DOMAIN", result.get("source") or "unknown", domain)
@@ -761,6 +768,29 @@ class HunterDiscoveryEngine:
                 "experience_booking_platform" if any(term in service_text for term in ("horse", "equestrian", "riding", "stable", "stables", "tour", "experience", "activity booking")) else
                 "custom_web_platform_mvp" if any(term in service_text for term in ("website", "web design", "booking", "no website", "plumber", "electrician")) else None
             )
+            target_profile = {
+                "company": title, "website": url,
+                "business_category": result.get("business_category") or result.get("niche") or "",
+                "industry": result.get("industry") or "",
+                "employee_count": result.get("employee_count") or result.get("employees"),
+                "annual_revenue_usd": result.get("annual_revenue_usd") or result.get("revenue_usd"),
+                "publicly_traded": result.get("publicly_traded") is True or result.get("public_company") is True,
+                "stock_ticker": result.get("stock_ticker"),
+                "sic_code": result.get("sic_code") or result.get("sic"),
+                "title": result.get("title") or "",
+                "snippet": result.get("snippet") or "",
+                "about_text": " ".join(str(p.get("text") or "") for p in (website_evidence.get("page_evidence") or []) if p.get("kind") in {"about", "home"}),
+            }
+            # Parse only explicit employee-count / revenue statements from public
+            # search or crawled About-page text; absence remains unknown.
+            target_profile["employee_count"] = target_profile["employee_count"] or website_evidence.get("employee_count")
+            target_profile["annual_revenue_usd"] = target_profile["annual_revenue_usd"] or website_evidence.get("annual_revenue_usd")
+            from core.lead_gatekeeper import evaluate_target_market
+            target_fit = evaluate_target_market(target_profile)
+            if target_fit["target_hard_block"] or not target_fit["target_match"]:
+                self._last_extract_rejections.append("TARGET_MARKET_DISQUALIFIED" if target_fit["target_hard_block"] else "TARGET_INDUSTRY_LOW")
+                logger.info("[HUNTER REJECT] company=%s reason=%s", title[:120], ",".join(target_fit["target_reasons"]) or "LOW_INDUSTRY_RELEVANCE")
+                continue
             found.append({"email":email,"company":title[:160],"contact_name":result.get("contact_name"),"website":url,"country":result.get("country") or ("UK" if host.endswith(".uk") else "US"),
                 "tier_key":"starter" if no_website else "professional",
                 "pitch_variant": result.get("pitch_variant") or inferred_variant or ("custom_web_platform_mvp" if no_website else None),
@@ -775,6 +805,13 @@ class HunterDiscoveryEngine:
                 "business_role_relevance_confirmed": role_relevance,
                 "business_role_relevance_evidence": role_evidence,
                 "business_category": result.get("business_category") or result.get("niche") or "unknown",
+                "target_score": target_fit["target_score"],
+                "target_match": target_fit["target_match"],
+                "employee_count": target_fit["employee_count"],
+                "employee_size_status": target_fit["employee_size_status"],
+                "annual_revenue_usd": target_fit["annual_revenue_usd"],
+                "publicly_traded": target_fit["publicly_traded"],
+                "industry": target_fit["industry"],
                 "unsubscribe_functional":len(str(self.env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32,
                 "business_type": result.get("business_type") or result.get("entity_type"),
                 "corporate_subscriber_verified": result.get("corporate_registry_verified") is True,
