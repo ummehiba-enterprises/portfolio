@@ -146,7 +146,7 @@ def ledger_recipient_exists(db:Any,digest:str)->bool:
     )
     if not rows:
         return False
-    terminal = {"SENT", "DELIVERED", "HARD_BOUNCED", "SOFT_BOUNCED", "COMPLAINED", "SUPPRESSED", "CLAIMED"}
+    terminal = {"SENT", "DELIVERED", "HARD_BOUNCED", "COMPLAINED", "SUPPRESSED", "CLAIMED"}
     if any(str(item.get("status") or "").upper() in terminal for item in rows):
         logger.info("[DEDUP BLOCK] recipient_hash=%s prior terminal ledger row exists", digest)
         return True
@@ -160,7 +160,7 @@ def ledger_recipient_exists(db:Any,digest:str)->bool:
         retry_due = bool(row.get("next_retry_at")) and _parse(str(row["next_retry_at"])) <= _now()
     except (TypeError, ValueError):
         retry_count, max_retries, retry_due = 0, 0, False
-    if status == "FAILED" and failure_type in {"temporary", "soft_bounce"} and retry_due and retry_count < max_retries:
+    if status in {"FAILED", "SOFT_BOUNCED"} and failure_type in {"temporary", "soft_bounce"} and retry_due and retry_count < max_retries:
         logger.info("[RETRY ELIGIBLE] recipient_hash=%s failure_type=%s retry_count=%s max_retries=%s", digest, failure_type, retry_count, max_retries)
         return False
     domain = email.rsplit("@", 1)[-1] if "@" in email else "UNKNOWN"
@@ -607,7 +607,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         retry_rows = db.request(
             "outbound_delivery_ledger",
             query="select=id,campaign_key,retry_count,max_retries,failure_type,next_retry_at&recipient_hash=eq."
-                  + digest + "&status=eq.FAILED&failure_type=in.(temporary,soft_bounce)&order=created_at.desc&limit=10",
+                  + digest + "&status=in.(FAILED,SOFT_BOUNCED)&failure_type=in.(temporary,soft_bounce)&order=created_at.desc&limit=10",
         )
         retry_row = None
         for prior in retry_rows or []:
@@ -624,7 +624,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             if retry_row:
                 claimed = db.request(
                     "outbound_delivery_ledger", method="PATCH",
-                    query="id=eq." + quote(str(retry_row["id"]), safe="") + "&status=eq.FAILED",
+                    query="id=eq." + quote(str(retry_row["id"]), safe="") + "&status=eq." + quote(str(retry_row.get("status") or "FAILED"), safe=""),
                     body={"status":"CLAIMED","run_id":run_id,"provider":active_provider,
                           "retry_count":int(retry_row.get("retry_count") or 0)+1,
                           "next_retry_at":None,"error_details":{}},
