@@ -168,7 +168,7 @@ def test_dispatcher_sends_two_mocked_resend_messages_with_120_second_gap(monkeyp
 
     candidates = [{
         "lead_id": f"lead-{n}", "campaign_key": f"campaign-{n}",
-        "email": f"buyer{n}@example.com", "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
+        "email": f"info@business{n}.example.com", "company": f"Example Software Studio {n}", "website": f"https://business{n}.example.com", "business_category": "software startup", "industry": "software startup", "employee_count": 8, "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
         "country": "US", "source_reference": "https://example.com/contact",
         "public_business_context": True, "corporate_subscriber_verified": True,
         "legal_basis": "legitimate_interest",

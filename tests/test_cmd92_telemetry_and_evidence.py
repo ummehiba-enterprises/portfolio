@@ -24,7 +24,7 @@ def test_staged_telemetry_uses_actual_staged_lead_rows():
 
 def test_casl_publication_reference_is_persistable_audit_evidence():
     candidate = {
-        "email": "info@smallclinic.ca",
+        "email": "info@smallclinic.ca", "website": "https://smallclinic.ca",
         "country": "CA",
         "source_reference": "https://smallclinic.ca/contact",
         "public_business_context": True,

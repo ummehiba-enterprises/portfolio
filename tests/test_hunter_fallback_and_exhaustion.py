@@ -54,17 +54,18 @@ def test_discovery_uses_keyless_duckduckgo_without_serpapi_dependency(monkeypatc
 def test_duckduckgo_extraction_keeps_public_founder_email_and_rejects_assets():
     html = """
       <p>Commercial contact: hello@sampleclinic.com</p>
-      <p>Founder: jane.doe+sales@gmail.com</p>
+      <p>Founder: founder@sampleclinic.com</p>
       <p>Bad assets: logo@2x.png banner@3x.jpg</p>
     """
     engine = hunter_discovery.HunterDiscoveryEngine(db=FakeDB(), env={}, http_get=lambda _url: html)
     rows = engine._extract({
         "url": "https://sampleclinic.com", "title": "Sample Clinic",
         "source": "duckduckgo", "public_listing": True,
+        "business_category": "medical_dental", "industry": "medical_dental", "employee_count": 8,
     })
     emails = {row["email"] for row in rows}
     assert "hello@sampleclinic.com" in emails
-    assert "janedoe@gmail.com" in emails
+    assert "founder@sampleclinic.com" in emails
     assert not any(email.endswith((".png", ".jpg")) for email in emails)
     assert canonical_email("Jane.Doe+tag@gmail.com") == "janedoe@gmail.com"
 
@@ -72,9 +73,10 @@ def test_duckduckgo_extraction_keeps_public_founder_email_and_rejects_assets():
 def test_overpass_website_less_commercial_listing_gets_mvp_tier():
     engine = hunter_discovery.HunterDiscoveryEngine(db=FakeDB(), env={})
     rows = engine._extract({
-        "url": "", "email": "owner@gmail.com", "title": "Local Dental Practice",
+        "url": "", "email": "owner@localdental.ae", "title": "Local Dental Practice",
         "source": "overpass", "public_listing": True,
         "commercial_without_website": True, "country": "AE",
+        "business_category": "medical_dental", "industry": "medical_dental", "employee_count": 5,
     })
     assert len(rows) == 1
     assert rows[0]["tier_key"] == "starter"
@@ -86,8 +88,8 @@ def test_auto_replenishment_stages_four_mx_verified_hash_deduped_leads(monkeypat
     db = FakeDB()
     env = {"ENABLE_AUTONOMOUS_OUTREACH": "true", "UNSUBSCRIBE_HMAC_SECRET": "x" * 40}
     candidates = [{
-        "email": f"buyer{index}@company{index}.test",
-        "company": f"Company {index}", "website": f"https://company{index}.test",
+        "email": f"info@company{index}.test",
+        "company": f"Company {index}", "website": f"https://company{index}.test", "business_category": "software startup", "industry": "software startup", "employee_count": 8,
         "country": "US", "tier_key": "professional",
         "business_relevance_score": 0.9, "lia_basis": "Public business contact listing",
         "public_business_context": True, "source": "duckduckgo",
