@@ -82,6 +82,7 @@ def test_hunter_email_regex_and_founder_address():
     db = FakeDB()
     sample = "Contact contact@smallclinic.co.uk; founder founder@gmail.com; assets logo@2x.png and style@3x.jpg"
     engine = hunter_discovery.HunterDiscoveryEngine(db=db, env={}, http_get=lambda _url: sample)
+    assert hunter_discovery.DomainContactCrawler.extract_emails(sample) == ["contact@smallclinic.co.uk"]
     rows = engine._extract({"url": "https://smallclinic.co.uk", "title": "Small Clinic", "source": "serpapi", "business_category": "medical_dental", "industry": "medical_dental", "employee_count": 10})
     found = {row["email"] for row in rows}
     assert "contact@smallclinic.co.uk" in found
