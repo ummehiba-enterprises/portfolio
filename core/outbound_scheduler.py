@@ -175,8 +175,8 @@ def main()->int:
             })
         result["delivery_statuses"] = delivery_statuses
         result["accepted_count"] = sum(1 for item in delivery_statuses if item["status"] == "ACCEPTED_BY_PROVIDER")
-        result["delivered_count"] = sum(1 for item in delivery_statuses if item["status"] == "DELIVERED")
-        result["bounced_count"] = sum(1 for item in delivery_statuses if item["status"] in {"HARD_BOUNCED", "SOFT_BOUNCED", "COMPLAINED"})
+        result["delivered_count"] = sum(1 for item in delivery_statuses if item["status"] == "DELIVERED") + int(inbox_result.get("delivered_dsns", 0) or 0)
+        result["bounced_count"] = sum(1 for item in delivery_statuses if item["status"] in {"HARD_BOUNCED", "SOFT_BOUNCED", "COMPLAINED"}) + int(inbox_result.get("bounce_dsns", 0) or 0)
         dispatch_summary = {
             "inspected": int(result.get("inspected") or queue_diagnostics.get("rows_seen") or len(leads)),
             "eligible": int(result.get("eligible") or 0),

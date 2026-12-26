@@ -408,3 +408,42 @@ def test_gmail_smtp_uses_starttls_and_records_exact_250_response(monkeypatch, ca
     assert message_id.startswith("gmail-smtp:<")
     assert "smtp_code=250" in caplog.text
     assert "2.0.0 OK queued as test-queue-id" in caplog.text
+
+
+def test_gmail_smtp_acceptance_is_recorded_separately_from_delivery(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+
+    class EventDB(FakeDB):
+        def __init__(self):
+            super().__init__()
+            self.provider_events = []
+
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table == "outbound_provider_events":
+                if method == "POST":
+                    self.provider_events.append(dict(body))
+                    return [body]
+                return []
+            return super().request(table, method=method, query=query, body=body, prefer=prefer)
+
+    db = EventDB()
+    environment = env(GMAIL_USER="sender@gmail.com", GMAIL_APP_PASSWORD="app-password")
+    monkeypatch.setattr(dispatcher, "_send_gmail_smtp", lambda *_: "gmail-smtp:<accepted-1@example.com>")
+    result = dispatch_batch([candidate()], db=db, env=environment, sleep=lambda _: None,
+                            now=datetime.now(timezone.utc))
+
+    assert result["sent"] == 1
+    assert len(db.provider_events) == 1
+    assert db.provider_events[0]["event_type"] == "email.accepted"
+    assert db.provider_events[0]["provider_message_id"] == "gmail-smtp:<accepted-1@example.com>"
+
+
+def test_soft_bounce_is_a_permanent_duplicate_block():
+    db = FakeDB()
+    digest = email_hash("info@example.com")
+    db.rows.append({
+        "id": "soft-bounce-1", "recipient_hash": digest,
+        "recipient_email": "info@example.com", "status": "SOFT_BOUNCED",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    assert ledger_recipient_exists(db, digest) is True
