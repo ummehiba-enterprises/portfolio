@@ -257,10 +257,11 @@ TARGET_MEDIUM_TERMS = (
     "it_services", "software_development", "cybersecurity",
 )
 TARGET_LOW_TERMS = (
-    "bank", "banking", "insurance", "insurer", "government", "council",
+    "bank", "banking", "insurance", "insurer", "government", "council", "energy supplier", "energy provider", "utility company",
     "municipality", "media", "newspaper", "publisher", "university", "college",
     "large technology", "telecommunications", "investment fund",
 )
+TARGET_BLOCKED_NAME_TERMS = ("asana", "octopus energy", "myob")
 TARGET_BLOCKED_DOMAINS = frozenset({
     "starlingbank.com", "nytimes.com", "nypost.com", "barclays.com",
     "hsbc.com", "lloydsbank.com", "natwest.com", "santander.co.uk",
@@ -306,6 +307,7 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
     sic = str(candidate.get("sic_code") or candidate.get("sic") or "").strip()
     public_company = candidate.get("publicly_traded") is True or candidate.get("public_company") is True or bool(candidate.get("stock_ticker"))
     blocked_domain = any(host == d or host.endswith("." + d) for d in TARGET_BLOCKED_DOMAINS)
+    blocked_name = any(term in text_value for term in TARGET_BLOCKED_NAME_TERMS)
     regulated_or_excluded = any(term in text_value for term in TARGET_LOW_TERMS)
     high = any(term in text_value for term in TARGET_HIGH_TERMS)
     medium = any(term in text_value for term in TARGET_MEDIUM_TERMS)
@@ -317,7 +319,7 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
     if sic_prefix in {"62", "63", "64", "65", "66", "78"}:
         medium = True
     reasons = []
-    if blocked_domain:
+    if blocked_domain or blocked_name:
         reasons.append("BLOCKLISTED_MAJOR_ENTERPRISE")
     if public_company:
         reasons.append("PUBLICLY_TRADED_COMPANY")
