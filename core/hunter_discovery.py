@@ -252,6 +252,7 @@ class DomainContactCrawler:
         legal_entity_markers = set()
         legal_entity_name = ""
         page_evidence = []
+        employee_count_values = set()
         legal_pattern_matches = set()
         visible_text_chars = 0
         pages_crawled = 0
@@ -278,6 +279,16 @@ class DomainContactCrawler:
                 visible = re.sub(r"<[^>]+>", " ", visible_source)
                 visible = re.sub(r"\s+", " ", visible).strip()
                 visible_text_chars += len(visible)
+                employee_patterns = (
+                    r"\bteam\s+of\s+(\d{1,5})\b",
+                    r"\b(?:employees?|staff)\s*[:\-]\s*(\d{1,5})\b",
+                    r"\b(\d{1,5})\s+(?:employees?|staff)\b",
+                )
+                for pattern in employee_patterns:
+                    for match in re.finditer(pattern, visible, re.I):
+                        count = int(match.group(1))
+                        if 1 <= count <= 100000:
+                            employee_count_values.add(count)
                 for pattern in LEGAL_ENTITY_PATTERNS:
                     legal_pattern_matches.update(match.group(0).strip() for match in pattern.finditer(visible))
                 if re.search(r"\b(no unsolicited|no marketing|do not send marketing|do not email|no promotional emails|not accept unsolicited)\b", visible, re.I):
@@ -320,6 +331,8 @@ class DomainContactCrawler:
             "company_number": sorted(company_numbers)[0].upper() if company_numbers else "",
             "publicly_published": publicly_published,
             "published_emails": sorted(found),
+            "employee_count": next(iter(employee_count_values)) if len(employee_count_values) == 1 else None,
+            "employee_count_evidence": sorted(employee_count_values),
             "no_unsolicited_statement": no_unsolicited_statement and publicly_published and pages_crawled > 0,
             "legal_entity_markers": sorted(legal_entity_markers),
             "legal_pattern_matches": sorted(legal_pattern_matches)[:30],
