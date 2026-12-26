@@ -488,7 +488,8 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         return {
             "legal_basis": "inferred_consent_spam_act", "consent_type": "inferred",
             "jurisdiction": "AU", "email_type": email_type,
-            "source_url": source_url, "opt_out_included": "true",
+            "source_url": source_url, "consent_source": "public_business_publication",
+            "consent_reference": source_url, "opt_out_included": "true",
             "lia_recorded": "false", "transparency_notice_required": "false",
         }
 
@@ -500,7 +501,8 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
         return {
             "legal_basis": "implied_consent_casl", "consent_type": "implied",
             "jurisdiction": "CA", "email_type": email_type,
-            "source_url": source_url, "opt_out_included": "true",
+            "source_url": source_url, "consent_source": "conspicuous_publication",
+            "consent_reference": source_url, "opt_out_included": "true",
             "lia_recorded": "false", "transparency_notice_required": "false",
         }
 
@@ -556,8 +558,8 @@ def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) ->
     if not is_eligible_outreach_mailbox(email):
         return False, "NON_COMMERCIAL_ROLE_MAILBOX"
     target = evaluate_target_market(lead)
-    if target["target_hard_block"]:
-        return False, "TARGET_MARKET_DISQUALIFIED:" + ",".join(target["target_reasons"])
+    if target["target_hard_block"] or not target["target_match"]:
+        return False, "TARGET_MARKET_DISQUALIFIED:" + ",".join(target["target_reasons"] or ["TARGET_INDUSTRY_LOW"])
 
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()):
         return False, "INVALID_EMAIL_SYNTAX"
