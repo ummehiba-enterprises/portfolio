@@ -35,7 +35,7 @@ def test_native_route_implements_all_intents_and_tier_floor():
 def test_stop_path_persists_suppression_and_returns_before_deal_creation():
     source = CLOSER.read_text()
     stop = source.index('if (intent === "OPT_OUT")')
-    next_deal = source.index('const dealId = randomUUID()', stop)
+    next_deal = source.index('const dealId = stableUuid(eventId)', stop)
     stop_block = source[stop:next_deal]
     assert 'supabase("suppression_list", "POST"' in stop_block
     assert 'status: "SUPPRESSED"' in stop_block
@@ -80,3 +80,12 @@ def test_price_contract_for_requested_sprint_quote():
     base = int(professional.group(1))
     assert base == 2500
     assert base * 1.25 == 3125
+
+
+def test_native_closer_is_idempotent_for_retried_inbound_events():
+    source = CLOSER.read_text()
+    assert "function stableUuid(value: string)" in source
+    assert 'const campaignKey = "closer:" + eventId' in source
+    assert 'status: "ALREADY_QUEUED"' in source
+    assert '"resolution=ignore-duplicates,return=representation"' in source
+    assert '"?on_conflict=id"' in source

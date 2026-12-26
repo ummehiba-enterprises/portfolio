@@ -228,7 +228,15 @@ def _process_reply(db, message, raw: bytes, env: dict, closer_post) -> str:
         query="select=id&provider_event_id=eq." + quote(event_id, safe="") + "&limit=1",
     )
     if existing:
-        return "duplicate"
+        queued = db.request(
+            "outbound_delivery_ledger",
+            query="select=id,status&campaign_key=eq." + quote("closer:" + event_id, safe="")
+                  + "&recipient_hash=eq." + digest + "&limit=1",
+        )
+        if queued:
+            return "duplicate"
+        # A previous attempt may have persisted the reply event but failed before
+        # creating the response queue. The native endpoint is idempotent and can resume.
     text = _body_text(message)
     if not text:
         return "ignored"
