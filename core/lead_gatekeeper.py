@@ -42,7 +42,9 @@ NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
     "careers", "jobs", "hr", "recruitment", "investorrelations", "online", "sports",
     "sportsplus", "community", "feedback", "subscriptions", "advertising", "advert",
     "media", "editor", "news", "androidhelp", "ipadhelp", "kindlehelp",
-})NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
+})
+
+NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
     "legal", "dpa", "privacy", "dataprotection", "dispute", "dispute-notice",
     "abuse", "security", "postmaster", "billing", "invoices", "accounts-payable",
     "noreply", "no-reply", "donotreply", "do-not-reply", "dpo", "dataprotectionofficer",
