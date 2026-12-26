@@ -1,12 +1,15 @@
 import hashlib
 import pytest
 from core.closer_engine import (classify_intent,negotiate,create_approval_token,verify_approval_token,
-                                persist_deal,handle_reply)
+                                persist_deal,handle_reply,process_inbound_reply)
 
 class FakeDB:
     def __init__(self): self.tables={}
     def request(self,table,*,method="GET",query="",body=None,prefer="return=representation"):
-        self.tables.setdefault(table,[]).append(body);return [body]
+        rows=self.tables.setdefault(table,[])
+        if method=="PATCH": return rows
+        if method=="POST": rows.append(body);return [body]
+        return rows
 class FakeSuppression:
     def __init__(self): self.values=[]
     def suppress_recipient(self,email): self.values.append(email)
@@ -58,3 +61,35 @@ def test_interested_reply_routes_to_closer_without_suppression():
     db=FakeDB();suppression=FakeSuppression()
     result=handle_reply("Interested, let's book a call",provider_event_id="evt-2",email="buyer@example.com",db=db,suppression=suppression)
     assert result["intent"]=="INTERESTED" and not suppression.values
+
+
+def test_normal_reply_never_creates_approval_even_with_legacy_deal_lock_flag():
+    db=FakeDB(); suppression=FakeSuppression(); queued=[]; alerts=[]
+    lead={"id":"lead-1","company":"Acme","email":"info@acme.example","tier_key":"professional","deal_lock":True}
+    result=process_inbound_reply(
+        "Interested. Please send the project scope.",
+        provider_event_id="evt-normal-1", email=lead["email"], lead=lead, db=db,
+        suppression=suppression, secret="s"*40, public_url="https://example.com",
+        queue_response=queued.append, discord_transport=alerts.append, now=1000,
+    )
+    assert result["intent"]=="INTERESTED"
+    assert result["deal"] is None
+    assert db.tables.get("closer_deals",[]) == []
+    assert queued and alerts == []
+
+
+def test_payment_intent_is_the_only_event_that_creates_48h_approval_and_alert():
+    db=FakeDB(); suppression=FakeSuppression(); queued=[]; alerts=[]
+    lead={"id":"lead-2","company":"Acme","email":"info@acme.example","tier_key":"professional","deal_lock":False}
+    result=process_inbound_reply(
+        "We accept the proposal and are ready to pay the invoice.",
+        provider_event_id="evt-payment-1", email=lead["email"], lead=lead, db=db,
+        suppression=suppression, secret="s"*40, public_url="https://example.com",
+        queue_response=queued.append, discord_transport=alerts.append, now=1000,
+    )
+    assert result["intent"]=="PAYMENT_INTENT"
+    assert result["deal"]["record"]["status"]=="PAYMENT_DISCUSSED"
+    assert result["deal"]["expires_at"]
+    assert result["deal"]["approval_url"].startswith("https://example.com/api/approve-deal?token=")
+    assert len(alerts)==1 and alerts[0]["content"]=="@everyone"
+    assert queued

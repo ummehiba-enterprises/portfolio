@@ -89,3 +89,9 @@ def test_native_closer_is_idempotent_for_retried_inbound_events():
     assert 'status: "ALREADY_QUEUED"' in source
     assert '"resolution=ignore-duplicates,return=representation"' in source
     assert '"?on_conflict=id"' in source
+
+
+def test_native_closer_only_creates_approval_lock_for_payment_intent():
+    source = CLOSER.read_text()
+    assert 'const dealLock = intent === "PAYMENT_INTENT";' in source
+    assert "Boolean(leadContext.deal_lock)" not in source

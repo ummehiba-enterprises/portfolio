@@ -154,7 +154,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return json(503, { ok: false, error: "Could not verify the existing reply queue." });
   }
   const dealId = stableUuid(eventId);
-  const dealLock = intent === "PAYMENT_INTENT" || Boolean(leadContext.deal_lock);
+  const dealLock = intent === "PAYMENT_INTENT";
   const approvalSecret = process.env.DEAL_APPROVAL_HMAC_SECRET;
   if (intent === "PAYMENT_INTENT" && (!approvalSecret || Buffer.byteLength(approvalSecret) < 32)) return json(503, { ok: false, error: "Payment approval signing is not configured." });
   if (intent === "PAYMENT_INTENT" && !process.env.DISCORD_BOSS_WEBHOOK_URL) return json(503, { ok: false, error: "Boss payment alert webhook is not configured." });
