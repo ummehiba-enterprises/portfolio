@@ -21,7 +21,7 @@ def test_sales_run_telemetry_upsert_uses_run_id_conflict_target():
     payload = {
         "run_id": "run-123", "discovered": 10, "staged": 2, "rejected": 8,
         "mx_verified": 2, "cold_sent": 1, "replies_sent": 0, "status": "PARTIAL",
-        "bounces": 1, "duration_ms": 12345,
+        "bounces": 1, "duration_ms": 12345, "gmail_inbox_status": "CONNECTED",
     }
     assert _persist_telemetry(db, payload) is True
     table, method, query, body, prefer = next(call for call in db.calls if call[0] == "sales_engine_runs")
@@ -30,6 +30,7 @@ def test_sales_run_telemetry_upsert_uses_run_id_conflict_target():
     assert body["discovered_count"] == 10
     assert body["rejected_count"] == 8
     assert body["bounces_count"] == 1
+    assert body["gmail_inbox_status"] == "CONNECTED"
     assert body["duration_ms"] == 12345
     assert "resolution=merge-duplicates" in prefer
 
