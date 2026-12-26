@@ -50,7 +50,7 @@ def test_validator_never_prints_secret_values(capsys):
         "NOWPAYMENTS_IPN_SECRET": "NOWPAYMENTS_IPN_SENTINEL",
         "DEAL_APPROVAL_HMAC_SECRET": "H" * 40,
     }
-    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0), patch.object(validator, "report_queue_constraint", return_value=True):
+    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0), patch.object(validator, "report_queue_constraint", return_value=True), patch.object(validator, "gmail_imap_probe", return_value=True):
         assert validator.main() == 0
     output = capsys.readouterr().out
     for secret in env.values():
@@ -76,7 +76,7 @@ def test_supabase_exact_count_uses_postgrest_count_header():
 
 
 def test_queue_constraint_requires_every_lifecycle_status():
-    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','NO_ELIGIBLE_CONTACT','OUTREACH_READY','ARCHIVED'))"
     assert validator.queue_constraint_allows_required_statuses(definition)
 
 
@@ -89,7 +89,7 @@ def test_queue_constraint_fails_closed_when_status_is_missing():
 def test_queue_constraint_rpc_is_read_only_post_request():
     import json
 
-    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','NO_ELIGIBLE_CONTACT','OUTREACH_READY','ARCHIVED'))"
 
     class Response:
         def __enter__(self):
@@ -110,7 +110,7 @@ def test_queue_constraint_rpc_is_read_only_post_request():
 
 
 def test_queue_constraint_preflight_logs_allowed_statuses(capsys):
-    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','NO_ELIGIBLE_CONTACT','OUTREACH_READY','ARCHIVED'))"
     with patch.object(validator, "supabase_queue_status_constraint", return_value=definition):
         assert validator.report_queue_constraint("https://project.supabase.co", "service-key")
     output = capsys.readouterr().out
@@ -172,3 +172,53 @@ def test_missing_all_email_providers_fails_closed(capsys):
         assert validator.main() == 1
     output = capsys.readouterr().out
     assert "FAIL EMAIL_PROVIDER" in output
+
+
+def test_gmail_imap_probe_authenticates_and_checks_inbox_without_fetching():
+    class Mailbox:
+        def __init__(self):
+            self.calls = []
+            self.logged_out = False
+        def login(self, user, password):
+            self.calls.append(("login", user, password))
+            return "OK", [b"authenticated"]
+        def select(self, mailbox, readonly=False):
+            self.calls.append(("select", mailbox, readonly))
+            return "OK", [b"0"]
+        def search(self, charset, criteria):
+            self.calls.append(("search", charset, criteria))
+            return "OK", [b""]
+        def logout(self):
+            self.logged_out = True
+            return "BYE", []
+
+    mailbox = Mailbox()
+    assert validator.gmail_imap_probe(
+        "sender@gmail.com", "app-password",
+        imap_factory=lambda *_: mailbox,
+    )
+    assert [call[0] for call in mailbox.calls] == ["login", "select", "search"]
+    assert mailbox.calls[1] == ("select", "INBOX", True)
+    assert mailbox.calls[2] == ("search", None, "UNSEEN")
+    assert mailbox.logged_out
+
+
+def test_gmail_imap_probe_fails_closed_on_authentication_error():
+    class Mailbox:
+        def login(self, *_):
+            return "NO", [b"denied"]
+        def logout(self):
+            return "BYE", []
+
+    assert not validator.gmail_imap_probe(
+        "sender@gmail.com", "wrong-password",
+        imap_factory=lambda *_: Mailbox(),
+    )
+
+
+def test_queue_constraint_requires_no_eligible_contact_terminal_status():
+    definition = "CHECK (status IN ('RESEARCHED','CRAWLED','VERIFIED','READY_FOR_DISPATCH','QUALIFIED','NO_WEBSITE','NO_PUBLIC_CONTACT','OUTREACH_READY','ARCHIVED'))"
+    assert not validator.queue_constraint_allows_required_statuses(definition)
+    assert validator.queue_constraint_allows_required_statuses(
+        definition.replace("'NO_PUBLIC_CONTACT'", "'NO_PUBLIC_CONTACT','NO_ELIGIBLE_CONTACT'")
+    )
