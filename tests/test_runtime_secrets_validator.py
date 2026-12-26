@@ -144,8 +144,9 @@ def test_gmail_primary_does_not_require_resend_key(capsys):
         "NOWPAYMENTS_IPN_SECRET": "NOWPAYMENTS_IPN_SENTINEL",
         "DEAL_APPROVAL_HMAC_SECRET": "H" * 40,
     }
-    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0), patch.object(validator, "report_queue_constraint", return_value=True):
+    with patch.dict("os.environ", env, clear=True), patch.object(validator, "supabase_probe", return_value=True), patch.object(validator, "supabase_exact_count", return_value=0), patch.object(validator, "report_queue_constraint", return_value=True), patch.object(validator, "gmail_imap_probe", return_value=True) as imap_probe:
         assert validator.main() == 0
+        imap_probe.assert_called_once_with("ummehiba290@gmail.com", "GMAIL_APP_PASSWORD_SENTINEL", "imap.gmail.com", 993)
     output = capsys.readouterr().out
     assert "PASS EMAIL_PROVIDER: Gmail SMTP primary credentials valid" in output
     assert "PASS RESEND_API_KEY: optional; Gmail SMTP is primary" in output

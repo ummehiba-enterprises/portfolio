@@ -33,9 +33,9 @@ def check_inquiry_api():
         },
         timeout=TIMEOUT,
     )
-    assert response.status_code == 200, (
+    assert response.status_code == 201, (
         "Inquiry API POST contract failed: "
-        f"expected HTTP 200 from non-persisting honeypot path, got {response.status_code}"
+        f"expected HTTP 201 from non-persisting honeypot path, got {response.status_code}"
     )
     payload = response.json()
     assert payload.get("ok") is True, "Inquiry API did not acknowledge the smoke-check request"
