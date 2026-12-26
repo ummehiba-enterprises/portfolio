@@ -264,7 +264,7 @@ def _process_reply(db, message, raw: bytes, env: dict, closer_post) -> str:
 
 
 def process_gmail_inbox(*, db, env: dict, imap_factory=None, closer_post=None, max_messages: int = 20) -> dict:
-    """Poll at most 20 unread Gmail messages; no sending or mailbox-wide scans."""
+    """Read-only poll: inspect latest five messages and process unread prospect replies only."""
     user = str(env.get("GMAIL_USER") or "").strip()
     password = str(env.get("GMAIL_APP_PASSWORD") or "").strip()
     if not user or not password:
@@ -281,28 +281,37 @@ def process_gmail_inbox(*, db, env: dict, imap_factory=None, closer_post=None, m
         if login_status != "OK":
             result["status"] = "AUTH_FAILED"
             return result
-        select_status, _ = mailbox.select("INBOX")
+        # Read-only mode: the poller must never mutate mailbox flags.
+        select_status, _ = mailbox.select("INBOX", readonly=True)
         if select_status != "OK":
             result["status"] = "INBOX_UNAVAILABLE"
             return result
-        search_status, search_data = mailbox.search(None, "UNSEEN")
-        if search_status != "OK":
+        unseen_status, unseen_data = mailbox.search(None, "UNSEEN")
+        all_status, all_data = mailbox.search(None, "ALL")
+        if unseen_status != "OK" or all_status != "OK":
             result["status"] = "SEARCH_FAILED"
             return result
-        ids = (search_data[0] or b"").split()[:max(1, min(20, int(max_messages)))]
+        unseen_ids = set((unseen_data[0] or b"").split())
+        all_ids = (all_data[0] or b"").split()
+        latest_ids = all_ids[-5:]
+        process_ids = [sequence for sequence in latest_ids if sequence in unseen_ids]
         result["status"] = "CONNECTED"
-        result["unseen"] = len(ids)
+        result["unseen"] = len(unseen_ids)
+        result["latest_messages_fetched"] = 0
+        result["latest_messages_checked"] = len(latest_ids)
         closer = closer_post or _post_to_closer
-        for sequence in ids:
-            fetch_status, fetched = mailbox.fetch(sequence, "(RFC822)")
+        for sequence in latest_ids:
+            fetch_status, fetched = mailbox.fetch(sequence, "(BODY.PEEK[])")
             raw = next((part[1] for part in (fetched or [])
                         if isinstance(part, tuple) and isinstance(part[1], bytes)), None)
             if fetch_status != "OK" or not raw:
                 result["ignored"] += 1
                 continue
+            result["latest_messages_fetched"] += 1
+            if sequence not in process_ids:
+                continue
             message = BytesParser(policy=policy.default).parsebytes(raw)
             reports = list(_dsn_reports(message))
-            processed = True
             if reports:
                 for report in reports:
                     outcome = _process_dsn(db, report, raw)
@@ -317,14 +326,10 @@ def process_gmail_inbox(*, db, env: dict, imap_factory=None, closer_post=None, m
                 if outcome == "processed":
                     result["replies_processed"] += 1
                     subject_and_body = (str(message.get("Subject") or "") + " " + _body_text(message)).lower()
-                    if re.search(r"\b(payment|invoice|pay|billing|bank details|transfer|deposit|usdt|crypto)\b", subject_and_body):
+                    if re.search(r"\\b(payment|invoice|pay|billing|bank details|transfer|deposit|usdt|crypto)\\b", subject_and_body):
                         result["payment_intents"] += 1
-                elif outcome == "retry":
-                    processed = False
                 else:
                     result["ignored"] += 1
-            if processed:
-                mailbox.store(sequence, "+FLAGS", "\\Seen")
         return result
     except Exception as exc:
         logger.warning("[GMAIL INBOX] poll failed type=%s", type(exc).__name__)
