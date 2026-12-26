@@ -105,7 +105,7 @@ def test_mailto_parser_extracts_clean_addresses_and_removes_query():
         '<a href="mailto:contact@logistics.example?subject=Quote&body=Hello">Contact</a>'
     )
     assert hunter_discovery.DomainContactCrawler.extract_emails(html) == [
-        "info@clinic.example", "contact@logistics.example"
+        "contact@logistics.example", "info@clinic.example"
     ]
 
 
