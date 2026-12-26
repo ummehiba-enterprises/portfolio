@@ -456,9 +456,12 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
             try:
+                failure_patch = _failure_ledger_patch(exc, env)
                 db.request("outbound_delivery_ledger", method="PATCH",
                     query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED",
-                    body={"status":"FAILED", "error_details":_provider_error_details(exc, env)})
+                    body=failure_patch)
+                if failure_patch["failure_type"] == "hard_bounce":
+                    _suppress_hard_bounce(db, email)
             except Exception as persist_exc:
                 logger.error("Queued reply failure detail persistence failed row_id=%s error=%s",
                              row.get("id"), type(persist_exc).__name__)
@@ -710,10 +713,13 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                 details["http_status"], details["provider_code"], details["error_message"],
             )
             try:
+                failure_patch = _failure_ledger_patch(exc, env)
                 db.request("outbound_delivery_ledger", method="PATCH",
                     query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+
                           "&recipient_hash=eq."+digest+"&status=eq.CLAIMED",
-                    body={"status":"FAILED", "error_details":details})
+                    body=failure_patch)
+                if failure_patch["failure_type"] == "hard_bounce":
+                    _suppress_hard_bounce(db, email)
             except Exception as persist_exc:
                 logger.error("Dispatch failure detail persistence failed campaign=%s error=%s",
                              claim["campaign_key"], type(persist_exc).__name__)
