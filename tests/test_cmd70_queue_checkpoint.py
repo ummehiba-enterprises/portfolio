@@ -260,3 +260,53 @@ def test_au_and_casl_revalidation_accepts_complete_same_site_role_evidence():
         }
         audit = verify_permission(candidate)
         assert audit["legal_basis"] == expected_basis
+
+
+def test_crawled_record_without_any_eligible_role_becomes_terminal(monkeypatch):
+    import core.cmd67_pipeline as pipeline
+
+    class NoRoleCrawler:
+        def __init__(self, _http_get, *, deadline=None):
+            self.last_evidence = {
+                "domain": "example.com",
+                "pages_crawled": 2,
+                "contact_page_urls": ["https://example.com/contact"],
+                "published_emails": ["sales@example.com"],
+                "no_unsolicited_statement": True,
+            }
+
+        def crawl(self, _domain):
+            return ["sales@example.com"]
+
+    class NoRoleDB:
+        def __init__(self):
+            self.row = {
+                "id": "stuck-crawled-1", "status": "CRAWLED",
+                "domain": "example.com", "website_url": "https://example.com",
+                "business_name": "Example Studio", "country": "US",
+                "niche": "software startup", "employee_count": 8,
+            }
+            self.patches = []
+
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table != "prospect_research_queue":
+                return []
+            if method == "GET":
+                return [dict(self.row)]
+            if method == "PATCH":
+                patch = dict(body or {})
+                self.patches.append(patch)
+                self.row.update(patch)
+                return [dict(self.row)]
+            return []
+
+    monkeypatch.setattr(pipeline, "DomainContactCrawler", NoRoleCrawler)
+    db = NoRoleDB()
+    result = pipeline.process_researched_queue(
+        db, {"UNSUBSCRIBE_HMAC_SECRET": "x" * 40}, limit=1,
+        http_get=lambda _url: "",
+    )
+
+    assert result["no_eligible_contact"] == 1
+    assert db.row["status"] == "NO_ELIGIBLE_CONTACT"
+    assert any(patch.get("status") == "NO_ELIGIBLE_CONTACT" for patch in db.patches)
