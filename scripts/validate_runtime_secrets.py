@@ -166,26 +166,23 @@ def main() -> int:
     gmail_user_ok = email_ok(values["GMAIL_USER"])
     gmail_password_ok = bool(values["GMAIL_APP_PASSWORD"])
     gmail_ok = gmail_user_ok and gmail_password_ok
-    provider_ok = gmail_ok or resend_ok
+    provider_ok = gmail_ok
     ok &= report(
         "EMAIL_PROVIDER",
         provider_ok,
-        "Gmail SMTP primary credentials valid" if gmail_ok else
-        "Resend fallback credentials valid" if resend_ok else
-        "no usable email provider; configure Gmail SMTP or Resend",
+        "Gmail SMTP and IMAP credentials present" if gmail_ok else
+        "GMAIL_USER and GMAIL_APP_PASSWORD are required; Resend alone cannot enable inbox processing",
     )
     ok &= report(
         "GMAIL_USER",
-        gmail_user_ok or resend_ok,
+        gmail_user_ok,
         "valid Gmail sender mailbox" if gmail_user_ok else
-        "optional; Resend provider is available" if resend_ok else
         "missing or invalid Gmail mailbox",
     )
     ok &= report(
         "GMAIL_APP_PASSWORD",
-        gmail_password_ok or resend_ok,
+        gmail_password_ok,
         "present" if gmail_password_ok else
-        "optional; Resend provider is available" if resend_ok else
         "missing Gmail app password",
     )
     if gmail_ok:
@@ -196,7 +193,7 @@ def main() -> int:
                      "authenticated; INBOX readable; unread count checked without fetching messages" if imap_ok else
                      "IMAP authentication or INBOX access failed")
     else:
-        report("GMAIL_IMAP_INBOX", False, "not checked; Gmail credentials unavailable")
+        ok &= report("GMAIL_IMAP_INBOX", False, "not checked; Gmail credentials unavailable")
 
     ok &= report(
         "RESEND_API_KEY",

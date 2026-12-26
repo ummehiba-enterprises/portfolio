@@ -41,15 +41,27 @@ def _discord_telemetry(payload: dict, env: dict) -> bool:
 
 
 def _persist_telemetry(db, payload: dict) -> bool:
-    """Write both legacy counters and exact telemetry fields to the durable run row."""
+    """Reconcile send, delivery and bounce counters from the authoritative ledger."""
+    from urllib.parse import quote
+    run_id = str(payload["run_id"])
+    ledger_rows = db.request(
+        "outbound_delivery_ledger",
+        query="select=status&run_id=eq." + quote(run_id, safe="") + "&limit=1000",
+    )
+    statuses = [str(item.get("status") or "").upper() for item in (ledger_rows or [])]
+    payload["accepted_count"] = sum(1 for status in statuses if status in {"SENT", "DELIVERED"})
+    payload["delivered_count"] = sum(1 for status in statuses if status == "DELIVERED")
+    payload["bounces"] = sum(1 for status in statuses if status in {"HARD_BOUNCED", "SOFT_BOUNCED", "COMPLAINED"})
+    payload["ledger_rows_reconciled"] = len(statuses)
     row = {
         "run_id": payload["run_id"],
         "discovered_count": payload["discovered"],
         "verified_ready_count": payload["staged"],
+        "qualified_count": int(payload.get("eligible", 0) or 0),
         "held_count": payload["rejected"],
         "rejected_count": payload["rejected"],
         "mx_verified_count": payload["mx_verified"],
-        "emails_sent_count": payload["cold_sent"] + payload["replies_sent"],
+        "emails_sent_count": payload["accepted_count"],
         "bounces_count": int(payload.get("bounces", 0) or 0),
         "emails_accepted_count": int(payload.get("accepted_count", 0) or 0),
         "emails_delivered_count": int(payload.get("delivered_count", 0) or 0),
@@ -142,6 +154,7 @@ def _counts_from_output(output: str) -> dict:
             "bounces": int(dispatch.get("bounced_count", 0) or 0),
             "replies_received": int(dispatch.get("replies_received", dispatch.get("inbound_replies_handled", 0)) or 0),
             "gmail_inbox_status": str(dispatch.get("gmail_inbox_status") or "UNKNOWN"),
+            "resend_failure_audit": dict(dispatch.get("resend_failure_audit") or {}),
             "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")
                         or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }

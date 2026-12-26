@@ -9,12 +9,14 @@ class FakeIMAP:
         self.messages = messages
         self.seen = []
         self.logged_in = False
+        self.readonly = False
 
     def login(self, _user, _password):
         self.logged_in = True
         return "OK", [b"authenticated"]
 
-    def select(self, _mailbox):
+    def select(self, _mailbox, readonly=False):
+        self.readonly = readonly
         return "OK", [b"1"]
 
     def search(self, _charset, _criteria):
@@ -132,7 +134,9 @@ def test_gmail_dsn_hard_bounce_is_persisted_and_suppressed():
     assert db.ledger[0]["status"] == "HARD_BOUNCED"
     assert db.events[0]["event_type"] == "gmail.dsn.failed"
     assert db.suppression[0]["canonical_email"] == "info@client.example"
-    assert mailbox.seen == [b"1"]
+    assert mailbox.seen == []
+    assert mailbox.readonly is True
+    assert result["latest_messages_fetched"] == 1
 
 
 def test_gmail_dsn_positive_delivery_is_distinct_from_smtp_acceptance():

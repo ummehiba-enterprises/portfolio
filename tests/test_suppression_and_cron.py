@@ -83,7 +83,7 @@ def test_scheduler_runs_only_one_explicit_discovery_pass(monkeypatch):
 
     class FakeDB:
         def request(self, table, **_kwargs):
-            assert table == "prospect_research_queue"
+            assert table in {"prospect_research_queue", "outbound_delivery_ledger"}
             return []
 
     class FakeHunter:

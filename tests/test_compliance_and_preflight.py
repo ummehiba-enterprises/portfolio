@@ -66,15 +66,24 @@ def test_right_to_be_forgotten_and_sanctioned_regions_are_suppressed():
 def test_canada_australia_require_sender_unsubscribe_and_business_relevance(country):
     lead = {"client_country": country, "sender_identity": "ummehiba290@gmail.com / contact@ummehiba.agency",
             "unsubscribe_functional": True, "business_relevance_score": 0.8}
+    assert not evaluate_compliance(lead)[0]  # missing legal basis must fail closed
+    lead.update({
+        "legal_basis": "implied_consent_casl" if country == "CA" else "inferred_consent_spam_act",
+        "publicly_published": True,
+        "no_unsolicited_statement": True,
+        "business_role_relevance_confirmed": True,
+        "business_role_relevance_evidence": {"category_match": True, "source_url": "https://example.test/contact"},
+    })
     assert evaluate_compliance(lead)[0]
     lead["unsubscribe_functional"] = False
     assert not evaluate_compliance(lead)[0]
 
 def test_global_default_is_fail_closed_on_unsubscribe_and_relevance():
     assert not evaluate_compliance({"client_country": "JP"})[0]
-    ok, jurisdiction, _, _ = evaluate_compliance({
+    ok, jurisdiction, _, reason = evaluate_compliance({
         "client_country": "JP", "unsubscribe_functional": True, "business_relevance_score": 0.75})
-    assert ok and jurisdiction == "GLOBAL"
+    assert not ok and jurisdiction == "GLOBAL"
+    assert reason == "UNKNOWN_JURISDICTION_REVIEW_REQUIRED"
 
 def _strong_secret(seed):
     alphabet = "aB3$dE7!fG9@hJ2#kL5%mN8^pQ1&rS6*tU0"

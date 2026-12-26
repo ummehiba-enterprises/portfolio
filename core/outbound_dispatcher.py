@@ -141,19 +141,31 @@ def ledger_recipient_exists(db:Any,digest:str)->bool:
         return False
     rows = db.request(
         "outbound_delivery_ledger",
-        query="select=id,recipient_hash,recipient_email,created_at,status&recipient_hash=eq."
+        query="select=id,recipient_hash,recipient_email,created_at,status,failure_type,retry_count,max_retries,next_retry_at,campaign_key&recipient_hash=eq."
               + quote(digest, safe="") + "&order=created_at.desc",
     )
     if not rows:
         return False
+    terminal = {"SENT", "DELIVERED", "HARD_BOUNCED", "COMPLAINED", "SUPPRESSED", "CLAIMED"}
+    if any(str(item.get("status") or "").upper() in terminal for item in rows):
+        logger.info("[DEDUP BLOCK] recipient_hash=%s prior terminal ledger row exists", digest)
+        return True
     row = rows[0]
     email = canonical_email(str(row.get("recipient_email") or ""))
     status = str(row.get("status") or "UNKNOWN").upper()
+    failure_type = str(row.get("failure_type") or "").lower()
+    try:
+        retry_count = int(row.get("retry_count") or 0)
+        max_retries = int(row.get("max_retries") or 0)
+        retry_due = bool(row.get("next_retry_at")) and _parse(str(row["next_retry_at"])) <= _now()
+    except (TypeError, ValueError):
+        retry_count, max_retries, retry_due = 0, 0, False
+    if status in {"FAILED", "SOFT_BOUNCED"} and failure_type in {"temporary", "soft_bounce"} and retry_due and retry_count < max_retries:
+        logger.info("[RETRY ELIGIBLE] recipient_hash=%s failure_type=%s retry_count=%s max_retries=%s", digest, failure_type, retry_count, max_retries)
+        return False
     domain = email.rsplit("@", 1)[-1] if "@" in email else "UNKNOWN"
-    logger.info("[DEDUP BLOCK] email=%s domain=%s ledger_status=%s; recipient is never re-contacted",
-                email or "UNKNOWN", domain, status)
+    logger.info("[DEDUP BLOCK] email=%s domain=%s ledger_status=%s failure_type=%s; retry not eligible", email or "UNKNOWN", domain, status, failure_type or "none")
     return True
-
 def _now()->datetime: return datetime.now(timezone.utc)
 def _parse(value:str)->datetime:
     stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
@@ -323,6 +335,60 @@ def _provider_error_details(exc: Exception, env: dict) -> dict:
     }
 
 
+
+def classify_delivery_failure(exc: Exception) -> tuple[str, int, int]:
+    """Return (failure_type, retry_delay_hours, max_retries) from explicit evidence."""
+    status = getattr(exc, "http_status", None)
+    code = str(getattr(exc, "provider_code", "") or "").lower()
+    message = str(exc).lower()
+    evidence = code + " " + message
+
+    if any(term in evidence for term in (
+        "mailbox full", "quota exceeded", "greylist", "greylisted",
+        "temporarily deferred", "try again later", "4.2.2", "4.7.1",
+    )):
+        return "soft_bounce", 72, 1
+    if any(term in evidence for term in (
+        "user unknown", "no such user", "invalid mailbox", "invalid recipient",
+        "recipient address rejected", "5.1.1", "5.1.2", "domain not found",
+        "nxdomain", "mailbox does not exist",
+    )):
+        return "hard_bounce", 0, 0
+    if status in {408, 425, 429, 500, 502, 503, 504} or any(term in evidence for term in (
+        "timeout", "timed out", "temporarily unavailable", "rate limit",
+        "connection reset", "transport unavailable", "try later",
+    )):
+        return "temporary", 48, 2
+    return "unknown", 0, 0
+
+
+def _failure_ledger_patch(exc: Exception, env: dict) -> dict:
+    failure_type, retry_hours, max_retries = classify_delivery_failure(exc)
+    patch = {
+        "status": "HARD_BOUNCED" if failure_type == "hard_bounce" else "FAILED",
+        "failure_type": failure_type,
+        "max_retries": max_retries,
+        "next_retry_at": (_now() + timedelta(hours=retry_hours)).isoformat() if retry_hours else None,
+        "error_details": {
+            **_provider_error_details(exc, env),
+            "failure_type": failure_type,
+            "retry_delay_hours": retry_hours,
+            "max_retries": max_retries,
+        },
+    }
+    return patch
+
+
+def _suppress_hard_bounce(db: Any, email: str) -> None:
+    digest = email_hash(email)
+    db.request(
+        "suppression_list", method="POST", query="on_conflict=canonical_email",
+        body={"canonical_email": canonical_email(email), "email_hash": digest,
+              "reason": "OUTBOUND_HARD_BOUNCE", "source": "OUTBOUND_FAILURE_CLASSIFIER"},
+        prefer="resolution=ignore-duplicates,return=representation",
+    )
+
+
 def _unsubscribe(email:str,secret:str,base_url:str)->str:
     if len(secret.encode())<32: raise DispatchError("UNSUBSCRIBE_HMAC_SECRET must be at least 32 bytes")
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
@@ -391,9 +457,12 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
             try:
+                failure_patch = _failure_ledger_patch(exc, env)
                 db.request("outbound_delivery_ledger", method="PATCH",
                     query="id=eq."+quote(str(row["id"]),safe="")+"&status=eq.CLAIMED",
-                    body={"status":"FAILED", "error_details":_provider_error_details(exc, env)})
+                    body=failure_patch)
+                if failure_patch["failure_type"] == "hard_bounce":
+                    _suppress_hard_bounce(db, email)
             except Exception as persist_exc:
                 logger.error("Queued reply failure detail persistence failed row_id=%s error=%s",
                              row.get("id"), type(persist_exc).__name__)
@@ -508,7 +577,10 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             reject("suppressed" if gate_reason == "SUPPRESSED" else "missing_permission")
             errors.append("SUPPRESSED" if gate_reason == "SUPPRESSED" else "LEAD_GATE:" + gate_reason); continue
         permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url", "source_url", "source_reference", "consent_type", "consent_source", "consent_reference", "consent_granted_at", "business_role_relevance_evidence", "publicly_published", "no_unsolicited_statement", "employee_count", "employee_size_status", "target_score", "industry") if key in candidate}
-        compliance_lead=dict(candidate.get("compliance") or {})
+        compliance_lead = dict(candidate)
+        compliance_lead.update(candidate.get("compliance") or {})
+        if compliance_lead.get("legal_basis") == "legitimate_interest_pecr":
+            compliance_lead["lia_basis"] = "documented purpose, necessity and balancing assessment"
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
         if not compliant: reject("missing_permission"); errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
@@ -531,9 +603,40 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             reject("missing_permission"); errors.append("MINIMUM_GAP"); break
         # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
         active_provider = "gmail_smtp" if gmail_primary else "smtp" if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else "resend" if env.get("RESEND_API_KEY") else "smtp"
-        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":active_provider,"status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
-        try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
-        except DispatchError as exc: reject("duplicate_in_ledger"); errors.append("CLAIM_FAILED"); continue
+        campaign_key = str(candidate.get("campaign_key") or candidate.get("lead_id") or digest)
+        retry_rows = db.request(
+            "outbound_delivery_ledger",
+            query="select=id,campaign_key,retry_count,max_retries,failure_type,next_retry_at&recipient_hash=eq."
+                  + digest + "&status=in.(FAILED,SOFT_BOUNCED)&failure_type=in.(temporary,soft_bounce)&order=created_at.desc&limit=10",
+        )
+        retry_row = None
+        for prior in retry_rows or []:
+            try:
+                due = bool(prior.get("next_retry_at")) and _parse(str(prior["next_retry_at"])) <= current
+                allowed = int(prior.get("retry_count") or 0) < int(prior.get("max_retries") or 0)
+            except (TypeError, ValueError):
+                due, allowed = False, False
+            if due and allowed:
+                retry_row = prior
+                break
+        claim={"run_id":run_id,"campaign_key":campaign_key,"recipient_hash":digest,"recipient_email":email,"provider":active_provider,"status":"CLAIMED","failure_type":None,"retry_count":0,"max_retries":0,"next_retry_at":None,"metadata":{"permission_verified":True,**permission_audit}}
+        try:
+            if retry_row:
+                claimed = db.request(
+                    "outbound_delivery_ledger", method="PATCH",
+                    query="id=eq." + quote(str(retry_row["id"]), safe="") + "&status=eq." + quote(str(retry_row.get("status") or "FAILED"), safe=""),
+                    body={"status":"CLAIMED","run_id":run_id,"provider":active_provider,
+                          "retry_count":int(retry_row.get("retry_count") or 0)+1,
+                          "next_retry_at":None,"error_details":{}},
+                    prefer="return=representation",
+                )
+                if not isinstance(claimed, list) or len(claimed) != 1:
+                    reject("duplicate_in_ledger"); errors.append("RETRY_CLAIM_LOST"); continue
+                claim["campaign_key"] = str(retry_row.get("campaign_key") or campaign_key)
+            else:
+                db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
+        except DispatchError:
+            reject("duplicate_in_ledger"); errors.append("CLAIM_FAILED"); continue
         eligible += 1
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
         compliance_headers.pop("From", None)
@@ -614,10 +717,13 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                 details["http_status"], details["provider_code"], details["error_message"],
             )
             try:
+                failure_patch = _failure_ledger_patch(exc, env)
                 db.request("outbound_delivery_ledger", method="PATCH",
                     query="campaign_key=eq."+quote(claim["campaign_key"],safe="")+
                           "&recipient_hash=eq."+digest+"&status=eq.CLAIMED",
-                    body={"status":"FAILED", "error_details":details})
+                    body=failure_patch)
+                if failure_patch["failure_type"] == "hard_bounce":
+                    _suppress_hard_bounce(db, email)
             except Exception as persist_exc:
                 logger.error("Dispatch failure detail persistence failed campaign=%s error=%s",
                              claim["campaign_key"], type(persist_exc).__name__)
@@ -674,7 +780,8 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
             )}
             permission.update({"email": canonical_email(email), "country": row.get("client_country")})
             try:
-                verify_permission(permission)
+                verified_permission = verify_permission(permission)
+                permission.update(verified_permission)
             except PermissionGateError as exc:
                 reason = str(exc)
                 domain = permission["email"].rsplit("@", 1)[-1] if "@" in permission["email"] else ""

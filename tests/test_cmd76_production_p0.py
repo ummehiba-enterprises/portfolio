@@ -11,6 +11,8 @@ class TelemetryDB:
 
     def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
         self.calls.append((table, method, query, body, prefer))
+        if table == "outbound_delivery_ledger":
+            return [{"status": "SENT"}, {"status": "HARD_BOUNCED"}]
         return [{"run_id": body["run_id"]}]
 
 
@@ -22,7 +24,7 @@ def test_sales_run_telemetry_upsert_uses_run_id_conflict_target():
         "bounces": 1, "duration_ms": 12345,
     }
     assert _persist_telemetry(db, payload) is True
-    table, method, query, body, prefer = db.calls[0]
+    table, method, query, body, prefer = next(call for call in db.calls if call[0] == "sales_engine_runs")
     assert table == "sales_engine_runs" and method == "POST"
     assert query == "on_conflict=run_id"
     assert body["discovered_count"] == 10

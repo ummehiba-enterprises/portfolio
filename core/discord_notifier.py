@@ -109,6 +109,11 @@ def build_production_report(run_data: dict) -> str:
 • Gmail Inbox: {_safe(run_data.get("gmail_inbox_status", "UNKNOWN"), 40)}
 • Revenue: ${_safe(revenue, 40)}
 
+📬 **Gmail / Retry Audit**
+• Latest messages fetched: {int(run_data.get("gmail_latest_messages_fetched", 0) or 0)}
+• Unread messages: {int(run_data.get("gmail_unseen_count", 0) or 0)}
+• Resend failure classification: {_safe(run_data.get("resend_failure_audit", {}), 250)}
+
 🛡️ **Compliance**
 • Legitimate Interest: {int(run_data.get('passed_li', run_data.get('passed_legitimate_interest', 0)) or 0)}
 • Consent: {int(run_data.get('passed_consent', 0) or 0)}
