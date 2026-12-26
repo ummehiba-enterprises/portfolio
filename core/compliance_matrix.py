@@ -206,6 +206,16 @@ def evaluate_compliance(
             return False, jurisdiction, headers, "Required sender identification is missing"
         if not lead.get("unsubscribe_functional", False):
             return False, jurisdiction, headers, "Functional unsubscribe mechanism is required"
+        legal_basis = str(lead.get("legal_basis") or "").strip().lower()
+        if legal_basis != "consent":
+            required_basis = "implied_consent_casl" if jurisdiction == "CA" else "inferred_consent_spam_act"
+            if legal_basis != required_basis:
+                return False, jurisdiction, headers, "Recorded jurisdiction-specific consent basis is missing"
+            if lead.get("publicly_published") is not True or lead.get("no_unsolicited_statement") is not True:
+                return False, jurisdiction, headers, "Publication and no-objection evidence must be recorded before dispatch"
+            role_evidence = lead.get("business_role_relevance_evidence")
+            if lead.get("business_role_relevance_confirmed") is not True or not role_evidence:
+                return False, jurisdiction, headers, "Role relevance evidence must be recorded before dispatch"
         try:
             relevance = float(lead.get("business_relevance_score", 0))
         except (TypeError, ValueError):
@@ -215,9 +225,11 @@ def evaluate_compliance(
         headers["From"] = sender
         return True, jurisdiction, headers, ""
 
-    # Global default is fail-closed unless sender identity, unsubscribe, and relevance exist.
+    # Unknown / unmapped jurisdictions must never inherit a permissive global rule.
+    if jurisdiction == "GLOBAL":
+        return False, jurisdiction, headers, "UNKNOWN_JURISDICTION_REVIEW_REQUIRED"
     if not lead.get("unsubscribe_functional", False):
-        return False, jurisdiction, headers, "Global default requires a functional unsubscribe mechanism"
+        return False, jurisdiction, headers, "Country-specific review requires a functional unsubscribe mechanism"
     try:
         relevance = float(lead.get("business_relevance_score", 0))
     except (TypeError, ValueError):
