@@ -10,3 +10,16 @@ def quote(tier: str, sprint: bool = False) -> int:
         raise ValueError("unknown pricing tier")
     base = max(DATA["minimum_usd"], int(TIERS[tier]["price_usd"]))
     return int(base * (DATA["sprint_multiplier"] if sprint else 1))
+
+def quote_range(tier: str, sprint: bool = False) -> tuple[int, int | None]:
+    """Return the published low/high USD range, applying the exact sprint multiplier."""
+    if tier not in TIERS:
+        raise ValueError("unknown pricing tier")
+    multiplier = DATA["sprint_multiplier"] if sprint else 1
+    item = TIERS[tier]
+    low = max(DATA["minimum_usd"], int(item["price_usd"]))
+    high = item.get("high_usd")
+    return (
+        int(low * multiplier),
+        int(high * multiplier) if high is not None else None,
+    )
