@@ -54,10 +54,16 @@ class FakeDB:
                 self.ledger.append(row)
                 return [row]
             if method == "PATCH":
+                matched = []
                 for row in self.ledger:
-                    if row.get("campaign_key") and row["campaign_key"] in query:
-                        row.update(body or {})
-                return [row for row in self.ledger if row.get("status") in {"QUEUED", "SENT"}]
+                    selectors = ("id", "recipient_hash", "campaign_key")
+                    if not any(row.get(key) and f"{key}=eq.{row[key]}" in query for key in selectors):
+                        continue
+                    if "status=eq.CLAIMED" in query and row.get("status") != "CLAIMED":
+                        continue
+                    row.update(body or {})
+                    matched.append(dict(row))
+                return matched
             if "status=eq.QUEUED" in query:
                 return [row for row in self.ledger if row.get("status") == "QUEUED"]
             return [row for row in self.ledger if row.get("status") in {"CLAIMED", "SENT", "DELIVERED", "HARD_BOUNCED", "COMPLAINED"}]
@@ -76,14 +82,14 @@ def test_hunter_email_regex_and_founder_address():
     db = FakeDB()
     sample = "Contact contact@domain.com; founder founder@gmail.com; assets logo@2x.png and style@3x.jpg"
     engine = hunter_discovery.HunterDiscoveryEngine(db=db, env={}, http_get=lambda _url: sample)
-    rows = engine._extract({"url": "https://domain.com", "title": "Domain Co", "source": "serpapi"})
+    rows = engine._extract({"url": "https://domain.com", "title": "Domain Co", "source": "serpapi", "business_category": "software startup", "employee_count": 10})
     found = {row["email"] for row in rows}
     assert "contact@domain.com" in found
-    assert "founder@gmail.com" in found
+    assert "founder@gmail.com" not in found
     assert "logo@2x.png" not in found
     assert "style@3x.jpg" not in found
     no_site = engine._extract({"url": "", "email": "owner@gmail.com", "title": "Local Cafe",
-        "source": "overpass", "public_listing": True, "commercial_without_website": True, "country": "AE"})
+        "source": "overpass", "public_listing": True, "commercial_without_website": True, "country": "AE", "employee_count": 10})
     assert no_site[0]["tier_key"] == "starter"
     assert no_site[0]["pitch_variant"] == "custom_web_platform_mvp"
     assert no_site[0]["price_range_usd"] == [1000, 1500]
@@ -105,6 +111,7 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_extract",
                         lambda self, result: [{"email": "contact@domain.com", "company": "Domain Co",
                             "website": "https://domain.com", "country": "US", "tier_key": "professional",
+                            "industry": "software startup", "employee_count": 10,
                             "business_relevance_score": 0.9, "lia_basis": "Public commercial website",
                             "public_business_context": True, "source": "serpapi"}])
 
@@ -176,7 +183,8 @@ def test_sandbox_dispatch_ledger_assertions(monkeypatch):
     candidates = []
     for index in range(2):
         candidates.append({"email": f"buyer{index}@example.com", "tier_label": "Custom Web Platform MVP",
-            "target_budget": 1500, "country": "US", "source_reference": "https://example.com/contact",
+            "target_budget": 1500, "country": "US", "industry": "small agency", "employee_count": 10,
+            "source_reference": "https://example.com/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "corporate_registry_verified": True,
             "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
@@ -188,6 +196,7 @@ def test_sandbox_dispatch_ledger_assertions(monkeypatch):
             "lia_balancing": "One personalized message, opt-out included, no sensitive data",
             "subject": "A relevant platform improvement idea", "text": "Hello, relevant business offer.",
             "html": "<p>Hello, relevant business offer.</p>", "mx_verified": True, "outbound_approved": True,
+            "unsubscribe_functional": True,
             "campaign_key": f"campaign-{index}", "client_country": "US",
             "compliance": {"client_country": "US", "legal_basis": "legitimate_interest", "corporate_subscriber_verified": True, "business_relevance_score": 0.9,
                 "unsubscribe_functional": True, "subject_is_truthful": True}})
