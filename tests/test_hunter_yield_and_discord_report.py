@@ -163,7 +163,7 @@ def test_discord_report_counts_only_confirmed_payments_as_revenue():
 def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkeypatch):
     db = FakeDB()
     pages = {
-        "clinic.example": '<footer><a href="mailto:contact@clinic.example?subject=Booking">Contact</a></footer>',
+        "clinic.co.uk": '<footer><a href="mailto:contact@clinic.co.uk?subject=Booking">Contact</a></footer>',
         "dental.co.uk": '<a href="mailto:info@dental.co.uk?subject=Appointments">Email</a>',
     }
     def http_get(url, *, timeout):
