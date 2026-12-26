@@ -109,7 +109,7 @@ def _counts_from_output(output: str) -> dict:
             item for item in (queue_diagnostics.get("eligible_leads") or [])
             if item.get("lead_id") and str(item.get("lead_id")) not in known_ids
         )
-        actual_staged_count = len(staged_leads) if staged_leads else int(discovery.get("staged", 0) or 0)
+        actual_staged_count = len(discovery_staged_leads) if discovery_staged_leads else int(discovery.get("staged", 0) or 0)
         rejected_leads = list(discovery.get("rejected_leads") or [])
         rejected_leads.extend(queue_diagnostics.get("reasons") or [])
         return {
