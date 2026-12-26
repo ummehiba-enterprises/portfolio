@@ -53,8 +53,8 @@ def test_expanded_crawler_paths_stage_two_mock_mx_verified_leads(monkeypatch):
     db = FakeDB()
     requested = []
     pages = {
-        "clinic.example/contact-us": '<a href="mailto:contact@clinic.example?subject=Hello">Email</a>',
-        "dental.example/get-in-touch": '<a href="mailto:info@dental.example?subject=Hello">Email</a>',
+        "clinic.co.uk/contact-us": '<a href="mailto:contact@clinic.co.uk?subject=Hello">Email</a>',
+        "dental.co.uk/get-in-touch": '<a href="mailto:info@dental.co.uk?subject=Hello">Email</a>',
     }
 
     def http_get(url, *, timeout):
@@ -65,8 +65,8 @@ def test_expanded_crawler_paths_stage_two_mock_mx_verified_leads(monkeypatch):
         return ""
 
     crawler = hunter_discovery.DomainContactCrawler(http_get)
-    assert crawler.crawl("https://clinic.example") == ["contact@clinic.example"]
-    assert crawler.crawl("https://dental.example") == ["info@dental.example"]
+    assert crawler.crawl("https://clinic.co.uk") == ["contact@clinic.co.uk"]
+    assert crawler.crawl("https://dental.co.uk") == ["info@dental.co.uk"]
     assert any(url.endswith("/get-in-touch") for url in requested)
     assert any(url.endswith("/contact-us") for url in requested)
 
@@ -74,9 +74,11 @@ def test_expanded_crawler_paths_stage_two_mock_mx_verified_leads(monkeypatch):
         db=db, env={"ENABLE_AUTONOMOUS_OUTREACH": "true"}, http_get=http_get
     )
     monkeypatch.setattr(engine, "_sources", lambda: [
-        {"url": "https://clinic.example", "title": "Clinic Example", "country": "UK",
+        {"url": "https://clinic.co.uk", "title": "Clinic Example", "country": "UK",
+         "business_category": "medical_dental", "employee_count": 5,
          "source": "seed_catalog", "public_listing": True},
-        {"url": "https://dental.example", "title": "Dental Example", "country": "US",
+        {"url": "https://dental.co.uk", "title": "Dental Example", "country": "US",
+         "business_category": "medical_dental", "employee_count": 8,
          "source": "seed_catalog", "public_listing": True},
     ])
     monkeypatch.setattr(engine, "_catalog_results", lambda: [])
@@ -107,17 +109,17 @@ def test_expanded_crawler_paths_stage_two_mock_mx_verified_leads(monkeypatch):
 
 def test_pricing_tiers_floor_and_ledger_deduplication(monkeypatch):
     db = FakeDB()
-    email = "hello@clinic.example"
+    email = "hello@clinic.co.uk"
     digest = email_hash(email)
     assert len(digest) == 64
     db.ledger_hashes.add(digest)
 
     engine = hunter_discovery.HunterDiscoveryEngine(
         db=db, env={"ENABLE_AUTONOMOUS_OUTREACH": "true"},
-        http_get=lambda url, timeout=None: '<a href="mailto:hello@clinic.example">Email</a>',
+        http_get=lambda url, timeout=None: '<a href="mailto:hello@clinic.co.uk">Email</a>',
     )
     monkeypatch.setattr(engine, "_sources", lambda: [
-        {"url": "https://clinic.example", "title": "Clinic", "country": "UK",
+        {"url": "https://clinic.co.uk", "title": "Clinic", "country": "UK",
          "source": "seed_catalog", "public_listing": True},
     ])
     # Keep this pricing/deduplication test independent of fallback sources.
