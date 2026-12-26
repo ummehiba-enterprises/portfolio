@@ -29,9 +29,10 @@ class FakeResolver:
 def test_overpass_direct_no_website_business_is_extracted():
     engine = hunter_discovery.HunterDiscoveryEngine(db=FakeDB(), env={"ENABLE_AUTONOMOUS_OUTREACH": "true"})
     result = engine._extract({
-        "url": "", "title": "Local Clinic", "email": "contact@clinic.example",
+        "url": "", "title": "Local Clinic", "email": "contact@clinic.co.uk",
         "source": "overpass_direct", "public_listing": True,
         "commercial_without_website": True, "country": "US",
+        "business_category": "medical_dental", "employee_count": 5,
     })
     assert len(result) == 1
     assert result[0]["company"] == "Local Clinic"
@@ -163,8 +164,8 @@ def test_discord_report_counts_only_confirmed_payments_as_revenue():
 def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkeypatch):
     db = FakeDB()
     pages = {
-        "clinic.example": '<footer><a href="mailto:contact@clinic.example?subject=Booking">Contact</a></footer>',
-        "dental.example": '<a href="mailto:info@dental.example?subject=Appointments">Email</a>',
+        "clinic.co.uk": '<footer><a href="mailto:contact@clinic.co.uk?subject=Booking">Contact</a></footer>',
+        "dental.co.uk": '<a href="mailto:info@dental.co.uk?subject=Appointments">Email</a>',
     }
     def http_get(url, *, timeout):
         host = url.split("/")[2]
@@ -174,10 +175,10 @@ def test_crawler_stages_two_mock_commercial_leads_with_mx_and_price_floor(monkey
     )
     engine.CATALOG_BUDGET_SECONDS = 45
     monkeypatch.setattr(engine, "_sources", lambda: [
-        {"url": "https://clinic.example", "title": "Clinic Example", "country": "UK",
-         "source": "seed_catalog", "public_listing": True},
-        {"url": "https://dental.example", "title": "Dental Example", "country": "US",
-         "source": "seed_catalog", "public_listing": True},
+        {"url": "https://clinic.co.uk", "title": "Clinic Example", "country": "UK",
+         "source": "seed_catalog", "public_listing": True, "business_category": "medical_dental", "employee_count": 5},
+        {"url": "https://dental.co.uk", "title": "Dental Example", "country": "US",
+         "source": "seed_catalog", "public_listing": True, "business_category": "medical_dental", "employee_count": 5},
     ])
     monkeypatch.setattr(engine, "_catalog_results", lambda: [])
     def stage(candidate, *, db, env):
