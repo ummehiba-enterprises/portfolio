@@ -35,9 +35,9 @@ class FakeResolver:
 
 def _four_osm_rows():
     return [
-        {"url": f"https://clinic{i}.example.com", "email": f"contact{i}@clinic{i}.example.com",
+        {"url": f"https://clinic{i}.co.uk", "email": f"contact{i}@clinic{i}.co.uk",
          "title": f"Clinic {i}", "source": "overpass", "public_listing": True,
-         "country": "US", "region": "New York"}
+         "country": "US", "region": "New York", "industry": "clinic", "employee_count": 10}
         for i in range(4)
     ]
 
@@ -71,7 +71,7 @@ def test_domain_contact_crawler_extracts_public_emails_from_contact_pages():
     crawler = hunter_discovery.DomainContactCrawler(lambda url: pages[url])
     emails = crawler.crawl("https://clinic.example")
     assert "hello@clinic.example" in emails
-    assert "founder@gmail.com" in emails
+    assert "founder@gmail.com" not in emails
     assert not any(email.endswith((".png", ".jpg")) for email in emails)
 
 
