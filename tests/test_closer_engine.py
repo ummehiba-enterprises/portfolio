@@ -23,7 +23,7 @@ def test_six_standard_tier_labels_and_minimums():
     assert negotiate("starter",discount_percent=0)["final_amount_usd"]==1000
 
 def test_sprint_multiplier_is_1_25():
-    assert negotiate("growth",sprint=True)["final_amount_usd"]==2250
+    assert negotiate("growth",sprint=True)["final_amount_usd"]==2500
 
 def test_discount_cannot_exceed_ten_percent():
     with pytest.raises(ValueError): negotiate("growth",discount_percent=10.01)
