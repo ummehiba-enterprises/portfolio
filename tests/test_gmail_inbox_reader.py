@@ -10,6 +10,7 @@ class FakeIMAP:
         self.seen = []
         self.logged_in = False
         self.readonly = False
+        self.unseen_ids = b" ".join(str(i + 1).encode() for i in range(len(messages)))
 
     def login(self, _user, _password):
         self.logged_in = True
@@ -19,7 +20,9 @@ class FakeIMAP:
         self.readonly = readonly
         return "OK", [b"1"]
 
-    def search(self, _charset, _criteria):
+    def search(self, _charset, criteria):
+        if criteria == "UNSEEN":
+            return "OK", [self.unseen_ids]
         return "OK", [b" ".join(str(i + 1).encode() for i in range(len(self.messages)))]
 
     def fetch(self, sequence, _query):
@@ -205,3 +208,24 @@ def test_gmail_delivered_dsn_can_upgrade_a_previous_soft_bounce():
     assert result["delivered_dsns"] == 1
     assert db.ledger[0]["status"] == "DELIVERED"
     assert db.events[0]["event_type"] == "gmail.dsn.delivered"
+
+
+def test_gmail_dsn_is_reconciled_even_if_already_marked_read():
+    raw = _dsn_message(action="delivered", status="2.0.0")
+
+    def factory(host, port):
+        mailbox = FakeIMAP(host, port, [raw])
+        mailbox.unseen_ids = b""
+        return mailbox
+
+    db = FakeDB()
+    result = process_gmail_inbox(
+        db=db,
+        env={"GMAIL_USER": "sender@gmail.com", "GMAIL_APP_PASSWORD": "test-app-password"},
+        imap_factory=factory,
+    )
+
+    assert result["unseen"] == 0
+    assert result["latest_messages_fetched"] == 1
+    assert result["delivered_dsns"] == 1
+    assert db.ledger[0]["status"] == "DELIVERED"
