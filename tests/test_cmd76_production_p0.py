@@ -12,7 +12,7 @@ class TelemetryDB:
     def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
         self.calls.append((table, method, query, body, prefer))
         if table == "outbound_delivery_ledger":
-            return []
+            return [{"status": "SENT"}, {"status": "HARD_BOUNCED"}]
         return [{"run_id": body["run_id"]}]
 
 
