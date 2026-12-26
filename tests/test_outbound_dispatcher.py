@@ -447,3 +447,42 @@ def test_soft_bounce_is_a_permanent_duplicate_block():
         "created_at": datetime.now(timezone.utc).isoformat(),
     })
     assert ledger_recipient_exists(db, digest) is True
+
+
+def test_failure_classification_is_conservative_and_bounded():
+    from core.outbound_dispatcher import classify_delivery_failure
+    assert classify_delivery_failure(DispatchError("provider timeout")) == ("temporary", 48, 2)
+    assert classify_delivery_failure(DispatchError("mailbox full")) == ("soft_bounce", 72, 1)
+    assert classify_delivery_failure(DispatchError("550 5.1.1 user unknown")) == ("hard_bounce", 0, 0)
+    assert classify_delivery_failure(DispatchError("error code: 1010", http_status=403)) == ("unknown", 0, 0)
+    assert classify_delivery_failure(DispatchError("unclassified provider error")) == ("unknown", 0, 0)
+
+
+def test_due_temporary_failure_can_retry_only_within_budget(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    current = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(dispatcher, "_now", lambda: current)
+    digest = email_hash("buyer@example.com")
+    db = FakeDB()
+    db.rows = [{
+        "id": "failed-1", "recipient_hash": digest, "recipient_email": "buyer@example.com",
+        "created_at": (current - timedelta(hours=60)).isoformat(), "status": "FAILED",
+        "failure_type": "temporary", "retry_count": 0, "max_retries": 2,
+        "next_retry_at": (current - timedelta(hours=1)).isoformat(),
+    }]
+    assert ledger_recipient_exists(db, digest) is False
+
+
+def test_unknown_failure_never_retries(monkeypatch):
+    import core.outbound_dispatcher as dispatcher
+    current = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(dispatcher, "_now", lambda: current)
+    digest = email_hash("buyer@example.com")
+    db = FakeDB()
+    db.rows = [{
+        "id": "failed-1", "recipient_hash": digest, "recipient_email": "buyer@example.com",
+        "created_at": (current - timedelta(hours=60)).isoformat(), "status": "FAILED",
+        "failure_type": "unknown", "retry_count": 0, "max_retries": 0,
+        "next_retry_at": None,
+    }]
+    assert ledger_recipient_exists(db, digest) is True
