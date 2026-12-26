@@ -119,11 +119,13 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
             counts["crawled"] += 1
             country = str(record.get("country") or "").strip()
             candidate = None
+            eligible_mailbox_seen = False
             for email in emails:
                 local = email.split("@", 1)[0].lower()
                 mailbox_role_relevant = local in {"owner", "founder", "director", "info", "hello", "contact"}
                 if not mailbox_role_relevant:
                     continue
+                eligible_mailbox_seen = True
                 role_relevant, role_evidence = _infer_role_relevance(
                     {"url": record.get("website_url") or domain,
                      "niche": record.get("niche") or ""},
@@ -161,6 +163,12 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
                         record.get("id"), detect_jurisdiction(candidate), str(exc))
                     candidate = None
             if not candidate:
+                if not eligible_mailbox_seen:
+                    db.request("prospect_research_queue", method="PATCH",
+                        query="id=eq." + quote(str(record["id"]), safe=""),
+                        body={"status":"NO_ELIGIBLE_CONTACT"})
+                    counts["no_eligible_contact"] += 1
+                    logger.info("[QUEUE ENRICH REJECT] id=%s reason=NO_ELIGIBLE_CONTACT", record.get("id"))
                 counts["incomplete"] += 1
                 _checkpoint_queue_progress(db, counts, started)
                 continue

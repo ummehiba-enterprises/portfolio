@@ -24,8 +24,8 @@ class FakeDB:
             return self.recent + [r for r in self.rows if r.get("status") in {"SENT","DELIVERED","HARD_BOUNCED","COMPLAINED"}]
         raise AssertionError(table)
 
-def candidate(email="buyer@example.com"):
-    return {"lead_id":"lead-1","campaign_key":"lead-1","email":email,"tier_label":"Custom Web Platform MVP",
+def candidate(email="info@example.com"):
+    return {"lead_id":"lead-1","campaign_key":"lead-1","email":email,"company":"Example Software Studio","website":"https://example.com","business_category":"software startup","industry":"software startup","employee_count":8,"tier_label":"Custom Web Platform MVP",
       "target_budget":1250,"subject":"Website platform proposal","text":"A relevant business proposal.","html":"<p>A relevant business proposal.</p>",
       "mx_verified":True,"outbound_approved":True,"country":"US","source_reference":"https://example.com/contact",
       "public_business_context":True,"corporate_subscriber_verified":True,"legal_basis":"legitimate_interest",
@@ -48,7 +48,7 @@ def test_disabled_by_default_never_calls_mailer():
     assert result["sent"]==0 and result["reason"]=="OUTREACH_DISABLED" and not calls
 
 def test_suppression_by_email_hash_prevents_send():
-    db=FakeDB(suppression=[{"email_hash":email_hash("buyer@example.com")}]); calls=[]
+    db=FakeDB(suppression=[{"email_hash":email_hash("info@example.com")}]); calls=[]
     result=dispatch_batch([candidate()],db=db,env=env(),mailer=lambda *a:calls.append(a))
     assert result["sent"]==0 and "SUPPRESSED" in result["errors"] and not calls
 
@@ -94,7 +94,7 @@ def test_success_records_provider_message_id_and_hash():
     assert result["sent"]==1
     assert result["resend_message_ids"] == ["resend_msg_123"]
     assert any(x.get("provider_message_id")=="resend_msg_123" and x.get("status")=="SENT" for x in db.rows)
-    assert any(x.get("recipient_hash")==email_hash("buyer@example.com") for x in db.rows)
+    assert any(x.get("recipient_hash")==email_hash("info@example.com") for x in db.rows)
     assert captured[0]["List-Unsubscribe-Post"]=="List-Unsubscribe=One-Click"
 
 def test_hard_bounce_rate_over_two_percent_opens_circuit():
@@ -151,7 +151,7 @@ def test_dispatch_reports_inspected_eligible_and_rejected_counts(monkeypatch):
     monkeypatch.setattr(dispatcher, "_now", lambda: clock["now"])
     def advance(seconds): clock["now"] += timedelta(seconds=seconds)
     db = FakeDB()
-    leads = [candidate("one@example.com"), candidate("two@example.com")]
+    leads = [candidate("info@one.example.com"), candidate("info@two.example.com")]
     result = dispatch_batch(
         leads, db=db, env=env(),
         mailer=lambda lead, headers, environment: "re_" + lead["email"],
@@ -254,7 +254,7 @@ def test_provider_wide_403_stops_remaining_candidates_immediately():
     def blocked(*args):
         calls.append(1)
         raise DispatchError("error code: 1010", http_status=403)
-    result=dispatch_batch([candidate("one@example.com"),candidate("two@example.com")],
+    result=dispatch_batch([candidate("info@one.example.com"),candidate("info@two.example.com")],
         db=FakeDB(),env=env(),mailer=blocked,sleep=lambda _:None)
     assert len(calls)==1
     assert result["sent"]==0
@@ -395,7 +395,7 @@ def test_gmail_smtp_uses_starttls_and_records_exact_250_response(monkeypatch, ca
     monkeypatch.setattr(dispatcher.smtplib, "SMTP", FakeSMTP)
     with caplog.at_level("INFO"):
         message_id = dispatcher._send_gmail_smtp(
-            candidate("buyer@example.com"),
+            candidate("info@example.com"),
             {"List-Unsubscribe": "<https://example.com/unsubscribe>"},
             {"GMAIL_USER": "ummehiba290@gmail.com", "GMAIL_APP_PASSWORD": "app-password"},
         )
@@ -403,7 +403,7 @@ def test_gmail_smtp_uses_starttls_and_records_exact_250_response(monkeypatch, ca
     assert captured["port"] == 587
     assert captured["tls"] is True
     assert captured["mail"] == "ummehiba290@gmail.com"
-    assert captured["recipient"] == "buyer@example.com"
+    assert captured["recipient"] == "info@example.com"
     assert captured["data"] is True
     assert message_id.startswith("gmail-smtp:<")
     assert "smtp_code=250" in caplog.text

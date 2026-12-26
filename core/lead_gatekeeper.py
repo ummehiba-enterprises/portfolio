@@ -558,14 +558,8 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
 
 
 def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) -> tuple[bool, str]:
-    email = str(lead.get("email") or "")
-    if not is_eligible_outreach_mailbox(email):
-        return False, "NON_COMMERCIAL_ROLE_MAILBOX"
-    target = evaluate_target_market(lead)
-    if target["target_hard_block"] or not target["target_match"]:
-        return False, "TARGET_MARKET_DISQUALIFIED:" + ",".join(target["target_reasons"] or ["TARGET_INDUSTRY_LOW"])
-
-    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()):
+    email = str(lead.get("email") or "").strip()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         return False, "INVALID_EMAIL_SYNTAX"
     canonical, recipient_hash = canonicalize_email(email)
     if not canonical:
@@ -576,6 +570,14 @@ def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) ->
         logger.info("[GATEKEEPER REJECT] domain=%s email_present=true jurisdiction=%s legal_basis=%s reason=SUPPRESSED_DOMAIN",
                     domain, detect_jurisdiction(lead), lead.get("legal_basis") or "NONE")
         return False, "SUPPRESSED"
+
+    # Suppression always takes precedence over all other qualification reasons.
+    if not is_eligible_outreach_mailbox(canonical):
+        return False, "NON_COMMERCIAL_ROLE_MAILBOX"
+    target = evaluate_target_market(lead)
+    if target["target_hard_block"] or not target["target_match"]:
+        return False, "TARGET_MARKET_DISQUALIFIED:" + ",".join(target["target_reasons"] or ["TARGET_INDUSTRY_LOW"])
+
     mx_hosts = lead.get("mx_hosts")
     mx_preverified = lead.get("mx_verified") is True and isinstance(mx_hosts, (list, tuple)) and bool(mx_hosts)
     if mx_preverified:
