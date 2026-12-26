@@ -19,7 +19,7 @@ from urllib.error import URLError, HTTPError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.compliance_matrix import detect_jurisdiction
-from core.lead_gatekeeper import is_eligible_outreach_mailbox
+from core.lead_gatekeeper import isis_eligible_outreach_mailbox
 from core.outbound_dispatcher import canonical_email, email_hash, ledger_recipient_exists
 from core.prospect_research_queue import persist_research_prospects
 from core.prospect_research_queue import is_blocked_domain
@@ -226,7 +226,7 @@ class DomainContactCrawler:
             email = canonical_email(value.strip(".,;:()[]{}<>\r\n\t"))
             if not EMAIL_RE.fullmatch(email):
                 continue
-            if not _eligible_outreach_mailbox(email):
+            if not is_eligible_outreach_mailbox(email):
                 continue
             if is_blocked_domain(email.rsplit("@", 1)[-1]):
                 continue
@@ -730,7 +730,7 @@ class HunterDiscoveryEngine:
         for raw in set(emails):
             email=canonical_email(raw)
             domain=email.rsplit("@",1)[-1]
-            if not _eligible_outreach_mailbox(email):
+            if not is_eligible_outreach_mailbox(email):
                 self._last_extract_rejections.append("NON_COMMERCIAL_ROLE_MAILBOX")
                 logger.info("[HUNTER REJECT] source=%s domain=%s reason=NON_COMMERCIAL_ROLE_MAILBOX", result.get("source") or "unknown", domain)
                 continue
