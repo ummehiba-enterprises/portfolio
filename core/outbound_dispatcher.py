@@ -141,7 +141,7 @@ def ledger_recipient_exists(db:Any,digest:str)->bool:
         return False
     rows = db.request(
         "outbound_delivery_ledger",
-        query="select=id,recipient_hash,recipient_email,created_at,status&recipient_hash=eq."
+        query="select=id,recipient_hash,recipient_email,created_at,status,failure_type,retry_count,max_retries,next_retry_at,campaign_key&recipient_hash=eq."
               + quote(digest, safe="") + "&order=created_at.desc",
     )
     if not rows:
@@ -149,9 +149,20 @@ def ledger_recipient_exists(db:Any,digest:str)->bool:
     row = rows[0]
     email = canonical_email(str(row.get("recipient_email") or ""))
     status = str(row.get("status") or "UNKNOWN").upper()
+    failure_type = str(row.get("failure_type") or "").lower()
+    try:
+        retry_count = int(row.get("retry_count") or 0)
+        max_retries = int(row.get("max_retries") or 0)
+        retry_due = bool(row.get("next_retry_at")) and _parse(str(row["next_retry_at"])) <= _now()
+    except (TypeError, ValueError):
+        retry_count, max_retries, retry_due = 0, 0, False
+    if status == "FAILED" and failure_type in {"temporary", "soft_bounce"} and retry_due and retry_count < max_retries:
+        logger.info("[RETRY ELIGIBLE] recipient_hash=%s failure_type=%s retry_count=%s max_retries=%s",
+                    digest, failure_type, retry_count, max_retries)
+        return False
     domain = email.rsplit("@", 1)[-1] if "@" in email else "UNKNOWN"
-    logger.info("[DEDUP BLOCK] email=%s domain=%s ledger_status=%s; recipient is never re-contacted",
-                email or "UNKNOWN", domain, status)
+    logger.info("[DEDUP BLOCK] email=%s domain=%s ledger_status=%s failure_type=%s; retry not eligible",
+                email or "UNKNOWN", domain, status, failure_type or "none")
     return True
 
 def _now()->datetime: return datetime.now(timezone.utc)
@@ -585,9 +596,40 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
             reject("missing_permission"); errors.append("MINIMUM_GAP"); break
         # Unique campaign/hash claim prevents duplicate send attempts across concurrent runs.
         active_provider = "gmail_smtp" if gmail_primary else "smtp" if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else "resend" if env.get("RESEND_API_KEY") else "smtp"
-        claim={"run_id":run_id,"campaign_key":str(candidate.get("campaign_key") or candidate.get("lead_id") or digest),"recipient_hash":digest,"recipient_email":email,"provider":active_provider,"status":"CLAIMED","metadata":{"permission_verified":True,**permission_audit}}
-        try: db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
-        except DispatchError as exc: reject("duplicate_in_ledger"); errors.append("CLAIM_FAILED"); continue
+        campaign_key = str(candidate.get("campaign_key") or candidate.get("lead_id") or digest)
+        retry_rows = db.request(
+            "outbound_delivery_ledger",
+            query="select=id,campaign_key,retry_count,max_retries,failure_type,next_retry_at&recipient_hash=eq."
+                  + digest + "&status=eq.FAILED&failure_type=in.(temporary,soft_bounce)&order=created_at.desc&limit=10",
+        )
+        retry_row = None
+        for prior in retry_rows or []:
+            try:
+                due = bool(prior.get("next_retry_at")) and _parse(str(prior["next_retry_at"])) <= current
+                allowed = int(prior.get("retry_count") or 0) < int(prior.get("max_retries") or 0)
+            except (TypeError, ValueError):
+                due, allowed = False, False
+            if due and allowed:
+                retry_row = prior
+                break
+        claim={"run_id":run_id,"campaign_key":campaign_key,"recipient_hash":digest,"recipient_email":email,"provider":active_provider,"status":"CLAIMED","failure_type":None,"retry_count":0,"max_retries":0,"next_retry_at":None,"metadata":{"permission_verified":True,**permission_audit}}
+        try:
+            if retry_row:
+                claimed = db.request(
+                    "outbound_delivery_ledger", method="PATCH",
+                    query="id=eq." + quote(str(retry_row["id"]), safe="") + "&status=eq.FAILED",
+                    body={"status":"CLAIMED","run_id":run_id,"provider":active_provider,
+                          "retry_count":int(retry_row.get("retry_count") or 0)+1,
+                          "next_retry_at":None,"error_details":{}},
+                    prefer="return=representation",
+                )
+                if not isinstance(claimed, list) or len(claimed) != 1:
+                    reject("duplicate_in_ledger"); errors.append("RETRY_CLAIM_LOST"); continue
+                claim["campaign_key"] = str(retry_row.get("campaign_key") or campaign_key)
+            else:
+                db.request("outbound_delivery_ledger",method="POST",body=claim,prefer="return=representation")
+        except DispatchError:
+            reject("duplicate_in_ledger"); errors.append("CLAIM_FAILED"); continue
         eligible += 1
         unsub=_unsubscribe(email,env["UNSUBSCRIBE_HMAC_SECRET"],env["PUBLIC_SITE_URL"])
         compliance_headers.pop("From", None)
