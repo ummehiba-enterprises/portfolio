@@ -88,6 +88,36 @@ def _finalize_accepted_ledger(db: Any, query: str, *, provider: str, message_id:
     return row
 
 
+
+def _record_gmail_acceptance_event(db: Any, message_id: str, recipient_hash: str) -> bool:
+    """Record Gmail's SMTP acceptance separately from any later delivery receipt."""
+    event_id = "gmail-smtp-accepted:" + hashlib.sha256(str(message_id).encode("utf-8")).hexdigest()
+    try:
+        existing = db.request(
+            "outbound_provider_events",
+            query="select=id&provider_event_id=eq." + quote(event_id, safe="") + "&limit=1",
+        )
+        if existing:
+            return True
+        db.request(
+            "outbound_provider_events",
+            method="POST",
+            body={
+                "provider_event_id": event_id,
+                "provider_message_id": message_id,
+                "event_type": "email.accepted",
+                "recipient_hash": recipient_hash,
+            },
+            prefer="return=representation",
+        )
+        return True
+    except Exception as exc:
+        # SMTP 250 is already authoritative acceptance; event telemetry must not
+        # trigger a retry or re-send if the secondary event write fails.
+        logger.error("[DELIVERY EVENT] Gmail acceptance event persistence failed type=%s",
+                     type(exc).__name__)
+        return False
+
 class SupabaseREST:
     def __init__(self,url:str,key:str,timeout:int=15):
         if not url.startswith("https://") or not key: raise DispatchError("Supabase service configuration missing")
@@ -117,7 +147,7 @@ def ledger_recipient_exists(db:Any,digest:str)->bool:
 
     # A permanent outcome anywhere in this recipient's ledger wins over a
     # later transient failure; never retry a delivered or opted-out address.
-    permanent_statuses = {"DELIVERED", "SUPPRESSED", "HARD_BOUNCED", "COMPLAINED"}
+    permanent_statuses = {"DELIVERED", "SUPPRESSED", "HARD_BOUNCED", "SOFT_BOUNCED", "COMPLAINED"}
     permanent = next((entry for entry in rows
                       if str(entry.get("status") or "UNKNOWN").upper() in permanent_statuses), None)
     if permanent:
@@ -353,7 +383,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
         if suppressed:
             db.request("outbound_delivery_ledger", method="PATCH", query="id=eq."+quote(str(row["id"]),safe=""), body={"status":"SUPPRESSED","metadata":{**(row.get("metadata") if isinstance(row.get("metadata"), dict) else {}),"reason":"SUPPRESSION_LIST_MATCH"}})
             skipped += 1; errors.append("QUEUED_REPLY_SUPPRESSED"); continue
-        recent = db.request("outbound_delivery_ledger", query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+        recent = db.request("outbound_delivery_ledger", query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,SOFT_BOUNCED,COMPLAINED)")
         if len(recent) >= MAX_PER_24H:
             errors.append("ROLLING_24H_CAP"); break
         stamps = [_parse(item["sent_at"]) for item in recent if item.get("sent_at")]
@@ -382,6 +412,8 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
                     provider_used = "smtp"
                 else:
                     raise
+            if provider_used == "gmail_smtp":
+                _record_gmail_acceptance_event(db, message_id, digest)
             _finalize_accepted_ledger(
                 db,
                 "id=eq." + quote(str(row["id"]), safe=""),
@@ -445,7 +477,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         return summary
     if force_smtp:
         logger.warning("[DISPATCH] Resend circuit open; using explicitly configured authenticated SMTP transport")
-    recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+    recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,SOFT_BOUNCED,COMPLAINED)")
     if len(recent)>=MAX_PER_24H: return {"sent":0,"skipped":len(candidates),"reason":"ROLLING_24H_CAP"}
     bounce=db.request("outbound_delivery_ledger",query="select=status&status=in.(DELIVERED,HARD_BOUNCED)&created_at=gte."+quote((current-timedelta(hours=24)).isoformat()))
     hard=sum(1 for row in bounce if row["status"]=="HARD_BOUNCED")
@@ -524,7 +556,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         # Any active public contact rate-limit record for the recipient hash blocks.
         limits=db.request("public_contact_rate_limits",query="select=id&contact_hash=eq."+digest+"&limit=1")
         if limits: reject("suppressed"); errors.append("RATE_LIMITED"); continue
-        recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,COMPLAINED)")
+        recent=db.request("outbound_delivery_ledger",query="select=sent_at,status&created_at=gte."+quote((current-timedelta(hours=24)).isoformat())+"&status=in.(CLAIMED,SENT,DELIVERED,HARD_BOUNCED,SOFT_BOUNCED,COMPLAINED)")
         if len(recent)>=MAX_PER_24H: reject("missing_permission"); errors.append("ROLLING_24H_CAP"); break
         stamps=[_parse(row["sent_at"]) for row in recent if row.get("sent_at")]
         if stamps and (current-max(stamps)).total_seconds()<MIN_GAP_SECONDS:
@@ -572,6 +604,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
                 else:
                     raise
             provider_accepted=True
+            if active_provider == "gmail_smtp":
+                _record_gmail_acceptance_event(db, message_id, digest)
             resend_ids.append(message_id)
             _finalize_accepted_ledger(
                 db,

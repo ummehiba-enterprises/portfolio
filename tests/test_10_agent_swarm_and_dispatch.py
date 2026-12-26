@@ -165,3 +165,13 @@ def test_staged_scope_pricing_floor_and_dns_mx_validation():
     assert mx_hosts
     assert quote("professional") >= 1000
     assert quote("enterprise") >= 1000
+
+
+def test_gmail_smtp_primary_is_healthy_booster_when_provider_accepts():
+    from scripts.run_sales_engine import _build_agent_stage_telemetry
+    agents, _stages = _build_agent_stage_telemetry({
+        "discovered": 5, "staged": 2, "mx_verified": 2,
+        "cold_sent": 2, "replies_sent": 0,
+        "booster_status": "GMAIL_SMTP_PRIMARY",
+    })
+    assert agents["Booster"] == "OK"
