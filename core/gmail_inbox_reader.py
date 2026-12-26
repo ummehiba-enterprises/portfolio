@@ -1,3 +1,4 @@
+# CMD-98: Gmail IMAP replies and DSN events are read-only; only verified outcomes update delivery state.
 """Read-only Gmail IMAP ingestion for bounce DSNs and known-client replies.
 
 The inbox reader never sends mail. It records provider evidence or forwards a
