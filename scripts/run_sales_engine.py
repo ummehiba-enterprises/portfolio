@@ -86,13 +86,14 @@ def _counts_from_output(output: str) -> dict:
         discovery = data.get("discovery") or {}
         dispatch = data.get("dispatch") or data
         queue_diagnostics = dict(data.get("queue_diagnostics") or {})
-        staged_leads = list(discovery.get("staged_leads") or [])
+        discovery_staged_leads = list(discovery.get("staged_leads") or [])
+        staged_leads = list(discovery_staged_leads)
         known_ids = {str(item.get("lead_id")) for item in staged_leads if item.get("lead_id")}
         staged_leads.extend(
             item for item in (queue_diagnostics.get("eligible_leads") or [])
             if item.get("lead_id") and str(item.get("lead_id")) not in known_ids
         )
-        actual_staged_count = len(staged_leads) if staged_leads else int(discovery.get("staged", 0) or 0)
+        actual_staged_count = len(discovery_staged_leads) if discovery_staged_leads else int(discovery.get("staged", 0) or 0)
         rejected_leads = list(discovery.get("rejected_leads") or [])
         rejected_leads.extend(queue_diagnostics.get("reasons") or [])
         return {
