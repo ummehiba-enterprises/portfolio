@@ -132,8 +132,8 @@ def test_booster_dispatches_two_mock_resend_messages_with_120_second_gap(monkeyp
     candidates = [
         {
             "lead_id": f"lead-{i}", "campaign_key": f"campaign-{i}",
-            "email": f"buyer{i}@example.com", "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
-            "country": "US", "source_reference": "https://example.com/contact",
+            "email": f"info@buyer{i}.com", "tier_label": dispatcher.TIERS[0], "target_budget": 1500,
+            "country": "US", "website": f"https://buyer{i}.com", "industry": "small agency", "business_category": "small agency", "employee_count": 5, "source_reference": f"https://buyer{i}.com/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "legal_basis": "legitimate_interest",
             "lia_purpose": "B2B software development services outreach",
