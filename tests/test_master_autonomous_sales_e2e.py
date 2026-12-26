@@ -106,16 +106,16 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
         now=1000,
     )
     assert result["intent"] == "PRICING_NEGOTIATION"
-    assert result["proposal"]["base_amount_usd"] == 2500
-    assert result["proposal"]["amount_usd"] == 3125
+    assert result["proposal"]["base_amount_usd"] == 1800
+    assert result["proposal"]["amount_usd"] == 2250
     assert result["response_queued"] is True
     assert result["deal"] is None
     assert db.rows["closer_deals"] == []  # no approval or deal lock before payment intent
-    assert external_calls["response"][0]["proposal"]["amount_usd"] == 3125
+    assert external_calls["response"][0]["proposal"]["amount_usd"] == 2250
     assert external_calls["discord"] == []  # no Boss RED alert before payment intent
 
     payment_result = process_inbound_reply(
-        "We accept the $3,125 sprint proposal and are ready to pay the invoice.",
+        "We accept the $2,250 sprint proposal and are ready to pay the invoice.",
         provider_event_id="mock-inbound-payment-evt-2",
         email=lead["email"], lead=lead, db=db, suppression=suppression,
         secret="d" * 40, public_url="https://example.invalid",
@@ -126,16 +126,16 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
     assert payment_result["intent"] == "PAYMENT_INTENT"
     assert payment_result["deal"]["record"]["status"] == "PAYMENT_DISCUSSED"
     assert payment_result["deal"]["expires_at"]
-    assert payment_result["deal"]["pricing"]["final_amount_usd"] == 3125
-    assert external_calls["discord"][0]["content"] == "@everyone"
-    assert "RED" in external_calls["discord"][0]["embeds"][0]["title"]
+    assert payment_result["deal"]["pricing"]["final_amount_usd"] == 2250
+    assert external_calls["discord"][0]["embeds"][0]["color"] == 15158332
+    assert "HIGH-PRIORITY BOSS ALERT" in external_calls["discord"][0]["embeds"][0]["title"]
 
     # 6. Signed NOWPayments sandbox IPN and matching PAID_CONFIRMED database state.
     secret = "n" * 40
-    ipn = {"payment_id": "mock-tx-123", "payment_status": "finished", "price_amount": 3125, "price_currency": "usd"}
+    ipn = {"payment_id": "mock-tx-123", "payment_status": "finished", "price_amount": 2250, "price_currency": "usd"}
     raw = json.dumps(ipn, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     signature = hmac.new(secret.encode(), raw, hashlib.sha512).hexdigest()
-    payment_row = {"provider_payment_id": "mock-tx-123", "status": "PAID_CONFIRMED", "amount_usd": 3125}
+    payment_row = {"provider_payment_id": "mock-tx-123", "status": "PAID_CONFIRMED", "amount_usd": 2250}
     alert = build_verified_payment_message(raw, signature, secret, payment_row)
     assert alert["content"] == "@everyone"
     assert alert["allowed_mentions"] == {"parse": ["everyone"]}

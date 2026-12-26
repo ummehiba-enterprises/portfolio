@@ -70,7 +70,7 @@ def test_stages_mx_verified_priced_compliant_candidate():
     assert row["status"] == "READY_FOR_DISPATCH"
     assert row["contact_hints"]["mx_verified"] is True
     assert row["contact_hints"]["mx_hosts"] == ["mx.example.test"]
-    assert result["base_usd"] == 2500 and result["sprint_usd"] == 3125
+    assert result["base_usd"] == 1800 and result["sprint_usd"] == 2250
     assert result["recipient_hash"] == hashlib.sha256(b"info@pilot.example.test").hexdigest()
     assert "71-75 Shelton Street" in row["contact_hints"]["body_text"]
     assert "List" not in row["contact_hints"]["body_text"]

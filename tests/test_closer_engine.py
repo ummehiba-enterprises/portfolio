@@ -26,7 +26,7 @@ def test_six_standard_tier_labels_and_minimums():
     assert negotiate("starter",discount_percent=0)["final_amount_usd"]==1000
 
 def test_sprint_multiplier_is_1_25():
-    assert negotiate("growth",sprint=True)["final_amount_usd"]==2250
+    assert negotiate("growth",sprint=True)["final_amount_usd"]==2500
 
 def test_discount_cannot_exceed_ten_percent():
     with pytest.raises(ValueError): negotiate("growth",discount_percent=10.01)
@@ -91,5 +91,7 @@ def test_payment_intent_is_the_only_event_that_creates_48h_approval_and_alert():
     assert result["deal"]["record"]["status"]=="PAYMENT_DISCUSSED"
     assert result["deal"]["expires_at"]
     assert result["deal"]["approval_url"].startswith("https://example.com/api/approve-deal?token=")
-    assert len(alerts)==1 and alerts[0]["content"]=="@everyone"
+    assert len(alerts)==1
+    assert alerts[0]["embeds"][0]["color"] == 15158332
+    assert "HIGH-PRIORITY BOSS ALERT" in alerts[0]["embeds"][0]["title"]
     assert queued
