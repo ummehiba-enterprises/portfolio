@@ -89,7 +89,7 @@ def test_hunter_email_regex_and_founder_address():
     assert "founder@gmail.com" not in found
     assert "logo@2x.png" not in found
     assert "style@3x.jpg" not in found
-    no_site = engine._extract({"url": "", "email": "owner@gmail.com", "title": "Local Cafe",
+    no_site = engine._extract({"url": "", "email": "owner@localcafe.ae", "title": "Local Cafe",
         "source": "overpass", "public_listing": True, "commercial_without_website": True, "country": "AE", "employee_count": 10})
     assert no_site[0]["tier_key"] == "starter"
     assert no_site[0]["pitch_variant"] == "custom_web_platform_mvp"
@@ -112,9 +112,9 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_extract",
                         lambda self, result: [{"email": "contact@smallclinic.co.uk", "company": "Domain Co",
                             "website": "https://smallclinic.co.uk", "country": "US", "tier_key": "professional",
-                            "industry": "software startup", "employee_count": 10,
-                            "business_relevance_score": 0.9, "lia_basis": "Public commercial website",
-                            "public_business_context": True, "source": "serpapi"}])
+                            "industry": "medical_dental", "business_category": "medical_dental", "employee_count": 10,
+                            "business_relevance_score": 0.9, "source_reference": "https://smallclinic.co.uk/contact",
+                            "public_business_context": True, "unsubscribe_functional": True, "source": "serpapi"}])
 
     def stage(candidate, *, db, env):
         row = {"id": "lead-1", "title": candidate["company"], "canonical_email": candidate["email"],
