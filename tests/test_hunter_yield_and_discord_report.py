@@ -31,7 +31,8 @@ def test_overpass_direct_no_website_business_is_extracted():
     result = engine._extract({
         "url": "", "title": "Local Clinic", "email": "contact@clinic.co.uk",
         "source": "overpass_direct", "public_listing": True,
-        "commercial_without_website": True, "country": "US",\n        "business_category": "medical_dental", "employee_count": 5,
+        "commercial_without_website": True, "country": "US",
+        "business_category": "medical_dental", "employee_count": 5,
     })
     assert len(result) == 1
     assert result[0]["company"] == "Local Clinic"
