@@ -80,12 +80,12 @@ class FakeDB:
 
 def test_hunter_email_regex_and_founder_address():
     db = FakeDB()
-    sample = "Contact contact@smallclinic.co.uk; founder founder@gmail.com; assets logo@2x.png and style@3x.jpg"
+    sample = "Contact contact@smallclinic.com; founder founder@gmail.com; assets logo@2x.png and style@3x.jpg"
     engine = hunter_discovery.HunterDiscoveryEngine(db=db, env={}, http_get=lambda _url: sample)
-    assert hunter_discovery.DomainContactCrawler.extract_emails(sample) == ["contact@smallclinic.co.uk"]
-    rows = engine._extract({"url": "https://smallclinic.co.uk", "title": "Small Clinic", "source": "serpapi", "business_category": "medical_dental", "industry": "medical_dental", "employee_count": 10})
+    assert hunter_discovery.DomainContactCrawler.extract_emails(sample) == ["contact@smallclinic.com"]
+    rows = engine._extract({"url": "https://smallclinic.com", "title": "Small Clinic", "source": "serpapi", "business_category": "medical_dental", "industry": "medical_dental", "employee_count": 10})
     found = {row["email"] for row in rows}
-    assert "contact@smallclinic.co.uk" in found
+    assert "contact@smallclinic.com" in found
     assert "founder@gmail.com" not in found
     assert "logo@2x.png" not in found
     assert "style@3x.jpg" not in found
@@ -107,13 +107,13 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
     db = FakeDB()
     monkeypatch.setenv("ENABLE_AUTONOMOUS_OUTREACH", "true")
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_sources",
-                        lambda self: [{"url": "https://smallclinic.co.uk", "title": "Domain Co", "source": "duckduckgo"}])
+                        lambda self: [{"url": "https://smallclinic.com", "title": "Domain Co", "source": "duckduckgo"}])
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_overpass", lambda self, _query: [])
     monkeypatch.setattr(hunter_discovery.HunterDiscoveryEngine, "_extract",
-                        lambda self, result: [{"email": "contact@smallclinic.co.uk", "company": "Domain Co",
-                            "website": "https://smallclinic.co.uk", "country": "US", "tier_key": "professional",
+                        lambda self, result: [{"email": "contact@smallclinic.com", "company": "Domain Co",
+                            "website": "https://smallclinic.com", "country": "US", "tier_key": "professional",
                             "industry": "medical_dental", "business_category": "medical_dental", "employee_count": 10,
-                            "business_relevance_score": 0.9, "source_reference": "https://smallclinic.co.uk/contact",
+                            "business_relevance_score": 0.9, "source_reference": "https://smallclinic.com/contact",
                             "public_business_context": True, "unsubscribe_functional": True, "source": "serpapi"}])
 
     def stage(candidate, *, db, env):
@@ -122,9 +122,9 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
                "recommended_quote_usd": 2500, "status": "READY_FOR_DISPATCH",
                "contact_hints": {"email": candidate["email"], "mx_verified": True, "outbound_approved": True,
                    "subject": "A relevant platform idea", "body_text": "Hello", "body_html": "<p>Hello</p>",
-                   "source_reference": "https://smallclinic.co.uk/contact", "legal_basis": "legitimate_interest",
+                   "source_reference": "https://smallclinic.com/contact", "legal_basis": "legitimate_interest",
                    "jurisdiction": "US", "email_type": "corporate_generic", "lia_recorded": True,
-                   "lia_source_url": "https://smallclinic.co.uk/contact", "lia_purpose": "B2B software development services outreach",
+                   "lia_source_url": "https://smallclinic.com/contact", "lia_purpose": "B2B software development services outreach",
                    "lia_necessity": "Published business email is the available direct professional contact channel",
                    "lia_balancing": "One personalized message, opt-out included, no sensitive data",
                    "corporate_subscriber_verified": True, "corporate_registry_verified": True,
@@ -143,7 +143,7 @@ def test_hunter_auto_stage_empty_queue(monkeypatch):
     assert candidates
     assert db.leads[0]["status"] == "READY_FOR_DISPATCH"
     assert db.leads[0]["recommended_quote_usd"] >= 1000
-    assert candidates[0]["email"] == "contact@smallclinic.co.uk"
+    assert candidates[0]["email"] == "contact@smallclinic.com"
 
 
 def test_closer_payment_intent_discord_escalation():
@@ -152,7 +152,7 @@ def test_closer_payment_intent_discord_escalation():
     result = process_inbound_reply(
         "Please send invoice and payment link", provider_event_id="evt-123",
         email="buyer@domain.com", lead={"id": "lead-123", "company": "Buyer Co", "tier_key": "starter",
-        "website": "https://smallclinic.co.uk"}, db=db, suppression=suppression,
+        "website": "https://smallclinic.com"}, db=db, suppression=suppression,
         secret="test-hmac-secret-that-is-at-least-32-bytes-long",
         public_url="https://ummehiba-agency-hq.vercel.app",
         discord_transport=alerts.append, now=1_800_000_000,
