@@ -59,3 +59,39 @@ def test_revenue_is_parsed_from_explicit_public_text():
     result = evaluate_target_market({"company": "Local Cafe", "industry": "restaurant", "about_text": "Annual revenue of $6.2 million"})
     assert result["annual_revenue_usd"] == 6_200_000
     assert result["target_hard_block"] is True
+
+
+def test_major_enterprise_domains_are_blocked():
+    for domain in ("asana.com", "mail.asana.com", "octopus.energy", "myob.com"):
+        result = evaluate_target_market({
+            "company": domain, "website": "https://" + domain,
+            "industry": "software startup", "employee_count": 20,
+        })
+        assert result["target_hard_block"] is True
+        assert "BLOCKLISTED_MAJOR_ENTERPRISE" in result["target_reasons"]
+
+
+def test_outreach_mailbox_policy_allows_only_owner_and_business_roles():
+    from core.lead_gatekeeper import is_eligible_outreach_mailbox
+
+    for email in ("owner@smallco.com", "founder@smallco.com", "director@smallco.com",
+                  "info@smallco.com", "hello@smallco.com", "contact@smallco.com",
+                  "contact2@smallco.com"):
+        assert is_eligible_outreach_mailbox(email) is True
+    for email in ("x@mail.asana.com", "no-reply@smallco.com", "billing@smallco.com",
+                  "accountsanz@smallco.com", "invoice@smallco.com",
+                  "remittance@smallco.com", "support@smallco.com"):
+        assert is_eligible_outreach_mailbox(email) is False
+
+
+def test_employee_band_requires_verified_one_to_fifty():
+    for count in (1, 50):
+        result = evaluate_target_market({
+            "company": "Local Clinic", "industry": "clinic", "employee_count": count,
+        })
+        assert result["target_match"] is True
+    for count in (0, 51, 100):
+        result = evaluate_target_market({
+            "company": "Local Clinic", "industry": "clinic", "employee_count": count,
+        })
+        assert result["target_match"] is False
