@@ -323,6 +323,60 @@ def _provider_error_details(exc: Exception, env: dict) -> dict:
     }
 
 
+
+def classify_delivery_failure(exc: Exception) -> tuple[str, int, int]:
+    """Return (failure_type, retry_delay_hours, max_retries) from explicit evidence."""
+    status = getattr(exc, "http_status", None)
+    code = str(getattr(exc, "provider_code", "") or "").lower()
+    message = str(exc).lower()
+    evidence = code + " " + message
+
+    if any(term in evidence for term in (
+        "mailbox full", "quota exceeded", "greylist", "greylisted",
+        "temporarily deferred", "try again later", "4.2.2", "4.7.1",
+    )):
+        return "soft_bounce", 72, 1
+    if any(term in evidence for term in (
+        "user unknown", "no such user", "invalid mailbox", "invalid recipient",
+        "recipient address rejected", "5.1.1", "5.1.2", "domain not found",
+        "nxdomain", "mailbox does not exist",
+    )):
+        return "hard_bounce", 0, 0
+    if status in {408, 425, 429, 500, 502, 503, 504} or any(term in evidence for term in (
+        "timeout", "timed out", "temporarily unavailable", "rate limit",
+        "connection reset", "transport unavailable", "try later",
+    )):
+        return "temporary", 48, 2
+    return "unknown", 0, 0
+
+
+def _failure_ledger_patch(exc: Exception, env: dict) -> dict:
+    failure_type, retry_hours, max_retries = classify_delivery_failure(exc)
+    patch = {
+        "status": "HARD_BOUNCED" if failure_type == "hard_bounce" else "FAILED",
+        "failure_type": failure_type,
+        "max_retries": max_retries,
+        "next_retry_at": (_now() + timedelta(hours=retry_hours)).isoformat() if retry_hours else None,
+        "error_details": {
+            **_provider_error_details(exc, env),
+            "failure_type": failure_type,
+            "retry_delay_hours": retry_hours,
+            "max_retries": max_retries,
+        },
+    }
+    return patch
+
+
+def _suppress_hard_bounce(db: Any, email: str) -> None:
+    digest = email_hash(email)
+    db.request(
+        "suppression_list", method="POST", query="on_conflict=canonical_email",
+        body={"canonical_email": canonical_email(email), "email_hash": digest,
+              "reason": "OUTBOUND_HARD_BOUNCE", "source": "OUTBOUND_FAILURE_CLASSIFIER"},
+        prefer="resolution=ignore-duplicates,return=representation",
+    )
+
+
 def _unsubscribe(email:str,secret:str,base_url:str)->str:
     if len(secret.encode())<32: raise DispatchError("UNSUBSCRIBE_HMAC_SECRET must be at least 32 bytes")
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
