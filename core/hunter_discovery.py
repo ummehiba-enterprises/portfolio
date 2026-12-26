@@ -596,6 +596,59 @@ class HunterDiscoveryEngine:
             logger.warning("[SOURCE] DDG: failed, error=%s: %s", type(exc).__name__, str(exc)[:300])
             return []
 
+    def _brave(self, query: str) -> list[dict]:
+        """Use Brave Search only as a secondary fallback when a key is configured."""
+        key = str(self.env.get("BRAVE_SEARCH_API_KEY") or "").strip()
+        if not key:
+            logger.info("[SOURCE] Brave: skipped, reason=API key unavailable")
+            return []
+        try:
+            request = Request(
+                "https://api.search.brave.com/res/v1/web/search?q=" + quote(query),
+                headers={"Accept": "application/json", "X-Subscription-Token": key,
+                         "User-Agent": "UmmehibaB2BResearch/1.0"},
+            )
+            timeout = self.REQUEST_TIMEOUT_SECONDS
+            if self.deadline is not None:
+                timeout = min(timeout, max(0.05, self.deadline - time.monotonic()))
+            with urlopen(request, timeout=timeout) as response:
+                data = json.loads(response.read(1_000_000))
+            web_results = (data.get("web") or {}).get("results") or []
+            return [{"url": row.get("url"), "title": row.get("title", ""),
+                     "snippet": row.get("description", ""), "source": "brave"}
+                    for row in web_results[:12] if row.get("url", "").startswith(("http://", "https://"))]
+        except Exception as exc:
+            logger.warning("[SOURCE] Brave: failed, error=%s: %s", type(exc).__name__, str(exc)[:300])
+            return []
+
+    def _tavily(self, query: str) -> list[dict]:
+        """Use Tavily Search as an optional secondary API fallback; no retries or key logging."""
+        key = str(self.env.get("TAVILY_API_KEY") or "").strip()
+        if not key:
+            logger.info("[SOURCE] Tavily: skipped, reason=API key unavailable")
+            return []
+        try:
+            timeout = self.REQUEST_TIMEOUT_SECONDS
+            if self.deadline is not None:
+                timeout = min(timeout, max(0.05, self.deadline - time.monotonic()))
+            request = Request(
+                "https://api.tavily.com/search",
+                data=json.dumps({"api_key": key, "query": query, "search_depth": "basic",
+                                 "max_results": 10, "include_answer": False}).encode("utf-8"),
+                headers={"Accept": "application/json", "Content-Type": "application/json",
+                         "User-Agent": "UmmehibaB2BResearch/1.0"},
+                method="POST",
+            )
+            with urlopen(request, timeout=timeout) as response:
+                data = json.loads(response.read(1_000_000))
+            return [{"url": row.get("url"), "title": row.get("title", ""),
+                     "snippet": row.get("content", ""), "source": "tavily"}
+                    for row in (data.get("results") or [])[:10]
+                    if str(row.get("url") or "").startswith(("http://", "https://"))]
+        except Exception as exc:
+            logger.warning("[SOURCE] Tavily: failed, error=%s", type(exc).__name__)
+            return []
+
     def _overpass(self, query: str) -> list[dict]:
         """Rotate a global commercial hub and read published email tags from JSON."""
         if self.deadline is not None and time.monotonic() >= self.deadline:
@@ -652,42 +705,71 @@ class HunterDiscoveryEngine:
 
 
     def _sources(self) -> list[dict]:
-        """Try DDG briefly, then use paid search only when the free source is empty."""
-        ddg_results = []
-        ddg_empty_streak = 0
+        """Use SerpApi, Tavily, DDG and Brave in a bounded fallback chain."""
         city, _lat, _lon, _country = OverpassDirectEmailExtractor.HUBS[
             int(self.clock() // 7200) % len(OverpassDirectEmailExtractor.HUBS)
         ]
         queries = tuple(query.replace("{city}", city) for query in QUERIES)
-        for query in queries:
-            if self.deadline is not None and time.monotonic() >= self.deadline:
-                break
-            batch = _logged_source("DDG", self._ddg, query)
-            if not batch:
-                ddg_empty_streak += 1
-                if ddg_empty_streak >= 2:
-                    logger.info("[SOURCE] DDG: 2 consecutive empty results, likely rate-limited. Switching to fallback.")
+        results = []
+
+        serp_key = str(self.env.get("SERPAPI_API_KEY") or self.env.get("SERPAPI_KEY") or "").strip()
+        if serp_key and not self.serpapi_circuit_open:
+            logger.info("[SOURCE] SerpApi: primary search started")
+            for query in queries[:3]:
+                if self.deadline is not None and time.monotonic() >= self.deadline:
                     break
-            else:
-                ddg_empty_streak = 0
-                ddg_results.extend(batch)
-        results = ddg_results
-        if not ddg_results:
-            logger.info("[SOURCE] DDG: 0 total results, activating fallback chain")
-            serp_key = str(self.env.get("SERPAPI_API_KEY") or self.env.get("SERPAPI_KEY") or "").strip()
-            if serp_key:
-                logger.info("[SOURCE] SerpApi fallback: started")
-                for query in queries[:3]:
-                    if self.deadline is not None and time.monotonic() >= self.deadline:
+                batch = self._serp(query)
+                if batch:
+                    results.extend(batch)
+                    break
+            if not results and self.serpapi_circuit_open:
+                logger.warning("[SOURCE] SerpApi: monthly quota exhausted, switching to DDG/Brave")
+            elif not results:
+                logger.info("[SOURCE] SerpApi: no results, switching to DDG/Brave")
+        elif serp_key and self.serpapi_circuit_open:
+            logger.warning("[SOURCE] SerpApi: monthly quota exhausted, switching to DDG/Brave")
+        else:
+            logger.info("[SOURCE] SerpApi: skipped, reason=API key unavailable")
+
+        if not results:
+            logger.info("[SOURCE] SerpApi: no results, trying Tavily secondary fallback")
+            for query in queries[:3]:
+                if self.deadline is not None and time.monotonic() >= self.deadline:
+                    break
+                batch = _logged_source("Tavily", self._tavily, query)
+                if batch:
+                    results.extend(batch)
+                    break
+
+        if not results:
+            ddg_results = []
+            empty_streak = 0
+            for query in queries:
+                if self.deadline is not None and time.monotonic() >= self.deadline:
+                    break
+                batch = _logged_source("DDG", self._ddg, query)
+                if not batch:
+                    empty_streak += 1
+                    if empty_streak >= 2:
+                        logger.info("[SOURCE] DDG: consecutive empty results, activating Brave fallback")
                         break
-                    results.extend(self._serp(query))
-                    if results:
-                        break
-                logger.info("[SOURCE] SerpApi fallback: completed, results=%s", len(results))
-            else:
-                logger.info("[SOURCE] SerpApi fallback: skipped, reason=API key unavailable")
-            if not results:
-                logger.info("[SOURCE] direct_feed: next fallback=QueueCatalyst official-site feed")
+                else:
+                    empty_streak = 0
+                    ddg_results.extend(batch)
+            results.extend(ddg_results)
+
+        if not results:
+            logger.info("[SOURCE] DDG: 0 results, trying Brave secondary fallback")
+            for query in queries[:3]:
+                if self.deadline is not None and time.monotonic() >= self.deadline:
+                    break
+                batch = _logged_source("Brave", self._brave, query)
+                if batch:
+                    results.extend(batch)
+                    break
+
+        if not results:
+            logger.info("[SOURCE] Brave: no results; QueueCatalyst will continue with Overpass and direct official-site feed")
         unique = {}
         for row in results:
             url = row.get("url", "")
