@@ -93,18 +93,19 @@ def test_extractor_rejects_editorial_publisher_before_crawling():
     assert engine._last_extract_rejections == ["NON_BUSINESS_PUBLISHER"]
 
 
-def test_mailto_parser_removes_escaped_html_delimiters_from_addresses():
+def test_mailto_parser_drops_privacy_role_and_blocklisted_enterprise():
     html = r"\u003edpa@asana.com"
-    assert hunter_discovery.DomainContactCrawler.extract_emails(html) == ["dpa@asana.com"]
+    # DPA is a privacy mailbox and Asana is an explicitly blocked enterprise.
+    assert hunter_discovery.DomainContactCrawler.extract_emails(html) == []
 
 
 def test_mailto_parser_extracts_clean_addresses_and_removes_query():
     html = (
         '<a href="mailto:info%40clinic.example?subject=Inquiry">Email</a>'
-        '<a href="mailto:sales@logistics.example?subject=Quote&body=Hello">Sales</a>'
+        '<a href="mailto:contact@logistics.example?subject=Quote&body=Hello">Contact</a>'
     )
     assert hunter_discovery.DomainContactCrawler.extract_emails(html) == [
-        "info@clinic.example", "sales@logistics.example"
+        "info@clinic.example", "contact@logistics.example"
     ]
 
 
