@@ -104,8 +104,9 @@ def main()->int:
             raise RuntimeError("PRODUCTION_SCHEMA_MISSING: public.prospect_research_queue is unavailable; apply migration 202612220003_prospect_research_queue.sql before running business research.") from schema_exc
         from core.gmail_inbox_reader import process_gmail_inbox
         inbox_result = process_gmail_inbox(db=db, env=os.environ)
-        logger.info("[GMAIL INBOX] status=%s unseen=%s replies_processed=%s payment_intents=%s delivered_dsns=%s bounce_dsns=%s ignored=%s",
+        logger.info("[GMAIL INBOX] status=%s unseen=%s latest_checked=%s latest_fetched=%s replies_processed=%s payment_intents=%s delivered_dsns=%s bounce_dsns=%s ignored=%s",
                     inbox_result.get("status"), inbox_result.get("unseen"),
+                    inbox_result.get("latest_messages_checked"), inbox_result.get("latest_messages_fetched"),
                     inbox_result.get("replies_processed"), inbox_result.get("payment_intents"),
                     inbox_result.get("delivered_dsns"), inbox_result.get("bounce_dsns"),
                     inbox_result.get("ignored"))
@@ -158,11 +159,13 @@ def main()->int:
             reason = str(item.get("reason") or "")
             key = "missing_subject" if "subject" in reason.lower() else ("missing_body" if "body" in reason.lower() else ("duplicate_in_ledger" if reason == "duplicate_in_ledger" else "missing_permission"))
             pre_rejections[key] = pre_rejections.get(key, 0) + 1
-        result=dispatch_batch(leads[:20],db=db,staged_this_run=int(discovery.get("staged") or 0),pre_inspected=int(queue_diagnostics.get("rows_seen") or len(leads)),pre_rejection_reasons=pre_rejections)
+        result=dispatch_batch(leads[:20],db=db,staged_this_run=int(discovery.get("staged") or len(leads)),pre_inspected=int(queue_diagnostics.get("rows_seen") or len(leads)),pre_rejection_reasons=pre_rejections)
         result["inbound_replies_handled"] = int(inbox_result.get("replies_processed", 0) or 0)
         result["payment_intents"] = int(inbox_result.get("payment_intents", 0) or 0)
         result["replies_received"] = int(inbox_result.get("replies_processed", 0) or 0)
         result["gmail_inbox_status"] = str(inbox_result.get("status") or "UNKNOWN")
+        result["gmail_unseen_count"] = int(inbox_result.get("unseen", 0) or 0)
+        result["gmail_latest_messages_fetched"] = int(inbox_result.get("latest_messages_fetched", 0) or 0)
         delivery_statuses = []
         for message_id in result.get("resend_message_ids", []):
             rows = db.request(
