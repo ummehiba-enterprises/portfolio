@@ -65,6 +65,8 @@ def is_eligible_outreach_mailbox(email: str) -> bool:
     if raw.count("@") != 1:
         return False
     local, domain = raw.rsplit("@", 1)
+    if domain in PERSONAL_EMAIL_DOMAINS:
+        return False
     if domain in OUTREACH_BLOCKED_DOMAINS or any(local.startswith(prefix) for prefix in OUTREACH_BLOCKED_LOCAL_PREFIXES):
         return False
     return re.sub(r"\d+$", "", local) in OUTREACH_ALLOWED_ROLE_MAILBOXES
