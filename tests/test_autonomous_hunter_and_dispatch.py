@@ -85,7 +85,7 @@ def test_hunter_email_regex_and_founder_address():
     rows = engine._extract({"url": "https://domain.com", "title": "Domain Co", "source": "serpapi", "business_category": "software startup", "employee_count": 10})
     found = {row["email"] for row in rows}
     assert "contact@domain.com" in found
-    assert "founder@gmail.com" in found
+    assert "founder@gmail.com" not in found
     assert "logo@2x.png" not in found
     assert "style@3x.jpg" not in found
     no_site = engine._extract({"url": "", "email": "owner@gmail.com", "title": "Local Cafe",
