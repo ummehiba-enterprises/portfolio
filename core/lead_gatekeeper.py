@@ -42,7 +42,31 @@ NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
     "careers", "jobs", "hr", "recruitment", "investorrelations", "online", "sports",
     "sportsplus", "community", "feedback", "subscriptions", "advertising", "advert",
     "media", "editor", "news", "androidhelp", "ipadhelp", "kindlehelp",
+})NON_COMMERCIAL_ROLE_MAILBOXES = frozenset({
+    "legal", "dpa", "privacy", "dataprotection", "dispute", "dispute-notice",
+    "abuse", "security", "postmaster", "billing", "invoices", "accounts-payable",
+    "noreply", "no-reply", "donotreply", "do-not-reply", "dpo", "dataprotectionofficer",
+    "privacyoffice", "support", "help", "customer-service", "customerservice",
+    "letters", "editorial", "newsroom", "dmca", "copyright", "press",
+    "careers", "jobs", "hr", "recruitment", "investorrelations", "online", "sports",
+    "sportsplus", "community", "feedback", "subscriptions", "advertising", "advert",
+    "media", "editor", "news", "androidhelp", "ipadhelp", "kindlehelp",
 })
+
+OUTREACH_ALLOWED_ROLE_MAILBOXES = frozenset({"owner", "founder", "director", "info", "hello", "contact"})
+OUTREACH_BLOCKED_DOMAINS = frozenset({"mail.asana.com"})
+OUTREACH_BLOCKED_LOCAL_PREFIXES = ("no-reply", "noreply", "donotreply", "do-not-reply", "billing", "accounts", "invoice", "invoices", "remittance")
+
+
+def is_eligible_outreach_mailbox(email: str) -> bool:
+    raw = str(email or "").strip().lower()
+    if raw.count("@") != 1:
+        return False
+    local, domain = raw.rsplit("@", 1)
+    if domain in OUTREACH_BLOCKED_DOMAINS or any(local.startswith(prefix) for prefix in OUTREACH_BLOCKED_LOCAL_PREFIXES):
+        return False
+    return re.sub(r"\d+$", "", local) in OUTREACH_ALLOWED_ROLE_MAILBOXES
+
 SOLE_TRADER_LABELS = frozenset({"sole_trader", "sole trader", "freelancer", "freelance", "self_employed", "self-employed", "individual"})
 
 
@@ -505,6 +529,8 @@ def verify_permission(candidate: dict[str, Any]) -> dict[str, str]:
 
 def validate_lead_compliance(lead: dict[str, Any], suppression_set: set[str]) -> tuple[bool, str]:
     email = str(lead.get("email") or "")
+    if not is_eligible_outreach_mailbox(email):
+        return False, "NON_COMMERCIAL_ROLE_MAILBOX"
     target = evaluate_target_market(lead)
     if target["target_hard_block"]:
         return False, "TARGET_MARKET_DISQUALIFIED:" + ",".join(target["target_reasons"])
