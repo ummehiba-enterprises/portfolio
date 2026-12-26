@@ -10,7 +10,7 @@ from collections import Counter
 from urllib.parse import quote
 
 from core.compliance_matrix import detect_jurisdiction
-from core.hunter_discovery import DomainContactCrawler
+from core.hunter_discovery import DomainContactCrawler, _infer_role_relevance
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 
@@ -119,13 +119,21 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
             counts["crawled"] += 1
             country = str(record.get("country") or "").strip()
             candidate = None
+            eligible_mailbox_seen = False
             for email in emails:
                 local = email.split("@", 1)[0].lower()
-                role_relevant = local in {"info", "sales", "business", "partnerships", "enquiries", "contact", "admin"}
-                role_evidence = {"mailbox_role": local, "role_match": role_relevant,
-                    "business_category": record.get("niche") or "business services"}
-                if not role_relevant:
+                mailbox_role_relevant = local in {"owner", "founder", "director", "info", "hello", "contact"}
+                if not mailbox_role_relevant:
                     continue
+                eligible_mailbox_seen = True
+                role_relevant, role_evidence = _infer_role_relevance(
+                    {"url": record.get("website_url") or domain,
+                     "niche": record.get("niche") or ""},
+                    evidence,
+                    email=email,
+                )
+                role_evidence = {**role_evidence, "mailbox_role": local,
+                    "mailbox_role_match": mailbox_role_relevant}
                 candidate = {
                     "email": email, "company": record.get("business_name") or domain,
                     "website": record.get("website_url") or domain, "domain": domain,
@@ -135,9 +143,11 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
                     "business_relevance_score": 0.8, "public_business_context": True,
                     "publicly_published": email in set(evidence.get("published_emails") or []),
                     "no_unsolicited_statement": evidence.get("no_unsolicited_statement") is True,
-                    "business_role_relevance_confirmed": True,
+                    "business_role_relevance_confirmed": role_relevant,
                     "business_role_relevance_evidence": role_evidence,
-                    "business_category": record.get("niche") or "business services",
+                    "business_category": record.get("niche") or record.get("business_category") or "",
+                    "industry": record.get("industry") or record.get("niche") or record.get("business_category") or "",
+                    "employee_count": record.get("employee_count") or record.get("employees"),
                     "business_type": "corporate",
                     "unsubscribe_functional": len(str(env.get("UNSUBSCRIBE_HMAC_SECRET", "")).encode()) >= 32,
                     "website_crawl_evidence": evidence,
@@ -153,6 +163,12 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
                         record.get("id"), detect_jurisdiction(candidate), str(exc))
                     candidate = None
             if not candidate:
+                if not eligible_mailbox_seen:
+                    db.request("prospect_research_queue", method="PATCH",
+                        query="id=eq." + quote(str(record["id"]), safe=""),
+                        body={"status":"NO_ELIGIBLE_CONTACT"})
+                    counts["no_eligible_contact"] += 1
+                    logger.info("[QUEUE ENRICH REJECT] id=%s reason=NO_ELIGIBLE_CONTACT", record.get("id"))
                 counts["incomplete"] += 1
                 _checkpoint_queue_progress(db, counts, started)
                 continue
@@ -222,6 +238,8 @@ def process_researched_queue(db, env, *, limit=BATCH_SIZE, http_get=None):
     logger.info("[QUEUE LIFECYCLE] batch_limit=%s per_record_timeout=%ss", batch_limit, PER_RECORD_TIMEOUT)
     logger.info("[QUEUE LIFECYCLE] processed=%s enriched=%s ready_for_dispatch=%s still_incomplete=%s",
         counts["processed"], counts["crawled"] + counts["verified"], counts["ready"], counts["incomplete"])
+    for key in ("processed", "crawled", "verified", "ready", "incomplete", "claim_lost"):
+        counts.setdefault(key, 0)
     return dict(counts)
 
 US_UK_QUERIES = (

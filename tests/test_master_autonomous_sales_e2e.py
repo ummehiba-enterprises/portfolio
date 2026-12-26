@@ -41,7 +41,7 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
     # 1. Synthetic global lead discovery and ingestion.
     lead = {
         "company": "Acme Pilot Corp",
-        "email": "buyer@example.com",
+        "email": "info@example.com", "website": "https://example.com", "business_category": "software startup", "industry": "software startup", "employee_count": 8,
         "tier_key": "professional",
         "mx_verified": True,
         "outbound_approved": True,
@@ -57,8 +57,8 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
     candidate = {
         "lead_id": "pilot-lead-1",
         "campaign_key": "pilot-campaign-1",
-        "email": lead["email"],
-        "tier_label": "Autonomous AI Agent Suite", "target_budget": 1800, "country": "US",
+        "email": lead["email"], "company": lead["company"], "website": lead["website"], "business_category": lead["business_category"], "industry": lead["industry"], "employee_count": lead["employee_count"],
+        "tier_label": "Autonomous AI Agent Suite", "target_budget": 2500, "country": "US",
         "source_reference": "https://example.com/contact", "public_business_context": True,
         "corporate_subscriber_verified": True, "legal_basis": "legitimate_interest",
         "lia_purpose": "B2B software development services outreach",
@@ -106,20 +106,36 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
         now=1000,
     )
     assert result["intent"] == "PRICING_NEGOTIATION"
-    assert result["proposal"]["base_amount_usd"] == 1800
-    assert result["proposal"]["amount_usd"] == 2250
+    assert result["proposal"]["base_amount_usd"] == 2500
+    assert result["proposal"]["amount_usd"] == 3125
     assert result["response_queued"] is True
-    assert result["deal"]["expires_at"]
-    assert db.rows["closer_deals"][0]["status"] == "DEAL_LOCKED"
-    assert external_calls["response"][0]["proposal"]["amount_usd"] == 2250
-    assert external_calls["discord"] == []  # dry-run: no external Discord side effect
+    assert result["deal"] is None
+    assert db.rows["closer_deals"] == []  # no approval or deal lock before payment intent
+    assert external_calls["response"][0]["proposal"]["amount_usd"] == 3125
+    assert external_calls["discord"] == []  # no Boss RED alert before payment intent
+
+    payment_result = process_inbound_reply(
+        "We accept the $3,125 sprint proposal and are ready to pay the invoice.",
+        provider_event_id="mock-inbound-payment-evt-2",
+        email=lead["email"], lead=lead, db=db, suppression=suppression,
+        secret="d" * 40, public_url="https://example.invalid",
+        queue_response=lambda message: external_calls["response"].append(message),
+        discord_transport=lambda payload: external_calls["discord"].append(payload),
+        send_discord=False, now=1000,
+    )
+    assert payment_result["intent"] == "PAYMENT_INTENT"
+    assert payment_result["deal"]["record"]["status"] == "PAYMENT_DISCUSSED"
+    assert payment_result["deal"]["expires_at"]
+    assert payment_result["deal"]["pricing"]["final_amount_usd"] == 3125
+    assert external_calls["discord"][0]["content"] == "@everyone"
+    assert "RED" in external_calls["discord"][0]["embeds"][0]["title"]
 
     # 6. Signed NOWPayments sandbox IPN and matching PAID_CONFIRMED database state.
     secret = "n" * 40
-    ipn = {"payment_id": "mock-tx-123", "payment_status": "finished", "price_amount": 2250, "price_currency": "usd"}
+    ipn = {"payment_id": "mock-tx-123", "payment_status": "finished", "price_amount": 3125, "price_currency": "usd"}
     raw = json.dumps(ipn, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     signature = hmac.new(secret.encode(), raw, hashlib.sha512).hexdigest()
-    payment_row = {"provider_payment_id": "mock-tx-123", "status": "PAID_CONFIRMED", "amount_usd": 2250}
+    payment_row = {"provider_payment_id": "mock-tx-123", "status": "PAID_CONFIRMED", "amount_usd": 3125}
     alert = build_verified_payment_message(raw, signature, secret, payment_row)
     assert alert["content"] == "@everyone"
     assert alert["allowed_mentions"] == {"parse": ["everyone"]}
@@ -127,5 +143,5 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
 
     # No real mailer, HTTP, Supabase, or Discord client is invoked in this test.
     assert external_calls["mail"] == [lead["email"]]
-    assert len(external_calls["response"]) == 1
-    assert external_calls["discord"] == []
+    assert len(external_calls["response"]) == 2
+    assert len(external_calls["discord"]) == 1

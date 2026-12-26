@@ -145,7 +145,7 @@ def test_direct_directory_email_lead_still_runs_website_crawler():
     candidates = engine._extract(
         {
             "source": "overpass_direct",
-            "email": "contact@clinic.au",
+            "email": "contact@clinic.au", "business_category": "medical_dental", "industry": "medical_dental", "employee_count": 5,
             "url": "https://clinic.au",
             "title": "Clinic",
             "country": "AU",

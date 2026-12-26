@@ -70,8 +70,8 @@ def test_stages_mx_verified_priced_compliant_candidate():
     assert row["status"] == "READY_FOR_DISPATCH"
     assert row["contact_hints"]["mx_verified"] is True
     assert row["contact_hints"]["mx_hosts"] == ["mx.example.test"]
-    assert result["base_usd"] == 1800 and result["sprint_usd"] == 2250
-    assert result["recipient_hash"] == hashlib.sha256(b"pilot@example.test").hexdigest()
+    assert result["base_usd"] == 2500 and result["sprint_usd"] == 3125
+    assert result["recipient_hash"] == hashlib.sha256(b"info@pilot.example.test").hexdigest()
     assert "71-75 Shelton Street" in row["contact_hints"]["body_text"]
     assert "List" not in row["contact_hints"]["body_text"]
     assert "api/unsubscribe?token=" not in result["pitch"]["unsubscribe_url"]
@@ -80,11 +80,11 @@ def test_stages_mx_verified_priced_compliant_candidate():
 
 def test_suppression_blocks_staging_before_insert():
     db = FakeDB()
-    digest = email_hash("pilot@example.test")
+    digest = email_hash("info@pilot.example.test")
     db.suppression = [{"email_hash": digest}]
     with pytest.raises(LeadStagingError, match="SUPPRESSED"):
         stage_candidate_lead(
-            {"email": "pilot@example.test", "company": "Global Tech Pilot", "country": "US",
+            {"email": "info@pilot.example.test", "company": "Global Tech Pilot", "website": "https://pilot.example.test", "business_category": "software startup", "industry": "software startup", "employee_count": 8, "country": "US",
              "business_relevance_score": 0.9},
             db=db, env={"UNSUBSCRIBE_HMAC_SECRET": "s" * 40}, resolver=FakeResolver(),
         )
@@ -97,13 +97,13 @@ def test_missing_mx_fails_closed(monkeypatch):
             raise dns.resolver.NoAnswer
     with pytest.raises(LeadStagingError, match="MX_NOT_VERIFIED"):
         from core.sales_orchestrator import verify_domain_mx
-        verify_domain_mx("pilot@example.test", resolver=NoMX())
+        verify_domain_mx("info@pilot.example.test", resolver=NoMX())
 
 
 def test_duplicate_hash_claim_blocks_second_send():
     db = FakeDB()
     lead = {"lead_id": "lead-1", "campaign_key": "same-campaign",
-            "email": "pilot@example.test", "tier_label": "Autonomous AI Agent Suite",
+            "email": "info@pilot.example.test", "company": "Pilot Software Studio", "website": "https://pilot.example.test", "business_category": "software startup", "industry": "software startup", "employee_count": 8, "tier_label": "Autonomous AI Agent Suite",
             "target_budget": 2500, "country": "US", "source_reference": "https://example.test/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "legal_basis": "legitimate_interest",
@@ -132,7 +132,7 @@ def test_duplicate_hash_claim_blocks_second_send():
     assert db.ledger[0]["status"] == "SENT"
     assert "provider_message_id" in db.ledger[0]
     assert "resend_id" not in db.ledger[0]
-    assert db.ledger[0]["recipient_hash"] == email_hash("pilot@example.test")
+    assert db.ledger[0]["recipient_hash"] == email_hash("info@pilot.example.test")
 
 
 
@@ -146,7 +146,7 @@ def test_provider_accepted_email_is_not_counted_as_skipped_when_ledger_finalize_
 
     db = FinalizeFailDB()
     lead = {"lead_id": "lead-finalize", "campaign_key": "campaign-finalize",
-            "email": "pilot@example.test", "tier_label": "Autonomous AI Agent Suite",
+            "email": "info@pilot.example.test", "company": "Pilot Software Studio", "website": "https://pilot.example.test", "business_category": "software startup", "industry": "software startup", "employee_count": 8, "tier_label": "Autonomous AI Agent Suite",
             "target_budget": 2500, "country": "US", "source_reference": "https://example.test/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "legal_basis": "legitimate_interest",
@@ -182,7 +182,7 @@ def test_provider_accepted_email_with_empty_ledger_patch_response_stays_claimed_
 
     db = EmptyFinalizeDB()
     lead = {"lead_id": "lead-empty-finalize", "campaign_key": "campaign-empty-finalize",
-            "email": "pilot@example.test", "tier_label": "Autonomous AI Agent Suite",
+            "email": "info@pilot.example.test", "company": "Pilot Software Studio", "website": "https://pilot.example.test", "business_category": "software startup", "industry": "software startup", "employee_count": 8, "tier_label": "Autonomous AI Agent Suite",
             "target_budget": 2500, "country": "US", "source_reference": "https://example.test/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "legal_basis": "legitimate_interest",
