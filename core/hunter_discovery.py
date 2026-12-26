@@ -19,6 +19,7 @@ from urllib.error import URLError, HTTPError
 from core.sales_orchestrator import stage_candidate_lead, LeadStagingError
 from core.lead_gatekeeper import verify_permission, PermissionGateError
 from core.compliance_matrix import detect_jurisdiction
+from core.lead_gatekeeper import is_eligible_outreach_mailbox
 from core.outbound_dispatcher import canonical_email, email_hash, ledger_recipient_exists
 from core.prospect_research_queue import persist_research_prospects
 from core.prospect_research_queue import is_blocked_domain
@@ -108,21 +109,6 @@ def _count_hunter_jurisdictions(all_discovered):
     return jurisdictions
 
 EMAIL_RE = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
-OUTREACH_ROLE_MAILBOXES = frozenset({'owner', 'founder', 'director', 'info', 'hello', 'contact'})
-BLOCKED_OUTREACH_DOMAINS = frozenset({'mail.asana.com'})
-BLOCKED_OUTREACH_LOCAL_PREFIXES = ('no-reply', 'noreply', 'donotreply', 'do-not-reply', 'billing', 'accounts', 'invoice', 'invoices', 'remittance')
-
-def _eligible_outreach_mailbox(email: str) -> bool:
-    raw = str(email or '').strip().lower()
-    if raw.count('@') != 1:
-        return False
-    local, domain = raw.rsplit('@', 1)
-    if domain in BLOCKED_OUTREACH_DOMAINS:
-        return False
-    if any(local.startswith(prefix) for prefix in BLOCKED_OUTREACH_LOCAL_PREFIXES):
-        return False
-    role = re.sub(r'\d+$', '', local)
-    return role in OUTREACH_ROLE_MAILBOXES
 STATIC_ASSET_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js'}
 CONTACT_PATHS = ("", "/about", "/about-us", "/company", "/corporate", "/contact", "/contact-us", "/legal", "/terms", "/privacy", "/team", "/get-in-touch", "/imprint", "/registered-office")
 LEGAL_ENTITY_PATTERNS = (
