@@ -6,7 +6,7 @@ import dns.resolver
 from core.compliance_matrix import evaluate_compliance
 from core.outbound_dispatcher import canonical_email,email_hash,ledger_recipient_exists
 from core.lead_gatekeeper import verify_permission, PermissionGateError
-from core.pricing_engine import quote as price_quote
+from core.pricing_engine import quote as price_quote, quote_range as price_range
 REGISTERED_UK_OFFICE="71-75 Shelton Street, Covent Garden, London, WC2H 9JQ, United Kingdom"
 UNSUBSCRIBE_BASE="https://ummehiba-agency-hq.vercel.app/api/unsubscribe"
 logger=logging.getLogger(__name__)
@@ -33,7 +33,7 @@ def _unsubscribe_url(email:str,secret:str)->str:
     if len(secret.encode())<32: raise LeadStagingError("UNSUBSCRIBE_HMAC_SECRET_TOO_SHORT")
     token=hmac.new(secret.encode(),canonical_email(email).encode(),hashlib.sha256).hexdigest()
     return f"{UNSUBSCRIBE_BASE}?email={quote(canonical_email(email))}&token={token}"
-def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False,corporate_subscriber_verified:bool=False,public_business_context:bool=True,public_founder_context:bool=False,website:str|None=None,website_crawl_evidence:dict|None=None,contact_name:str|None=None,base_price_usd:int|None=None,sprint_price_usd:int|None=None)->dict:
+def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_basis:str,relevance:float=0.9,pitch_variant:str|None=None,legal_basis:str="consent",transparency_notice:bool=False,corporate_subscriber_verified:bool=False,public_business_context:bool=True,public_founder_context:bool=False,website:str|None=None,website_crawl_evidence:dict|None=None,contact_name:str|None=None,base_price_usd:int|None=None,sprint_price_usd:int|None=None,base_price_range:tuple[int,int|None]|None=None,sprint_price_range:tuple[int,int|None]|None=None)->dict:
     canonical=canonical_email(email); unsubscribe=_unsubscribe_url(canonical,secret)
     portfolio_url="https://ummehiba-agency-hq.vercel.app"
     variants = {
@@ -63,9 +63,14 @@ def build_compliant_pitch(*,email:str,company:str,country:str,secret:str,lia_bas
         observation = f"We found your public website at {website}; we have not run a full technical or conversion audit."
     elif public_business_context:
         observation = "I am reaching out based on your public business listing; I have not assumed that you need a new website or claimed to have audited your systems."
-    price_line = ""
+    price_line = "Our projects start from $1,000 USD."
     if base_price_usd is not None and sprint_price_usd is not None:
-        price_line = f"Our standard scope for this service starts at ${int(base_price_usd):,}; a priority sprint starts at ${int(sprint_price_usd):,}. Final pricing depends on the agreed deliverables."
+        def display_range(bounds):
+            low, high = bounds
+            return f"${int(low):,}+" if high is None else f"${int(low):,}–${int(high):,}"
+        standard = display_range(base_price_range or (int(base_price_usd), None))
+        priority = display_range(sprint_price_range or (int(sprint_price_usd), None))
+        price_line += f" For this scope, standard delivery is {standard}; a priority sprint is {priority} (1.25×). Final pricing depends on the agreed deliverables."
     compliance={"email":canonical,"client_country":country,"lia_basis":lia_basis,"legal_basis":legal_basis,"corporate_subscriber_verified":corporate_subscriber_verified,"business_relevance_score":relevance,
       "public_business_context":public_business_context,"public_founder_context":public_founder_context,"subject":subject,"subject_is_truthful":True,"unsubscribe_functional":True}
     ok,jurisdiction,_headers,reason=evaluate_compliance(compliance,postal_address=REGISTERED_UK_OFFICE)
@@ -115,7 +120,7 @@ def stage_candidate_lead(candidate:dict,*,db,env:dict,resolver=None)->dict:
       website=candidate.get("website"),
       website_crawl_evidence=candidate.get("website_crawl_evidence"),
       contact_name=candidate.get("contact_name"),
-      base_price_usd=base,sprint_price_usd=sprint)
+      base_price_usd=base,sprint_price_usd=sprint,base_price_range=price_range(tier),sprint_price_range=price_range(tier,sprint=True))
     hints={"email":email,"mx_verified":True,"mx_hosts":mx_hosts,"outbound_approved":True,**({"is_permission_verified": True} if candidate.get("is_permission_verified") is True else {}),"subject":pitch["subject"],
       "body_text":pitch["body_text"],"body_html":pitch["body_html"],"business_relevance_score":pitch["compliance"]["business_relevance_score"],
       "lia_basis":pitch["compliance"]["lia_basis"],"public_business_context":bool(candidate.get("public_business_context")),"public_founder_context":bool(candidate.get("public_founder_context")),

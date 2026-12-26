@@ -13,7 +13,7 @@ def test_non_gmail_plus_is_preserved():
 def test_all_six_tiers_and_floor():
     assert len(TIERS) == 6
     assert quote("starter") == 1000
-    assert quote("professional", sprint=True) == 3125
+    assert quote("professional", sprint=True) == 2250
 
 def test_unknown_tier_rejected():
     try: quote("unknown")

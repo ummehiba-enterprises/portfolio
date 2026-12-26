@@ -58,7 +58,7 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
         "lead_id": "pilot-lead-1",
         "campaign_key": "pilot-campaign-1",
         "email": lead["email"],
-        "tier_label": "Autonomous AI Agent Suite", "target_budget": 2500, "country": "US",
+        "tier_label": "Autonomous AI Agent Suite", "target_budget": 1800, "country": "US",
         "source_reference": "https://example.com/contact", "public_business_context": True,
         "corporate_subscriber_verified": True, "legal_basis": "legitimate_interest",
         "lia_purpose": "B2B software development services outreach",
@@ -106,20 +106,20 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
         now=1000,
     )
     assert result["intent"] == "PRICING_NEGOTIATION"
-    assert result["proposal"]["base_amount_usd"] == 2500
-    assert result["proposal"]["amount_usd"] == 3125
+    assert result["proposal"]["base_amount_usd"] == 1800
+    assert result["proposal"]["amount_usd"] == 2250
     assert result["response_queued"] is True
     assert result["deal"]["expires_at"]
     assert db.rows["closer_deals"][0]["status"] == "DEAL_LOCKED"
-    assert external_calls["response"][0]["proposal"]["amount_usd"] == 3125
+    assert external_calls["response"][0]["proposal"]["amount_usd"] == 2250
     assert external_calls["discord"] == []  # dry-run: no external Discord side effect
 
     # 6. Signed NOWPayments sandbox IPN and matching PAID_CONFIRMED database state.
     secret = "n" * 40
-    ipn = {"payment_id": "mock-tx-123", "payment_status": "finished", "price_amount": 3125, "price_currency": "usd"}
+    ipn = {"payment_id": "mock-tx-123", "payment_status": "finished", "price_amount": 2250, "price_currency": "usd"}
     raw = json.dumps(ipn, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     signature = hmac.new(secret.encode(), raw, hashlib.sha512).hexdigest()
-    payment_row = {"provider_payment_id": "mock-tx-123", "status": "PAID_CONFIRMED", "amount_usd": 3125}
+    payment_row = {"provider_payment_id": "mock-tx-123", "status": "PAID_CONFIRMED", "amount_usd": 2250}
     alert = build_verified_payment_message(raw, signature, secret, payment_row)
     assert alert["content"] == "@everyone"
     assert alert["allowed_mentions"] == {"parse": ["everyone"]}
