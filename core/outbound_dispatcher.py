@@ -331,10 +331,10 @@ def _unsubscribe(email:str,secret:str,base_url:str)->str:
 
 def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=time.sleep, now=None, budget=MAX_PER_RUN, force_smtp=False, resend_circuit_open=False) -> dict:
     """Send Closer responses before cold outreach; malformed/legacy rows stay queued."""
-    if budget <= 0: return {"sent": 0, "skipped": 0, "errors": []}
+    if budget <= 0: return {"sent": 0, "skipped": 0, "errors": [], "message_ids": []}
     current = now or _now()
     rows = db.request("outbound_delivery_ledger", query="select=id,recipient_email,recipient_hash,subject,text,html,metadata,created_at&status=eq.QUEUED&order=created_at.asc&limit="+str(min(budget, MAX_PER_RUN)))
-    sent = 0; skipped = 0; errors = []; provider_circuit_open = False
+    sent = 0; skipped = 0; errors = []; message_ids = []; provider_circuit_open = False
     gmail_primary = _gmail_smtp_configured(env) and mailer is None
     sender = mailer or (_send_gmail_smtp if gmail_primary else _send_smtp if force_smtp or (not env.get("RESEND_API_KEY") and _smtp_configured(env)) else _send_resend if env.get("RESEND_API_KEY") else _send_smtp)
     for row in rows:
@@ -386,6 +386,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
                 provider=provider_used,
                 message_id=message_id,
             )
+            message_ids.append(message_id)
             sent += 1; current = _now()
             if sent < budget: sleep(MIN_GAP_SECONDS); current = _now()
         except Exception as exc:
@@ -401,7 +402,7 @@ def consume_queued_replies(*, db: SupabaseREST, env: dict, mailer=None, sleep=ti
                 provider_circuit_open = True
                 errors.append("PROVIDER_CIRCUIT_OPEN")
                 break
-    return {"sent":sent,"skipped":skipped,"errors":errors,"provider_circuit_open":provider_circuit_open}
+    return {"sent":sent,"skipped":skipped,"errors":errors,"provider_circuit_open":provider_circuit_open,"message_ids":message_ids}
 
 def _emit_dispatch_telemetry(summary: dict, env: dict) -> bool:
     webhook = env.get("DISCORD_BOSS_WEBHOOK_URL") or env.get("DISCORD_BOSS_WEBHOOK")
@@ -450,6 +451,7 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
     if bounce and hard/len(bounce)>=0.02: return {"sent":0,"skipped":len(candidates),"reason":"HARD_BOUNCE_CIRCUIT_OPEN"}
     reply_result = consume_queued_replies(db=db, env=env, mailer=mailer, sleep=sleep, now=current, budget=min(MAX_PER_RUN, MAX_PER_24H-len(recent)), force_smtp=force_smtp, resend_circuit_open=bool(provider_circuit_reason))
     sent += reply_result["sent"]; skipped += reply_result["skipped"]; errors.extend(reply_result["errors"])
+    resend_ids.extend(reply_result.get("message_ids", []))
     if reply_result.get("provider_circuit_open"):
         summary={"sent":sent,"skipped":skipped+len(candidates),"errors":errors+["PROVIDER_CIRCUIT_OPEN"],"resend_message_ids":resend_ids,"run_id":run_id,"replies_sent":reply_result["sent"],"cold_sent":0,"bounce_rate":(hard/len(bounce)) if bounce else 0.0,"status":"PROVIDER_CIRCUIT_OPEN","provider_circuit_open":True,"staged_this_run":staged_this_run,"inspected":inspected,"eligible":0,"rejected":rejected,"rejection_reasons":rejection_reasons}
         summary["telemetry_persisted"] = _emit_dispatch_telemetry(summary, env)

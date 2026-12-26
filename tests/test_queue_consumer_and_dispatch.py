@@ -25,6 +25,7 @@ def test_priority_reply_dispatch_and_queued_to_sent_transition():
     db=QueueDB([row(1,"buyer@example.com")]); calls=[]
     result=consume_queued_replies(db=db,env=env(),mailer=lambda candidate,headers,environment:(calls.append(candidate) or "provider-123"),sleep=lambda _:None)
     assert result["sent"]==1 and calls[0]["email"]=="buyer@example.com"
+    assert result["message_ids"] == ["provider-123"]
     assert len(db.patches)==2
     assert db.patches[0][1]=={"status":"CLAIMED"}
     assert db.patches[1][1]["status"]=="SENT"
@@ -34,6 +35,7 @@ def test_reply_budget_never_exceeds_two_and_leaves_remaining_for_cold_stage():
     db=QueueDB([row(1,"a@example.com"),row(2,"b@example.com"),row(3,"c@example.com")]); calls=[]
     result=consume_queued_replies(db=db,env=env(),mailer=lambda c,h,e:(calls.append(c) or "msg"),sleep=lambda _:None,budget=2)
     assert result["sent"]==2 and len(calls)==2 and len(db.patches)==4
+    assert result["message_ids"] == ["msg", "msg"]
 
 def test_suppression_filters_queued_reply():
     email="stop@example.com"; db=QueueDB([row(1,email)],[{"email_hash":email_hash(email)}]); calls=[]
