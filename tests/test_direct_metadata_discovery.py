@@ -34,9 +34,10 @@ class FakeDB:
                 for row in self.ledger:
                     if "status=eq.CLAIMED" in query and row.get("status") != "CLAIMED":
                         continue
+                    matches_id = bool(row.get("id")) and f"id=eq.{row['id']}" in query
                     matches_recipient = bool(row.get("recipient_hash")) and f"recipient_hash=eq.{row['recipient_hash']}" in query
                     matches_campaign = bool(row.get("campaign_key")) and f"campaign_key=eq.{row['campaign_key']}" in query
-                    if matches_recipient or matches_campaign:
+                    if matches_id or matches_recipient or matches_campaign:
                         row.update(body or {})
                         updated.append(dict(row))
                 return updated
