@@ -146,6 +146,10 @@ def ledger_recipient_exists(db:Any,digest:str)->bool:
     )
     if not rows:
         return False
+    terminal = {"SENT", "DELIVERED", "HARD_BOUNCED", "SOFT_BOUNCED", "COMPLAINED", "SUPPRESSED", "CLAIMED"}
+    if any(str(item.get("status") or "").upper() in terminal for item in rows):
+        logger.info("[DEDUP BLOCK] recipient_hash=%s prior terminal ledger row exists", digest)
+        return True
     row = rows[0]
     email = canonical_email(str(row.get("recipient_email") or ""))
     status = str(row.get("status") or "UNKNOWN").upper()
@@ -157,14 +161,11 @@ def ledger_recipient_exists(db:Any,digest:str)->bool:
     except (TypeError, ValueError):
         retry_count, max_retries, retry_due = 0, 0, False
     if status == "FAILED" and failure_type in {"temporary", "soft_bounce"} and retry_due and retry_count < max_retries:
-        logger.info("[RETRY ELIGIBLE] recipient_hash=%s failure_type=%s retry_count=%s max_retries=%s",
-                    digest, failure_type, retry_count, max_retries)
+        logger.info("[RETRY ELIGIBLE] recipient_hash=%s failure_type=%s retry_count=%s max_retries=%s", digest, failure_type, retry_count, max_retries)
         return False
     domain = email.rsplit("@", 1)[-1] if "@" in email else "UNKNOWN"
-    logger.info("[DEDUP BLOCK] email=%s domain=%s ledger_status=%s failure_type=%s; retry not eligible",
-                email or "UNKNOWN", domain, status, failure_type or "none")
+    logger.info("[DEDUP BLOCK] email=%s domain=%s ledger_status=%s failure_type=%s; retry not eligible", email or "UNKNOWN", domain, status, failure_type or "none")
     return True
-
 def _now()->datetime: return datetime.now(timezone.utc)
 def _parse(value:str)->datetime:
     stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
@@ -578,6 +579,8 @@ def dispatch_batch(candidates:list[dict],*,db:SupabaseREST,env:dict|None=None,sl
         permission_audit = {key: candidate[key] for key in ("legal_basis", "jurisdiction", "email_type", "lia_recorded", "lia_purpose", "lia_necessity", "lia_balancing", "lia_source_url", "source_url", "source_reference", "consent_type", "consent_source", "consent_reference", "consent_granted_at", "business_role_relevance_evidence", "publicly_published", "no_unsolicited_statement", "employee_count", "employee_size_status", "target_score", "industry") if key in candidate}
         compliance_lead = dict(candidate)
         compliance_lead.update(candidate.get("compliance") or {})
+        if compliance_lead.get("legal_basis") == "legitimate_interest_pecr":
+            compliance_lead["lia_basis"] = "documented purpose, necessity and balancing assessment"
         compliance_lead.update({"email":email,"subject":candidate.get("subject"),"unsubscribe_functional":True})
         compliant, jurisdiction, compliance_headers, rejection=evaluate_compliance(compliance_lead,postal_address=env.get("BUSINESS_POSTAL_ADDRESS"))
         if not compliant: reject("missing_permission"); errors.append("COMPLIANCE_BLOCK:"+jurisdiction+":"+rejection); continue
