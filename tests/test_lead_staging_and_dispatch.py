@@ -57,9 +57,10 @@ class FakeDB:
 def test_stages_mx_verified_priced_compliant_candidate():
     db = FakeDB()
     result = stage_candidate_lead(
-        {"email": "Pilot@Example.test", "company": "Global Tech Pilot", "country": "US",
-         "tier_key": "professional", "business_relevance_score": 0.9,
-         "source_reference": "https://example.test/contact", "public_business_context": True,
+        {"email": "info@pilot.example.test", "company": "Global Tech Pilot", "website": "https://pilot.example.test",
+         "business_category": "software startup", "industry": "software startup", "employee_count": 8,
+         "country": "US", "tier_key": "professional", "business_relevance_score": 0.9,
+         "source_reference": "https://pilot.example.test/contact", "public_business_context": True,
          "corporate_subscriber_verified": True,
          "lia_purpose": "B2B software development services outreach",
          "lia_necessity": "Published business email is the available direct professional contact channel",

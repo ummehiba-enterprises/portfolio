@@ -54,7 +54,11 @@ class FakeDB:
                 self.ledger[0].update(body or {})
                 return [self.ledger[0]]
             if "recipient_hash=eq." in query:
-                return self.ledger
+                rows = self.ledger
+                if "status=in.(" in query:
+                    allowed = set(query.split("status=in.(", 1)[1].split(")", 1)[0].split(","))
+                    rows = [row for row in rows if row.get("status") in allowed]
+                return rows
             return []
         if table == "outbound_provider_events":
             if method == "POST":
@@ -178,3 +182,22 @@ def test_gmail_inbox_does_not_connect_without_credentials():
     )
     assert result["status"] == "NOT_CONFIGURED"
     assert calls == []
+
+
+def test_gmail_delivered_dsn_can_upgrade_a_previous_soft_bounce():
+    raw = _dsn_message(action="delivered", status="2.0.0")
+
+    def factory(host, port):
+        return FakeIMAP(host, port, [raw])
+
+    db = FakeDB()
+    db.ledger[0]["status"] = "SOFT_BOUNCED"
+    result = process_gmail_inbox(
+        db=db,
+        env={"GMAIL_USER": "sender@gmail.com", "GMAIL_APP_PASSWORD": "test-app-password"},
+        imap_factory=factory,
+    )
+
+    assert result["delivered_dsns"] == 1
+    assert db.ledger[0]["status"] == "DELIVERED"
+    assert db.events[0]["event_type"] == "gmail.dsn.delivered"

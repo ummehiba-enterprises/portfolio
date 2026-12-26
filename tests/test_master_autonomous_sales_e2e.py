@@ -40,6 +40,7 @@ def test_master_autonomous_sales_lifecycle_is_fully_mocked():
 
     # 1. Synthetic global lead discovery and ingestion.
     lead = {
+        "id": "a0c2b4d6-8e10-4f12-9a34-bc56de789012",
         "company": "Acme Pilot Corp",
         "email": "info@example.com", "website": "https://example.com", "business_category": "software startup", "industry": "software startup", "employee_count": 8,
         "tier_key": "professional",

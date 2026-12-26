@@ -89,7 +89,7 @@ def _get_ledger_for_dsn(db, recipient: str, original_message_id: str):
         "outbound_delivery_ledger",
         query="select=id,provider,provider_message_id,recipient_hash,recipient_email,status"
               "&recipient_hash=eq." + quote(digest, safe="")
-              + "&provider=eq.gmail_smtp&status=in.(SENT,DELIVERED)"
+              + "&provider=eq.gmail_smtp&status=in.(SENT,DELIVERED,SOFT_BOUNCED)"
               + "&order=sent_at.desc&limit=10",
     )
     for row in rows or []:
