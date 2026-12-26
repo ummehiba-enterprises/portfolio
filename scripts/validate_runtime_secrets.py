@@ -6,6 +6,7 @@ payments, or database writes are sent.
 """
 from __future__ import annotations
 
+import imaplib
 import json
 import os
 import re
@@ -23,6 +24,7 @@ REQUIRED_QUEUE_STATUSES = {
     "QUALIFIED",
     "NO_WEBSITE",
     "NO_PUBLIC_CONTACT",
+    "NO_ELIGIBLE_CONTACT",
     "OUTREACH_READY",
     "ARCHIVED",
 }
@@ -99,6 +101,34 @@ def report_queue_constraint(base_url: str, key: str) -> bool:
     return valid
 
 
+
+
+def gmail_imap_probe(user: str, password: str, host: str = "imap.gmail.com",
+                     port: int = 993, imap_factory=None) -> bool:
+    """Verify Gmail IMAP authentication and INBOX access without reading or mutating messages."""
+    if not email_ok(user) or not password:
+        return False
+    factory = imap_factory or imaplib.IMAP4_SSL
+    mailbox = None
+    try:
+        mailbox = factory(host, int(port))
+        status, _ = mailbox.login(user, password)
+        if status != "OK":
+            return False
+        status, _ = mailbox.select("INBOX", readonly=True)
+        if status != "OK":
+            return False
+        status, _ = mailbox.search(None, "UNSEEN")
+        return status == "OK"
+    except (OSError, imaplib.IMAP4.error, TimeoutError, ValueError):
+        return False
+    finally:
+        if mailbox is not None:
+            try:
+                mailbox.logout()
+            except Exception:
+                pass
+
 def main() -> int:
     ok = True
     values = {name: os.getenv(name, "").strip() for name in (
@@ -158,6 +188,16 @@ def main() -> int:
         "optional; Resend provider is available" if resend_ok else
         "missing Gmail app password",
     )
+    if gmail_ok:
+        imap_ok = gmail_imap_probe(values["GMAIL_USER"], values["GMAIL_APP_PASSWORD"],
+                                   os.getenv("GMAIL_IMAP_HOST", "imap.gmail.com"),
+                                   int(os.getenv("GMAIL_IMAP_PORT", "993")))
+        ok &= report("GMAIL_IMAP_INBOX", imap_ok,
+                     "authenticated; INBOX readable; unread count checked without fetching messages" if imap_ok else
+                     "IMAP authentication or INBOX access failed")
+    else:
+        report("GMAIL_IMAP_INBOX", False, "not checked; Gmail credentials unavailable")
+
     ok &= report(
         "RESEND_API_KEY",
         resend_ok or gmail_ok,
