@@ -148,7 +148,7 @@ def test_gmail_primary_does_not_require_resend_key(capsys):
         assert validator.main() == 0
         imap_probe.assert_called_once_with("ummehiba290@gmail.com", "GMAIL_APP_PASSWORD_SENTINEL", "imap.gmail.com", 993)
     output = capsys.readouterr().out
-    assert "PASS EMAIL_PROVIDER: Gmail SMTP primary credentials valid" in output
+    assert "PASS EMAIL_PROVIDER: Gmail SMTP and IMAP credentials present" in output
     assert "PASS RESEND_API_KEY: optional; Gmail SMTP is primary" in output
     assert "PASS SENDER_EMAIL_RESOLUTION" in output
 
