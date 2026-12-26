@@ -145,6 +145,9 @@ def _process_dsn(db, report: dict, raw: bytes) -> str:
             query="id=eq." + quote(str(ledger["id"]), safe=""),
             body={
                 "status": ledger_status,
+                "failure_type": "hard_bounce" if ledger_status == "HARD_BOUNCED" else "soft_bounce" if ledger_status == "SOFT_BOUNCED" else None,
+                "max_retries": 0 if ledger_status == "HARD_BOUNCED" else 1 if ledger_status == "SOFT_BOUNCED" else 0,
+                "next_retry_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 72 * 3600)) if ledger_status == "SOFT_BOUNCED" else None,
                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "error_details": {
                     "source": "gmail_dsn",
