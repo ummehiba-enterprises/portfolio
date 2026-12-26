@@ -166,6 +166,14 @@ def main()->int:
         result["gmail_inbox_status"] = str(inbox_result.get("status") or "UNKNOWN")
         result["gmail_unseen_count"] = int(inbox_result.get("unseen", 0) or 0)
         result["gmail_latest_messages_fetched"] = int(inbox_result.get("latest_messages_fetched", 0) or 0)
+        resend_failures = db.request(
+            "outbound_delivery_ledger",
+            query="select=failure_type&provider=eq.resend&status=in.(FAILED,HARD_BOUNCED,SOFT_BOUNCED)&limit=1000",
+        )
+        from collections import Counter
+        result["resend_failure_audit"] = dict(Counter(
+            str(item.get("failure_type") or "unclassified") for item in (resend_failures or [])
+        ))
         delivery_statuses = []
         for message_id in result.get("resend_message_ids", []):
             rows = db.request(
