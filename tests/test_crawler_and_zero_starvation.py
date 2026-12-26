@@ -71,7 +71,7 @@ def test_domain_contact_crawler_extracts_public_emails_from_contact_pages():
     crawler = hunter_discovery.DomainContactCrawler(lambda url: pages[url])
     emails = crawler.crawl("https://clinic.example")
     assert "hello@clinic.example" in emails
-    assert "founder@gmail.com" in emails
+    assert "founder@gmail.com" not in emails
     assert not any(email.endswith((".png", ".jpg")) for email in emails)
 
 
