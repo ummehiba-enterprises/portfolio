@@ -154,6 +154,7 @@ def _counts_from_output(output: str) -> dict:
             "bounces": int(dispatch.get("bounced_count", 0) or 0),
             "replies_received": int(dispatch.get("replies_received", dispatch.get("inbound_replies_handled", 0)) or 0),
             "gmail_inbox_status": str(dispatch.get("gmail_inbox_status") or "UNKNOWN"),
+            "resend_failure_audit": dict(dispatch.get("resend_failure_audit") or {}),
             "partial": (discovery.get("reason") not in (None, "TARGET_REACHED", "QUEUE_SUFFICIENT")
                         or bool(dispatch.get("errors")) or int(dispatch.get("skipped", 0) or 0) > 0),
         }
