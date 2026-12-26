@@ -82,7 +82,7 @@ def test_hunter_email_regex_and_founder_address():
     db = FakeDB()
     sample = "Contact contact@domain.com; founder founder@gmail.com; assets logo@2x.png and style@3x.jpg"
     engine = hunter_discovery.HunterDiscoveryEngine(db=db, env={}, http_get=lambda _url: sample)
-    rows = engine._extract({"url": "https://domain.com", "title": "Domain Co", "source": "serpapi", "business_category": "software startup", "employee_count": 10})
+    rows = engine._extract({"url": "https://domain.com", "title": "Domain Co", "source": "serpapi", "business_category": "b2b_saas", "industry": "b2b_saas", "employee_count": 10})
     found = {row["email"] for row in rows}
     assert "contact@domain.com" in found
     assert "founder@gmail.com" not in found
@@ -182,9 +182,9 @@ def test_sandbox_dispatch_ledger_assertions(monkeypatch):
            "BUSINESS_POSTAL_ADDRESS": "71-75 Shelton Street, Covent Garden, London, WC2H 9JQ, United Kingdom"}
     candidates = []
     for index in range(2):
-        candidates.append({"email": f"buyer{index}@example.com", "tier_label": "Custom Web Platform MVP",
-            "target_budget": 1500, "country": "US", "industry": "small agency", "employee_count": 10,
-            "source_reference": "https://example.com/contact",
+        candidates.append({"email": f"info@buyer{index}.com", "tier_label": "Custom Web Platform MVP",
+            "target_budget": 1500, "country": "US", "website": f"https://buyer{index}.com", "business_category": "small agency", "industry": "small agency", "employee_count": 10,
+            "source_reference": "https://buyer0.com/contact",
             "public_business_context": True, "corporate_subscriber_verified": True,
             "corporate_registry_verified": True,
             "corporate_registry_url": "https://find-and-update.company-information.service.gov.uk/company/12345678",
