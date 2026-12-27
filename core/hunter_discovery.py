@@ -430,6 +430,10 @@ class OverpassDirectEmailExtractor:
             f'nwr(around:{radius},{lat},{lon})[amenity~"^(clinic|dentist|doctors|hospital)$"]["contact:email"];'
             f'nwr(around:{radius},{lat},{lon})[office~"^(estate_agent|company|logistics|it)$"]["email"];'
             f'nwr(around:{radius},{lat},{lon})[shop~"^(beauty|car_repair|furniture)$"]["contact:email"];'
+            # Public official websites are useful crawl seeds even when OSM has no email tag.
+            f'nwr(around:{radius},{lat},{lon})[office]["website"];'
+            f'nwr(around:{radius},{lat},{lon})[shop]["website"];'
+            f'nwr(around:{radius},{lat},{lon})[amenity~"^(clinic|dentist|doctors|restaurant|cafe|beauty_salon|car_rental)$"]["website"];'
             f');out center tags 120;')
 
     @staticmethod
@@ -439,23 +443,31 @@ class OverpassDirectEmailExtractor:
             tags = element.get("tags") or {}
             raw = tags.get("contact:email") or tags.get("email") or ""
             if not isinstance(raw, str):
+                raw = ""
+            kind, element_id = element.get("type"), element.get("id")
+            if kind not in {"node", "way", "relation"} or not element_id:
                 continue
+            name = tags.get("name") or tags.get("brand")
+            if not name:
+                continue
+            website = tags.get("contact:website") or tags.get("website") or ""
+            category = tags.get("shop") or tags.get("office") or tags.get("amenity") or "local_services"
+            emails = []
             for item in re.split(r"[;,]", raw):
                 email = canonical_email(item.strip())
-                if not EMAIL_RE.fullmatch(email):
-                    continue
-                kind, element_id = element.get("type"), element.get("id")
-                if kind not in {"node", "way", "relation"} or not element_id:
-                    continue
-                name = tags.get("name") or tags.get("brand")
-                if not name:
-                    continue
-                website = tags.get("contact:website") or tags.get("website") or ""
+                if EMAIL_RE.fullmatch(email):
+                    emails.append(email)
+            # Website-only records are research seeds; the official-site crawler
+            # must find a published contact address before the lead can proceed.
+            if not emails and not website:
+                continue
+            for email in emails or [""]:
                 output.append({
                     "url": website, "email": email, "title": str(name)[:160],
                     "snippet": f"Public OSM commercial metadata in {region}",
                     "source": "overpass_direct", "public_listing": True,
                     "country": country, "region": region,
+                    "business_category": category, "industry": category,
                     "commercial_without_website": not bool(website),
                     "source_reference": f"https://www.openstreetmap.org/{kind}/{element_id}",
                 })
