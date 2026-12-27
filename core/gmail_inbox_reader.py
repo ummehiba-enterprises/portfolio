@@ -297,7 +297,10 @@ def process_gmail_inbox(*, db, env: dict, imap_factory=None, closer_post=None, m
         unseen_ids = set((unseen_data[0] or b"").split())
         all_ids = (all_data[0] or b"").split()
         latest_ids = all_ids[-5:]
-        process_ids = [sequence for sequence in latest_ids if sequence in unseen_ids]
+        # Inspect the latest five even when another client already marked them read.
+        # DSN and reply handlers are idempotent, so read-only polling can safely
+        # reconcile delivery evidence without changing Gmail flags.
+        process_ids = set(latest_ids)
         result["status"] = "CONNECTED"
         result["unseen"] = len(unseen_ids)
         result["latest_messages_fetched"] = 0

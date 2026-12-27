@@ -67,6 +67,7 @@ def _persist_telemetry(db, payload: dict) -> bool:
         "emails_delivered_count": int(payload.get("delivered_count", 0) or 0),
         "emails_bounced_count": int(payload.get("bounces", 0) or 0),
         "replies_received_count": int(payload.get("replies_received", 0) or 0),
+        "gmail_inbox_status": str(payload.get("gmail_inbox_status") or "UNKNOWN").upper(),
         "duration_ms": int(payload.get("duration_ms", 0) or 0),
         "discovered": payload["discovered"],
         "rejected": payload["rejected"],
