@@ -156,3 +156,50 @@ def test_duplicate_recipient_in_delivery_ledger_is_dropped():
     assert result["sent"] == 0
     assert "ALREADY_DISPATCHED_IN_LEDGER" in result["errors"]
     assert not sent
+
+
+def test_load_candidates_preserves_business_context_for_target_gate():
+    from core.outbound_dispatcher import load_candidates
+    from core.lead_gatekeeper import validate_lead_compliance
+
+    class QueueDB:
+        def request(self, table, *, method="GET", query="", body=None, prefer="return=representation"):
+            if table == "platform_leads":
+                return [{
+                    "id": "lead-limo-1", "title": "Manhattan VIP Limo",
+                    "canonical_email": "info@manhattanviplimo.com",
+                    "tier_key": "professional", "tier_label": "Autonomous AI Agent Suite",
+                    "recommended_quote_usd": 2500, "client_country": "US",
+                    "contact_hints": {
+                        "email": "info@manhattanviplimo.com",
+                        "website": "https://manhattanviplimo.com",
+                        "source_reference": "https://manhattanviplimo.com/contact",
+                        "source_url": "https://manhattanviplimo.com/contact",
+                        "mx_verified": True, "mx_hosts": ["mx.example.test"],
+                        "outbound_approved": True, "unsubscribe_functional": True,
+                        "subject": "A relevant business proposal",
+                        "body_text": "A short relevant proposal.",
+                        "body_html": "<p>A short relevant proposal.</p>",
+                        "legal_basis": "can_spam_compliant", "jurisdiction": "US",
+                        "public_business_context": True, "publicly_published": True,
+                        "no_unsolicited_statement": True, "business_relevance_score": 0.8,
+                        "business_category": "business services",
+                        "website_crawl_evidence": {"page_evidence": [
+                            {"kind": "home", "text": "NYC limousine service and transportation company."},
+                            {"kind": "about", "text": "Manhattan VIP Limo provides airport limo service and corporate transportation."},
+                        ]},
+                    },
+                }]
+            if table == "outbound_delivery_ledger":
+                return []
+            if table == "suppression_list":
+                return []
+            return []
+
+    candidates = load_candidates(QueueDB(), discover=False)
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert candidate["company"] == "Manhattan VIP Limo"
+    assert "limousine service" in candidate["about_text"].lower()
+    ok, reason = validate_lead_compliance(candidate, set())
+    assert ok, reason
