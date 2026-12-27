@@ -124,3 +124,18 @@ def test_auto_replenishment_stages_four_mx_verified_hash_deduped_leads(monkeypat
     assert len(db.leads) == 4
     assert all(row["status"] == "READY_FOR_DISPATCH" for row in db.leads)
     assert all(row["recommended_quote_usd"] >= 1000 for row in db.leads)
+
+
+def test_overpass_website_only_business_becomes_official_site_crawl_seed():
+    rows = hunter_discovery.OverpassDirectEmailExtractor.parse({
+        "elements": [{
+            "type": "node", "id": 12345,
+            "tags": {"name": "Neighbourhood Dental", "amenity": "clinic",
+                     "website": "https://neighbourhood-dental.example"},
+        }]
+    }, region="Sydney", country="AU")
+    assert len(rows) == 1
+    assert rows[0]["email"] == ""
+    assert rows[0]["url"] == "https://neighbourhood-dental.example"
+    assert rows[0]["business_category"] == "clinic"
+    assert rows[0]["source"] == "overpass_direct"

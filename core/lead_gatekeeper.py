@@ -251,12 +251,14 @@ TARGET_HIGH_TERMS = (
     "roofer", "tradesperson", "small agency", "marketing agency", "design agency",
     "medical_dental", "property_real_estate", "local_services", "professional_services",
     "hospitality", "healthcare", "real estate", "property management",
+    "limo service", "limousine", "memorial center", "monument", "stone engraving",
 )
 TARGET_MEDIUM_TERMS = (
     "startup", "start-up", "ecommerce", "e-commerce", "shopify", "consultant",
     "consultancy", "professional services", "software startup",
     "b2b_saas", "saas", "ecommerce", "e-commerce", "logistics_supply_chain",
     "it_services", "software_development", "cybersecurity",
+    "ip phone services", "voip provider", "software development company",
 )
 TARGET_LOW_TERMS = (
     "bank", "banking", "insurance", "insurer", "government", "council", "energy supplier", "energy provider", "utility company",
@@ -335,7 +337,11 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
         reasons.append("EMPLOYEES_OUTSIDE_TARGET_BAND" if employees < 100 else "EMPLOYEES_100_PLUS")
     if revenue is not None and revenue >= 5_000_000:
         reasons.append("REVENUE_5M_PLUS")
-    hard_block = bool(reasons)
+    # Unknown company size is a research uncertainty, not proof of a large
+    # enterprise. Keep strong-fit prospects in the qualified pool while retaining
+    # the explicit unknown marker. Verified out-of-band size/revenue remains a hard block.
+    hard_reasons = [reason for reason in reasons if reason != "EMPLOYEE_COUNT_UNVERIFIED"]
+    hard_block = bool(hard_reasons)
     score = "low" if hard_block or not (high or medium) else ("high" if high else "medium")
     if employees is None:
         size_status = "unknown"
@@ -350,7 +356,7 @@ def evaluate_target_market(candidate: dict[str, Any]) -> dict[str, Any]:
                 category or "unknown", score, size_status,
                 revenue if revenue is not None else "unknown", ",".join(reasons) or "none")
     return {
-        "target_score": score, "target_match": not hard_block and score != "low" and size_status == "target",
+        "target_score": score, "target_match": not hard_block and score != "low" and size_status in {"target", "unknown"},
         "target_hard_block": hard_block, "target_reasons": reasons,
         "employee_count": employees, "employee_size_status": size_status,
         "annual_revenue_usd": revenue, "industry": category or "unknown",

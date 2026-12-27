@@ -813,7 +813,15 @@ def load_candidates(db:SupabaseREST, *, discover:bool=True, diagnostics:dict|Non
                 "legal_basis": permission.get("legal_basis"), "tier": labels.get(str(row.get("tier_key") or "").lower(), row.get("tier_label")),
                 "crawler_evidence_captured": bool(permission.get("website_crawl_evidence")),
             })
+            evidence = permission.get("website_crawl_evidence") or {}
+            page_evidence = evidence.get("page_evidence") if isinstance(evidence, dict) else []
+            about_text = " ".join(
+                str(page.get("text") or "") for page in (page_evidence or [])
+                if isinstance(page, dict) and page.get("kind") in {"about", "home"}
+            )[:12000]
             result.append({"lead_id":row["id"],"campaign_key":row["id"],"email":canonical_email(email),
+                "company": row.get("title") or "unknown", "title": row.get("title") or "unknown",
+                "about_text": about_text,
                 "tier_label":labels.get(str(row.get("tier_key") or "").lower(),row.get("tier_label")),
                 "target_budget":row.get("recommended_quote_usd"),
                 "subject":hints["subject"],"text":hints["body_text"],"html":hints["body_html"],**permission,
